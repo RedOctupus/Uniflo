@@ -1,8 +1,22 @@
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from openmanus.tools.mcp_ondemand import MCPSkillsMPOnDemandTool
+from .mcp_skillsmp import DEFAULT_SKILLSMP_MCP_URL, MCPSkillsMPOnDemandTool
+
+
+def _effective_mcp_url() -> str:
+    return os.getenv("SKILLSMP_MCP_URL", "") or DEFAULT_SKILLSMP_MCP_URL
+
+
+@asynccontextmanager
+async def _mcp_tool():
+    tool = MCPSkillsMPOnDemandTool()
+    try:
+        yield tool
+    finally:
+        await tool.close()
 
 
 app = FastAPI(title="OpenManus Backend (minimal)")
@@ -12,36 +26,26 @@ app = FastAPI(title="OpenManus Backend (minimal)")
 async def health():
     return {
         "ok": True,
-        "skillsmp_mcp_url": os.getenv("SKILLSMP_MCP_URL", ""),
+        "skillsmp_mcp_url": _effective_mcp_url(),
     }
 
 
 @app.get("/mcp/ping")
 async def mcp_ping():
-    tool = MCPSkillsMPOnDemandTool()
-    try:
+    async with _mcp_tool() as tool:
         res = await tool.call_raw(method="skillsmp.ping", params={})
-        return {"ok": True, "result": res}
-    finally:
-        await tool.close()
+    return {"ok": True, "result": res}
 
 
 @app.get("/skillsmp/search")
 async def skillsmp_search(q: str):
-    tool = MCPSkillsMPOnDemandTool()
-    try:
+    async with _mcp_tool() as tool:
         res = await tool.call_raw(method="skillsmp_search", params={"q": q})
-        return {"ok": True, "result": res}
-    finally:
-        await tool.close()
+    return {"ok": True, "result": res}
 
 
 @app.get("/skillsmp/ai-search")
 async def skillsmp_ai_search(q: str):
-    tool = MCPSkillsMPOnDemandTool()
-    try:
+    async with _mcp_tool() as tool:
         res = await tool.call_raw(method="skillsmp_ai_search", params={"q": q})
-        return {"ok": True, "result": res}
-    finally:
-        await tool.close()
-
+    return {"ok": True, "result": res}

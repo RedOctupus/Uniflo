@@ -12,6 +12,7 @@ from app.tool.ask_human import AskHuman
 from app.tool.mcp import MCPClients, MCPClientTool
 from app.tool.python_execute import PythonExecute
 from app.tool.command_execute import CommandExecute
+from app.tool.skill_engine_tool import SkillEngineExecuteTool, SkillEngineParseTool
 from app.tool.skillsmp_tool import (
     SkillsMPSearchTool,
     SkillsMPDownloadSkillCliTool,
@@ -46,6 +47,8 @@ class Manus(ToolCallAgent):
             SkillsMPInstallSkillZipTool(),
             SkillsMPRunLocalSkillCliTool(),
             SkillsMPDownloadAndExecuteCliTool(),
+            SkillEngineExecuteTool(),
+            SkillEngineParseTool(),
             CommandExecute(),
             Terminate(),
         )
@@ -63,11 +66,19 @@ class Manus(ToolCallAgent):
         """Initialize basic components synchronously."""
         return self
 
+    def _bind_skill_engine_tools(self) -> None:
+        """Wire Skill engine tools to the live tool collection (same registry as Manus)."""
+        for tool in self.available_tools.tools:
+            bind = getattr(tool, "bind_tool_collection", None)
+            if callable(bind):
+                bind(self.available_tools)
+
     @classmethod
     async def create(cls, **kwargs) -> "Manus":
         """Factory method to create and properly initialize a Manus instance."""
         instance = cls(**kwargs)
         await instance.initialize_mcp_servers()
+        instance._bind_skill_engine_tools()
         instance._initialized = True
         return instance
 
@@ -117,6 +128,7 @@ class Manus(ToolCallAgent):
             tool for tool in self.mcp_clients.tools if tool.server_id == server_id
         ]
         self.available_tools.add_tools(*new_tools)
+        self._bind_skill_engine_tools()
 
     async def disconnect_mcp_server(self, server_id: str = "") -> None:
         """Disconnect from an MCP server and remove its tools."""
@@ -134,6 +146,7 @@ class Manus(ToolCallAgent):
         ]
         self.available_tools = ToolCollection(*base_tools)
         self.available_tools.add_tools(*self.mcp_clients.tools)
+        self._bind_skill_engine_tools()
 
     async def cleanup(self):
         """Clean up Manus agent resources."""
@@ -146,6 +159,7 @@ class Manus(ToolCallAgent):
         """Process current state and decide next actions with appropriate context."""
         if not self._initialized:
             await self.initialize_mcp_servers()
+            self._bind_skill_engine_tools()
             self._initialized = True
 
         original_prompt = self.next_step_prompt

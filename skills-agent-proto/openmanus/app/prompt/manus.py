@@ -6,5 +6,7 @@ SYSTEM_PROMPT = (
 NEXT_STEP_PROMPT = """
 Based on user needs, proactively select the most appropriate tool or combination of tools. For complex tasks, you can break down the problem and use different tools step by step to solve it. After using each tool, clearly explain the execution results and suggest the next steps.
 
+To run a downloaded Skill end-to-end, use `skill_engine_execute` with the skill's GitHub tree URL or raw SKILL.md text (JSON `steps` in a ```json block, or fallback bash fences). Use `skill_engine_parse` to inspect the plan without running.
+
 If you want to stop the interaction at any point, use the `terminate` tool/function call.
 """
