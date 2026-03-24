@@ -1,0 +1,4 @@
+# Optional: Crawl4AI web crawl tool (app/tool/crawl4ai.py).
+# Requires lxml 5.3.x — on Python 3.14 only lxml 6.x wheels exist, so install on Python 3.11–3.13
+# or wait for upstream to relax the lxml pin.
+crawl4ai>=0.6.3

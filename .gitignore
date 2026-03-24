@@ -1,0 +1,24 @@
+# OS / editors
+.DS_Store
+
+# Python virtualenv (repo root or subprojects)
+.venv/
+venv/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# OpenManus caches / logs (regenerable)
+openmanus/.skillsmp_zip_cache/
+openmanus/.skillsmp_cache/
+openmanus/logs/
+
+# Tooling
+.cursor/
+*.log
+
+# Node
+node_modules/
+**/node_modules/
