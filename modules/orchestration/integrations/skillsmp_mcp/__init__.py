@@ -1,0 +1,1 @@
+"""SkillsMP MCP integration module."""

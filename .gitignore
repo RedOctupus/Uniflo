@@ -1,5 +1,6 @@
 # OS / editors
 .DS_Store
+.idea/
 
 # Python virtualenv (repo root or subprojects)
 .venv/
@@ -10,15 +11,32 @@ venv/
 .env.*
 !.env.example
 
-# OpenManus caches / logs (regenerable)
+# Python caches / test artifacts
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime outputs
+logs/
+workspace/
+legacy/backend_runtime/
+
+# Historical caches from previous layouts
 openmanus/.skillsmp_zip_cache/
 openmanus/.skillsmp_cache/
 openmanus/logs/
 
-# Tooling
+# Tooling / local editor state
 .cursor/
 *.log
 
-# Node
+# Node / frontend build
 node_modules/
 **/node_modules/
+dist/
+**/dist/

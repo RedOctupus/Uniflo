@@ -2,6 +2,17 @@
 
 > 一个面向真实用户需求的开箱即用智能应用平台——通过多平台公开数据、Skill、Agent 和 Workflow，自动为用户生成可用的结果或方案，并具备可扩展、可追溯、可治理、可保护的能力。
 
+> **重构说明**
+>
+> 当前仓库已完成从旧 `backend/app` 结构到新分层结构的重构。
+>
+> 正式实现以 [apps](./apps)、[modules](./modules)、[shared](./shared)、[config](./config) 和 [tests](./tests) 为主；[integrations](./integrations) 与 [legacy](./legacy) 仅保留外围集成和冻结兼容内容。
+>
+> 团队迁移和协作请优先阅读：
+> [模块分工](./docs/architecture/module_ownership.md)、
+> [仓库约定](./docs/architecture/repository_conventions.md)、
+> [迁移指南](./docs/architecture/team_migration_guide.md)。
+
 ---
 
 ## 项目定位
@@ -135,24 +146,51 @@ OpenUniflo 不是单纯的聊天产品，也不是固定功能的工具集合。
 git clone <your-remote-url>
 cd OpenUniflo
 
-# 2. 后端
-cd backend
-cp config/config.example.toml config/config.toml   # 填写必要配置
+# 2. 配置与依赖
+cp config/config.example.toml config/config.toml
+cp .env.example .env
 uv venv && source .venv/bin/activate
-uv pip install -e .
+uv pip install -r requirements.txt
 
 # 3. 前端
-cd ../frontend
+cd frontend
 npm install
 npm run dev
 
-# 4. MCP 服务（可选）
-cd ../skillsmp-mcp
+# 4. 后端 API
+cd ..
+.venv/bin/python apps/api/main.py
+
+# 5. MCP 服务（可选）
+cd integrations/skillsmp-mcp
 npm install
 node server.js
 ```
 
-> 详细配置说明请参见 `backend/config/config.example.toml`。
+> 详细配置说明请参见 `config/config.example.toml`。
+
+---
+
+## 开发约定
+
+- Python 统一使用仓库根目录的 `.venv/`
+- 运行入口统一使用 `apps/`
+- 业务实现统一放在 `modules/`
+- 公共类型、配置和工具统一放在 `shared/`
+- 测试统一放在 `tests/`
+
+以下目录有明确边界：
+
+- `frontend/`
+  仅是前端兼容壳；真实源码在 `modules/frontend_client/web`
+- `integrations/`
+  仅放外部协议和独立集成服务；不要在这里写 5 个核心模块业务逻辑
+- `legacy/`
+  冻结兼容代码；不再新增功能
+- `workspace/`、`logs/`
+  运行产物目录，不存放源码
+
+后续开发默认不再进入旧 `backend` 结构，也不在兼容壳目录中新增真实实现。
 
 ---
 
@@ -160,14 +198,17 @@ node server.js
 
 ```
 OpenUniflo/
-├── backend/          # Python 后端（Agent 编排、业务逻辑、轨迹审计）
-│   ├── app/          # 核心代码
-│   ├── config/       # 配置文件（含示例）
-│   └── ...
-├── frontend/         # Web 前端（React + Vite）
-├── skillsmp-mcp/     # MCP Skill 服务
-├── src/              # 共享工具 / 辅助脚本
-├── docs/             # 项目文档
+├── apps/             # Python 运行入口（API / CLI / MCP）
+├── config/           # 全局配置文件
+├── docs/             # 项目文档、静态资源、示例
+├── frontend/         # Web 前端兼容壳
+├── integrations/     # 外部协议与独立集成服务
+├── legacy/           # 冻结保留的一轮兼容代码
+├── logs/             # 运行日志
+├── modules/          # 5 个业务模块
+├── shared/           # 公共 schema / config / utils
+├── tests/            # 统一测试目录
+├── workspace/        # 运行产物
 └── README.md
 ```
 
@@ -186,4 +227,4 @@ OpenUniflo/
 
 ## License
 
-本项目采用 [LICENSE](./backend/LICENSE) 中指定的开源协议。
+本项目采用 [LICENSE](./LICENSE) 中指定的开源协议。
