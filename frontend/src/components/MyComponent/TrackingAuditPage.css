@@ -1,0 +1,164 @@
+.tracking-audit-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.tracking-audit-header {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.tracking-audit-header h2 {
+  margin: 0;
+  font-size: 32px;
+  color: #0f172a;
+}
+
+.tracking-audit-header span {
+  font-size: 14px;
+  color: #64748b;
+}
+
+.tracking-audit-wrapper {
+  display: grid;
+  grid-template-columns: 350px 1fr;
+  gap: 16px;
+}
+
+.tracking-list,
+.tracking-details {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.06);
+}
+
+.tracking-list h3,
+.tracking-details h3 {
+  margin: 0 0 8px 0;
+}
+
+.tracking-list p {
+  margin: 0 0 16px 0;
+  color: #64748b;
+}
+
+.tracking-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+.tracking-item:last-child {
+  margin-bottom: 0;
+}
+
+.tracking-item.completed {
+  border-color: #d1fae5;
+}
+
+.tracking-item.running {
+  border-color: #fef08a;
+}
+
+.tracking-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.tracking-meta,
+.tracking-source {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.tracking-item span {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0891b2;
+}
+
+.tracking-item.completed span {
+  color: #059669;
+}
+
+.tracking-item.running span {
+  color: #d97706;
+}
+
+.detail-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px;
+  margin: 12px 0;
+}
+
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.step-item {
+  display: flex;
+  align-items: center;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px;
+  gap: 10px;
+}
+
+.step-num {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #0f172a;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.step-info {
+  flex: 1;
+}
+
+.step-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.step-sub {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.step-status {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.step-status.success {
+  color: #065f46;
+  background: #dcfce7;
+}

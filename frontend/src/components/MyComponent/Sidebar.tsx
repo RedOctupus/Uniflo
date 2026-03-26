@@ -1,0 +1,46 @@
+import React from 'react';
+import './Sidebar.css';
+
+const menuItems = [
+  '市场',
+  '对话',
+  '工作流与Skills',
+  '后台运行',
+  '轨迹与审计',
+  '设置'
+];
+
+type SidebarProps = {
+  activeTab: string;
+  onTabChange: (tab: string) => void;
+};
+
+const Sidebar = ({ activeTab, onTabChange }: SidebarProps) => {
+  return (
+    <div className="sidebar">
+      <div className="sidebar-header">
+        <div className="sidebar-title">UNIFLO</div>
+        <div className="sidebar-subtitle">对话驱动的工作流与 Skills 平台，支持能力复用、动态生成、长期运行与可追溯审计。</div>
+      </div>
+
+      <div className="sidebar-menu">
+        {menuItems.map((item) => (
+          <button
+            key={item}
+            className={`menu-item ${activeTab === item ? 'active' : ''}`}
+            onClick={() => onTabChange(item)}
+            type="button"
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+
+      <div className="sidebar-footer">
+        <div className="mode-tag">当前模式：执行模式</div>
+      </div>
+    </div>
+  );
+};
+
+export default Sidebar;
