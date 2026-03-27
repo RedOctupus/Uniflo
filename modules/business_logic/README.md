@@ -60,6 +60,89 @@
 - workflow 末端的归一化步骤
 - 聚合后的摘要构建
 
+## 本模块关注的大功能
+
+相关文档：
+
+- [模块分工](../../docs/architecture/module_ownership.md)
+- [详细功能拆解](../../docs/architecture/feature_breakdown_by_module.md)
+- [对外接口清单](../../docs/architecture/module_public_interfaces.md)
+
+### 主责大功能
+
+- 业务结果生成
+
+### 配合大功能
+
+- 跨平台信息采集与整理
+- 自动工作流编排
+- 真实场景验收
+
+### 本模块重点功能点
+
+- 结果标准化、聚合与构建
+  - 负责把多源结果整理成业务可用结果。
+- 原始输入保障配合
+  - 假设输入是合法 `DataResult`，但需要兼容缺字段和弱结构化情况。
+- 结果模板输出
+  - 负责输出适合前端展示的 `NormalizedResult / FinalResult`。
+
+### 本模块常见工作项
+
+- 增加新的中间结果结构
+  - 例如场景专用的标准化结果对象。
+- 增加去重和聚合规则
+  - 例如酒店、商品、地点的实体合并逻辑。
+- 增加排序和筛选规则
+  - 例如价格优先、距离优先、评分优先。
+- 增加推荐理由和风险提示
+  - 让结果不仅有结论，还有解释。
+- 为新场景提供结果模板
+  - 例如天气建议、出差方案、比价结果等。
+
+## 对外接口
+
+详细说明见：
+
+- [模块对外接口总览](../../docs/architecture/module_public_interfaces.md)
+- [本模块接口清单文件](./public_api.py)
+
+接口逐条说明优先参考总文档中的 `modules/business_logic` 小节；这里保留摘要，方便负责人快速查看。
+
+### 本模块推荐被其他模块使用的入口
+
+- `modules.business_logic.tools.normalize`
+  - 当前最接近公开入口的位置。
+- `shared.schemas.normalized_result`
+  - 当前统一中间结果契约。
+- `shared.schemas.final_result`
+  - 当前最终结果契约。
+
+### 典型输入 / 输出对象
+
+- 输入
+  - `list[DataResult]`
+  - 请求上下文
+- 输出
+  - `NormalizedResult`
+  - `FinalResult`
+
+### 当前推荐使用的公开能力
+
+- `DataNormalizeTool`
+  - 用于把多个 `DataResult` 归一化成业务中间结果。
+- `NormalizedResult`
+  - 用于模块间传递业务处理中间结果。
+- `FinalResult`
+  - 用于对外传递最终业务结果。
+
+### 不要直接依赖的内部实现
+
+- 去重、聚合、排序规则的内部函数
+  - 这些规则会持续变化，不建议跨模块直接引用。
+- 场景化结果拼装细节
+  - 应通过统一结果对象对外，而不是依赖内部拼装逻辑。
+
 ## 迁移规则
 
 如果成员之前的代码在旧结构里，按下面规则迁：

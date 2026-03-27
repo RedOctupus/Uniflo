@@ -50,6 +50,54 @@ MCP 包装服务则在：
 
 - [integrations/skillsmp-mcp](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/integrations/skillsmp-mcp)
 
+## 本模块关注的大功能
+
+相关文档：
+
+- [模块分工](../../docs/architecture/module_ownership.md)
+- [详细功能拆解](../../docs/architecture/feature_breakdown_by_module.md)
+
+### 主责大功能
+
+- 前端产品化交互
+
+### 配合大功能
+
+- 跨平台信息采集与整理
+- Skill 管理与注册
+- 自动补齐缺失 skill
+- 自动创建缺失 skill
+- 自动工作流编排
+- 工作流复用与沉淀
+- 在线任务运行
+- 调用轨迹与审计
+- MCP 接入与自动补齐
+- 真实场景验收
+
+### 本模块重点功能点
+
+- 产品交互闭环
+  - 负责请求输入、结果展示、trace 展示和任务状态流转。
+- workflow 固化确认
+  - 负责让用户决定是否把 ad-hoc workflow 沉淀成模板。
+- skill / 补齐过程可视化
+  - 负责展示“搜索 skill / 安装 skill / 创建 skill / 接入 MCP”等中间状态。
+- 前端接口适配
+  - 负责消费后端稳定 API，而不依赖内部运行细节。
+
+### 本模块常见工作项
+
+- 增加新场景页面或结果卡片
+  - 例如酒店方案、天气建议、比价结果。
+- 增加任务流转页面
+  - 例如任务状态页、错误页、重试入口。
+- 增加 trace 时间线展示
+  - 把后台执行过程转成用户可读页面。
+- 增加 workflow 确认交互
+  - 让用户确认是否保存当前 workflow 模板。
+- 增加 skill 管理页
+  - 让用户或开发者查看当前能力资产。
+
 ## 迁移规则
 
 如果成员之前的代码在旧结构里，按下面规则迁：

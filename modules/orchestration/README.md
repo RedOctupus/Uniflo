@@ -78,6 +78,116 @@
 
 也就是说，这里已经不是迁移中的镜像目录，而是正式主实现目录。
 
+## 本模块关注的大功能
+
+相关文档：
+
+- [模块分工](../../docs/architecture/module_ownership.md)
+- [详细功能拆解](../../docs/architecture/feature_breakdown_by_module.md)
+- [对外接口清单](../../docs/architecture/module_public_interfaces.md)
+
+### 主责大功能
+
+- 自动补齐缺失 skill
+- 自动创建缺失 skill
+- 自动工作流编排
+- 工作流复用与沉淀
+- 在线任务运行
+- MCP 接入与自动补齐
+
+### 配合大功能
+
+- 跨平台信息采集与整理
+- Skill 管理与注册
+- 业务结果生成
+- 调用轨迹与审计
+- 前端产品化交互
+- 真实场景验收
+
+### 本模块重点功能点
+
+- 场景识别与 workflow 生成
+  - 负责把用户目标变成可执行 workflow。
+- 缺 skill 识别与补齐编排
+  - 负责决定何时补 skill、补什么、补完如何继续执行。
+- 缺 skill 兜底创建
+  - 负责在没有现成 skill 时触发 Skill Factory 流程。
+- workflow registry 与固化
+  - 负责复用已有 workflow，并把 ad-hoc workflow 沉淀为模板。
+- 任务服务与 worker
+  - 负责异步执行、状态流转、结果查询和恢复机制。
+- MCP 连接与补齐
+  - 负责加载配置、连接 MCP，并为未来自动补齐预留主线。
+
+### 本模块常见工作项
+
+- 新增一个场景的 workflow 模板
+  - 例如商品比价、酒店攻略、天气建议。
+- 增加一个 runtime tool
+  - 例如远程 skill 工具、搜索工具、执行工具。
+- 改造 workflow 匹配规则
+  - 例如优先复用模板还是临时编排。
+- 增加自动补齐策略
+  - 例如缺 skill 的搜索、候选排序、安装和重试逻辑。
+- 增加新的 API 能力
+  - 例如 workflow 固化确认、skill 管理接口。
+
+## 对外接口
+
+详细说明见：
+
+- [模块对外接口总览](../../docs/architecture/module_public_interfaces.md)
+- [本模块接口清单文件](./public_api.py)
+
+接口逐条说明优先参考总文档中的 `modules/orchestration` 小节；这里保留摘要，方便负责人快速查看。
+
+### 本模块推荐被其他模块使用的入口
+
+- `modules.orchestration.api`
+  - 当前服务侧最明确的公开入口。
+- `modules.orchestration.skill_runtime.tools`
+  - 当前 skill 执行和解析入口。
+- `apps/api/main.py`
+  - 当前 API 服务启动入口。
+- `apps/agent_cli/main.py`
+  - 当前 CLI 入口。
+
+### 典型输入 / 输出对象
+
+- 输入
+  - 用户请求
+  - 已注册 skill
+  - 业务逻辑模块结果
+- 输出
+  - `WorkflowState`
+  - `task_id`
+  - task 状态 / 结果
+  - trace event
+
+### 当前推荐使用的公开能力
+
+- `app`
+  - FastAPI 应用对象，是 HTTP 服务的统一入口。
+- `skill_engine_execute`
+  - 用于执行本地或远程 skill。
+- `skill_engine_parse`
+  - 用于只解析 skill 而不执行。
+- `/workflow/submit`
+  - 用于提交异步 workflow 任务。
+- `/workflow/{task_id}/status`
+  - 用于查询任务状态。
+- `/workflow/{task_id}/result`
+  - 用于查询最终结果。
+
+### 不要直接依赖的内部实现
+
+- `runtime/*`
+  - 这里是运行时细节，不建议跨模块直接依赖具体 tool、LLM 或 sandbox 实现。
+- `agents/*`
+  - 这里是 agent 具体实现，不应成为其他模块的稳定依赖。
+- `planning/*`
+  - 这里是 workflow 生成细节，不应被业务模块直接依赖。
+
 ## 迁移规则
 
 如果成员之前的代码在旧结构里，按下面规则迁：

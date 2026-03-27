@@ -11,7 +11,8 @@
 > 团队迁移和协作请优先阅读：
 > [模块分工](./docs/architecture/module_ownership.md)、
 > [仓库约定](./docs/architecture/repository_conventions.md)、
-> [迁移指南](./docs/architecture/team_migration_guide.md)。
+> [迁移指南](./docs/architecture/team_migration_guide.md)、
+>如何启动该项目并验证功能： [场景验证说明](./docs/architecture/scenario_validation_guide.md)。
 
 ---
 
