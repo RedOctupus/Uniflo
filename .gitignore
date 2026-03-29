@@ -15,6 +15,9 @@ openmanus/.skillsmp_zip_cache/
 openmanus/.skillsmp_cache/
 openmanus/logs/
 
+# Backend skills cache (nested clone / regenerable)
+backend/.skillsmp_cache/
+
 # Tooling
 .cursor/
 *.log
