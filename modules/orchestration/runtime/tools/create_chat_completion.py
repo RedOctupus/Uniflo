@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Any, List, Optional, Type, Union, get_args, get_origin
 
 from pydantic import BaseModel, Field
@@ -115,7 +117,7 @@ class CreateChatCompletion(BaseTool):
             "required": self.required,
         }
 
-    async def execute(self, required: list | None = None, **kwargs) -> Any:
+    async def execute(self, required: Optional[list] = None, **kwargs) -> Any:
         required = required or self.required
         if isinstance(required, list) and len(required) > 0:
             if len(required) == 1:

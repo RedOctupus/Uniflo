@@ -1,0 +1,154 @@
+.workflow-skills-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.workflow-skills-header {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.workflow-skills-header h2 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.workflow-skills-subtitle,
+.workflow-card-meta,
+.skill-desc,
+.workflow-empty,
+.trace-output {
+  color: #64748b;
+}
+
+.workflow-skills-tabs {
+  display: flex;
+  gap: 10px;
+}
+
+.workflow-tab {
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 16px;
+  background: #e2e8f0;
+  cursor: pointer;
+}
+
+.workflow-tab.active {
+  background: linear-gradient(135deg, #2563eb, #38bdf8);
+  color: #fff;
+}
+
+.workflow-panel,
+.workflow-skills-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workflow-card {
+  padding: 18px;
+  background: #fff;
+  border-radius: 18px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.06);
+}
+
+.workflow-card-title {
+  font-size: 18px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.workflow-textarea {
+  width: 100%;
+  min-height: 100px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  resize: vertical;
+  border-radius: 14px;
+  border: 1px solid #cbd5e1;
+}
+
+.workflow-submit {
+  margin-top: 14px;
+  border: none;
+  border-radius: 14px;
+  padding: 12px 16px;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(135deg, #2563eb, #0ea5e9);
+}
+
+.workflow-status-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.workflow-status-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-radius: 12px;
+}
+
+.workflow-summary {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.workflow-traces {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workflow-trace-item,
+.skill-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.trace-step,
+.skill-name {
+  font-weight: 700;
+}
+
+.workflow-badge {
+  display: inline-flex;
+  align-items: center;
+  height: fit-content;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.workflow-error {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+@media (max-width: 900px) {
+  .workflow-status-grid {
+    grid-template-columns: 1fr;
+  }
+}

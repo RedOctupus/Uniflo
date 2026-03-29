@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from typing import Any, Dict, Iterable, List, Tuple
+
+import httpx
 
 from modules.data_ingest.core.models import (
     Category,
@@ -285,3 +288,148 @@ class CtripConnector(MockAdapterConnector):
 class XiaohongshuConnector(MockAdapterConnector):
     platform = Platform.XIAOHONGSHU
     category = Category.CONTENT
+
+
+def _extract_weather_location(query: str) -> str:
+    text = (query or "").strip()
+    if not text:
+        return "Shanghai"
+
+    direct_city = re.search(
+        r"(?:帮我)?(?:查|查询|看看|问问)?\s*([\u4e00-\u9fff]{2,10})(?:市)?"
+        r"(?:未来\d+天|未来几天|今天|明天|后天|这周|本周|周末|天气|预报|气温|温度|降雨|风力)",
+        text,
+    )
+    if direct_city:
+        return direct_city.group(1)
+
+    lookup_city = re.search(
+        r"(?:帮我)?(?:查|查询|看看|问问)\s*([\u4e00-\u9fff]{2,10})(?:市)?",
+        text,
+    )
+    if lookup_city:
+        return lookup_city.group(1)
+
+    patterns = [
+        r"未来\d+天",
+        r"未来几天",
+        r"周末",
+        r"天气",
+        r"预报",
+        r"气温",
+        r"温度",
+        r"降雨",
+        r"风力",
+        r"查询",
+        r"帮我",
+        r"请",
+        r"forecast",
+        r"weather",
+    ]
+    cleaned = text
+    for pattern in patterns:
+        cleaned = re.sub(pattern, " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[，。,.!?！？；;、\s]+", " ", cleaned).strip()
+    return cleaned or text
+
+
+class WeatherConnector(BaseConnector):
+    platform = Platform.WEATHER
+    category = Category.FORECAST
+
+    async def _fetch_adapter(
+        self,
+        query: str,
+        adapter_name: str,
+        adapter_config: Dict[str, Any],
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        errors: List[str] = []
+        if adapter_name not in {"open_meteo", "http_open_meteo", "mock"}:
+            errors.append(
+                f"adapter '{adapter_name}' is not configured for weather; falling back to open_meteo"
+            )
+
+        location_query = adapter_config.get("location") or _extract_weather_location(query)
+        forecast_days = max(1, min(int(adapter_config.get("forecast_days", 3)), 7))
+        timezone = str(adapter_config.get("timezone") or "Asia/Shanghai")
+
+        async with httpx.AsyncClient(timeout=20.0, trust_env=False) as client:
+            geo_response = await client.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={
+                    "name": location_query,
+                    "count": 1,
+                    "language": "zh",
+                    "format": "json",
+                },
+            )
+            geo_response.raise_for_status()
+            geo_payload = geo_response.json()
+            results = geo_payload.get("results") or []
+            if not results:
+                raise ValueError(f"no weather location matched query='{location_query}'")
+
+            location = results[0]
+            latitude = location["latitude"]
+            longitude = location["longitude"]
+            place_name = location.get("name") or location_query
+            country = location.get("country", "")
+
+            forecast_response = await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "daily": ",".join(
+                        [
+                            "weather_code",
+                            "temperature_2m_max",
+                            "temperature_2m_min",
+                            "precipitation_probability_max",
+                            "wind_speed_10m_max",
+                        ]
+                    ),
+                    "forecast_days": forecast_days,
+                    "timezone": timezone,
+                },
+            )
+            forecast_response.raise_for_status()
+            payload = forecast_response.json()
+
+        daily = payload.get("daily") or {}
+        dates = daily.get("time") or []
+        max_temps = daily.get("temperature_2m_max") or []
+        min_temps = daily.get("temperature_2m_min") or []
+        precipitation = daily.get("precipitation_probability_max") or []
+        wind_speeds = daily.get("wind_speed_10m_max") or []
+        weather_codes = daily.get("weather_code") or []
+
+        records: List[Dict[str, Any]] = []
+        for index, date in enumerate(dates):
+            records.append(
+                {
+                    "id": f"weather_forecast_{place_name}_{date}",
+                    "source_url": (
+                        "https://open-meteo.com/en/docs"
+                        f"?latitude={latitude}&longitude={longitude}"
+                    ),
+                    "title": f"{place_name} {date} 天气预报",
+                    "location": f"{place_name}{f', {country}' if country else ''}",
+                    "tags": ["weather", "forecast", timezone],
+                    "extra": {
+                        "date": date,
+                        "temperature_max": max_temps[index] if index < len(max_temps) else None,
+                        "temperature_min": min_temps[index] if index < len(min_temps) else None,
+                        "precipitation_probability_max": (
+                            precipitation[index] if index < len(precipitation) else None
+                        ),
+                        "wind_speed_10m_max": wind_speeds[index] if index < len(wind_speeds) else None,
+                        "weather_code": weather_codes[index] if index < len(weather_codes) else None,
+                        "latitude": latitude,
+                        "longitude": longitude,
+                        "provider": "open-meteo",
+                    },
+                }
+            )
+
+        return records, errors

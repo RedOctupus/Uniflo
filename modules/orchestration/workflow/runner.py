@@ -6,10 +6,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from modules.business_logic.tools.normalize import DataNormalizeTool
-from modules.data_ingest.core.models import Category, DataResult, Platform
-from modules.data_ingest.skill_registry import skill_library
+from modules.data_ingest.core.models import DataResult
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
+from modules.orchestration.workflow.skill_resolution import SkillResolutionService
 from modules.orchestration.workflow.models import (
     WorkflowRunResult,
     WorkflowState,
@@ -30,13 +30,21 @@ class DataWorkflowRunner:
         self._skill_engine = SkillEngineExecuteTool()
         self._skill_engine.bind_tool_collection(collection)
         self._normalizer = DataNormalizeTool()
+        self._resolver = SkillResolutionService()
 
     async def run(self, task_id: str, request: str) -> WorkflowRunResult:
         workflow_id = f"wf_{uuid.uuid4().hex[:10]}"
         traces: List[WorkflowTrace] = []
         state = WorkflowState(request_context={"request": request})
 
-        selected_skills = self._select_skills(request)
+        selected_skills, resolution_traces = await self._resolver.resolve_required_skills(
+            task_id=task_id,
+            workflow_id=workflow_id,
+            request=request,
+            utc_now_iso=utc_now_iso,
+        )
+        traces.extend(resolution_traces)
+        state.trace_refs.extend(trace.step_id for trace in resolution_traces)
         for manifest in selected_skills:
             step_id = f"collect_{manifest.skill_id}"
             trace = WorkflowTrace(
@@ -94,35 +102,6 @@ class DataWorkflowRunner:
             state=state,
             traces=traces,
         )
-
-    def _select_skills(self, request: str):
-        text = request.lower()
-        manifests = skill_library.list_manifests(workflow_compatible=True)
-        selected = []
-        for manifest in manifests:
-            if manifest.platform == Platform.CTRIP.value and any(
-                token in text for token in ["酒店", "hotel", "住宿", "trip", "旅行"]
-            ):
-                selected.append(manifest)
-            elif manifest.platform == Platform.XIAOHONGSHU.value and any(
-                token in text for token in ["小红书", "攻略", "content", "笔记"]
-            ):
-                selected.append(manifest)
-            elif manifest.platform == Platform.TAOBAO.value and any(
-                token in text for token in ["淘宝", "商品", "购买", "iphone", "比价", "price"]
-            ):
-                selected.append(manifest)
-
-        if not selected:
-            by_priority = {
-                (Platform.TAOBAO.value, Category.PRODUCT.value),
-                (Platform.CTRIP.value, Category.HOTEL.value),
-                (Platform.XIAOHONGSHU.value, Category.CONTENT.value),
-            }
-            for manifest in manifests:
-                if (manifest.platform, manifest.category) in by_priority:
-                    selected.append(manifest)
-        return selected
 
     def _build_final_result(
         self,

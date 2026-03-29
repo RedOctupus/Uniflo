@@ -178,6 +178,22 @@
   - 用于查询任务状态。
 - `/workflow/{task_id}/result`
   - 用于查询最终结果。
+- `/api/chat`
+  - 用于触发基于 `UniFlo`/`Manus` 的 agent 式执行；支持普通响应和流式响应。
+- `/api/status`
+  - 用于查看 agent chat runtime 是否已初始化、是否可真实执行。
+- `UniFlo`
+  - 当前结构下对旧分支 `UniFlo` 能力的兼容代理入口，内部基于 `Manus` 演进实现。
+
+### Chat Runtime 环境说明
+
+- 默认会在服务启动时预热 `UniFlo` chat runtime，因此 `/api/health` 和 `/api/status` 会反映真实可用性。
+- 当前 OpenAI 兼容 LLM 客户端默认**不继承系统代理环境**，避免机器级 HTTP/SOCKS 代理把 chat 链路拖挂。
+- 如确实需要继承系统代理，可显式设置环境变量 `OPENUNIFLO_LLM_TRUST_ENV=1`。
+- 当前 chat 运行至少要求：
+  - `.env` 中存在有效的 `DEEPSEEK_API_KEY`
+  - `config/config.toml` 中 `llm` 配置可解析
+  - 本地可直接访问配置里的 `base_url`
 
 ### 不要直接依赖的内部实现
 

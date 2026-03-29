@@ -1,8 +1,8 @@
 """Public API draft for the orchestration module.
 
 This file describes the recommended system-control boundary for workflow
-submission, skill execution, and task/result queries. It is a declaration-only
-contract and does not change runtime wiring.
+submission, skill execution, agent-style chat orchestration, and task/result
+queries. It is a declaration-only contract and does not change runtime wiring.
 
 Status: planned / recommended boundary
 """
@@ -33,6 +33,19 @@ class WorkflowServiceAPI(Protocol):
 
     def save_workflow_template(self, workflow: dict[str, Any], **kwargs: Any) -> str:
         """Persist a reusable workflow template and return its identifier."""
+
+
+class AgentChatAPI(Protocol):
+    """Expose a reusable agent/chat surface without leaking runtime internals."""
+
+    def run_chat(self, prompt: str, **kwargs: Any) -> dict[str, Any]:
+        """Execute one agent request and return a structured response payload."""
+
+    def stream_chat(self, prompt: str, **kwargs: Any) -> Any:
+        """Execute one agent request and return a streaming response object."""
+
+    def get_agent_status(self) -> dict[str, Any]:
+        """Return readiness, health, and real runtime availability for chat runtime."""
 
 
 class SkillExecutionAPI(Protocol):
@@ -70,6 +83,21 @@ def save_workflow_template(workflow: dict[str, Any], **kwargs: Any) -> str:
     ...
 
 
+def run_chat(prompt: str, **kwargs: Any) -> dict[str, Any]:
+    """Recommended entry for one-shot agent execution through the API runtime."""
+    ...
+
+
+def stream_chat(prompt: str, **kwargs: Any) -> Any:
+    """Recommended entry for SSE-style agent execution."""
+    ...
+
+
+def get_agent_status() -> dict[str, Any]:
+    """Recommended entry for agent readiness and real runtime availability inspection."""
+    ...
+
+
 def execute_skill(**kwargs: Any) -> dict[str, Any]:
     """Recommended entry for skill execution through orchestration."""
     ...
@@ -92,4 +120,3 @@ CURRENT_ENTRYPOINTS = (
     "apps/api/main.py",
     "apps/agent_cli/main.py",
 )
-

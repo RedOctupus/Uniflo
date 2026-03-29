@@ -398,6 +398,12 @@
   - 推荐的任务状态查询入口。
 - `get_workflow_result(task_id)`
   - 推荐的任务结果查询入口。
+- `run_chat(...)`
+  - 推荐的单次 agent/chat 执行入口。
+- `stream_chat(...)`
+  - 推荐的流式 agent/chat 执行入口。
+- `get_agent_status(...)`
+  - 推荐的 agent runtime 状态查询入口。
 - `run_ad_hoc_workflow(...)`
   - 推荐的一次性 workflow 执行入口。
 - `save_workflow_template(...)`
@@ -423,6 +429,7 @@
   - `task_id`
   - task 状态查询结果
   - 最终结果
+  - chat 响应 payload / SSE 流
   - trace 事件
 
 ### 典型调用方式
@@ -484,6 +491,63 @@
   - 集成方获取任务产出
 - 当前关系
   - 当前 HTTP 形式对应 `/workflow/{task_id}/result`
+
+#### `run_chat(prompt, ...)`
+
+- 目标
+  - 提供一个和 workflow 任务链并行存在的 agent 式执行入口，用于吸收旧分支 `UniFlo` 主链能力。
+- 输入
+  - `prompt`
+  - 可选 `session_id`、`stream`、上下文参数
+- 输出
+  - 普通模式下返回结构化 chat 响应
+  - 流式模式下返回 SSE 响应流
+- 适用场景
+  - 需要直接驱动 agent/tool 主链，而不是提交异步 workflow 任务
+  - 需要逐步观察 agent 执行过程
+- 当前关系
+  - 当前实现已经落在 `modules.orchestration.api` 的 `/api/chat`
+  - 具体 agent runtime 在 `modules.orchestration.api.chat_service`
+- 对负责人要求
+  - 保持 chat 能力是“增量接口”，不能破坏当前 workflow API 主链
+  - 保证当前环境下可以真实运行，不长期停留在“未初始化 / 仅占位”状态
+
+#### `stream_chat(prompt, ...)`
+
+- 目标
+  - 提供事件流式的 agent 执行输出，而不是只在结束时给最终文本。
+- 输入
+  - `prompt`
+  - 可选 `session_id`
+- 输出
+  - `StreamingResponse`
+- 适用场景
+  - 前端需要显示 agent 执行过程
+  - 调试 agent/tool 主链时需要逐步观察事件
+- 当前关系
+  - 当前实现作为 `/api/chat` 的 `stream=true` 模式
+- 对负责人要求
+  - 流式输出应明确区分 `start`、`thinking`、`response`、`complete`、`error`
+  - 当 agent 已给出无工具的最终回答时，应尽快结束事件流，而不是继续空转到 `max_steps`
+
+#### `get_agent_status()`
+
+- 目标
+  - 提供 agent chat runtime 的可用性和真实运行状态，而不是让调用方自己猜测 agent 是否能初始化。
+- 输入
+  - 无
+- 输出
+  - 当前是否已初始化
+  - 最近一次初始化错误
+  - 时间戳 / 服务状态
+- 适用场景
+  - 前端或运维侧判断 `/api/chat` 是否当前可用
+  - 环境缺少依赖、配置错误或网络不可达时给出明确状态
+- 当前关系
+  - 当前实现为 `/api/status` 和 `/api/health`
+- 对负责人要求
+  - 保证主服务在 chat runtime 不可用时仍可启动，状态接口要能明确暴露原因
+  - 当前环境里默认不应盲目继承机器级代理；如确需沿用系统代理，应通过显式环境变量控制，例如 `OPENUNIFLO_LLM_TRUST_ENV=1`
 
 #### `run_ad_hoc_workflow(...)`
 

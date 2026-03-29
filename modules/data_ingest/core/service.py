@@ -8,6 +8,7 @@ from modules.data_ingest.core.connectors import (
     BaseConnector,
     CtripConnector,
     TaobaoConnector,
+    WeatherConnector,
     XiaohongshuConnector,
 )
 from modules.data_ingest.core.models import Category, DataResult, FetchContext, Platform
@@ -19,6 +20,7 @@ class DataIngestService:
         self.register(TaobaoConnector())
         self.register(CtripConnector())
         self.register(XiaohongshuConnector())
+        self.register(WeatherConnector())
 
     def register(self, connector: BaseConnector) -> None:
         self._connectors[(connector.platform, connector.category)] = connector
