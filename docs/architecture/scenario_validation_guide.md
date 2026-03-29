@@ -13,6 +13,8 @@
 
 这份文档验证的是**系统主链路是否可用**，不是验证业务数据是否已经是生产级真实数据。
 
+如果你还要验证 `feature/FBR-v1` 整合进来的 agent/chat 能力，这份文档后半部分也包含 `/api/chat` 的真实可运行检查。
+
 ## 从 0 开始准备验证环境
 
 如果你是第一次在本仓库做验证，建议按下面顺序准备。
@@ -64,6 +66,14 @@ cp .env.example .env
 
 如果你需要真实 LLM 调用，再把 `.env` 中对应的 key 配好。
 如果当前只是验证主链路可运行，默认配置即可完成这份场景验证。
+
+当前仓库默认使用 `DEEPSEEK_API_KEY` 驱动 chat runtime。
+如果你的机器设置了全局 HTTP/SOCKS 代理，而该代理并不能真正访问 LLM 提供方，当前实现会默认**不继承系统代理环境**。
+如确实需要让 LLM 客户端继承系统代理，可显式设置：
+
+```bash
+export OPENUNIFLO_LLM_TRUST_ENV=1
+```
 
 ### 5. 确认仓库级目录存在
 
@@ -157,6 +167,66 @@ curl -s -X POST http://127.0.0.1:8000/workflow/submit \
 
 记录这个 `task_id`，后续所有查询都使用它。
 
+## 步骤 3A：验证 chat runtime 已真实初始化
+
+如果你还要验证整合后的 agent/chat 链路，在提交 workflow 之前先检查：
+
+```bash
+curl -s http://127.0.0.1:8000/api/health
+curl -s http://127.0.0.1:8000/api/status
+```
+
+预期返回里应包含：
+
+- `agent_initialized = true`
+- `chat_error = null` 或 `error = null`
+
+这说明 chat runtime 已经不是“未初始化占位状态”，而是当前环境下真实可用。
+
+## 步骤 3B：验证非流式 chat
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"你现在处于自检模式。禁止调用任何工具。请只返回两个大写字母：OK","stream":false}'
+```
+
+预期返回类似：
+
+```json
+{"content":"OK","status":"success","metadata":{"steps":1,"agent":"UniFlo","timestamp":"..."}}
+```
+
+这一步验证的是：
+
+- `/api/chat` 非流式请求能返回 `200`
+- `UniFlo`/`Manus` 主代理已经能在当前环境真实执行
+- chat 链路没有因为本次迁移而挂掉
+
+## 步骤 3C：验证流式 chat
+
+```bash
+curl -N -s -X POST http://127.0.0.1:8000/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"你现在处于自检模式。禁止调用任何工具。请只返回两个大写字母：OK","stream":true,"session_id":"stream-check"}'
+```
+
+预期至少能看到：
+
+- `start`
+- `thinking`
+- `response`
+- `complete`
+
+典型输出类似：
+
+```text
+data: {"type":"start",...}
+data: {"type":"thinking",...}
+data: {"type":"response","content":"OK",...}
+data: {"type":"complete","content":"OK",...}
+```
+
 ## 步骤 4：查询任务状态
 
 优先用接口查询：
@@ -215,6 +285,9 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); rows
 
 - API 可以启动
 - `/health` 正常
+- `/api/health` 和 `/api/status` 反映 chat runtime 可用
+- `/api/chat` 非流式请求返回 `200`
+- `/api/chat` 流式请求能完整输出 `start/thinking/response/complete`
 - workflow 可以提交
 - task 状态能进入 `completed`
 - result 已写入
@@ -248,3 +321,20 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); rows
 ```bash
 pkill -f ".venv/bin/python apps/api/main.py"
 ```
+
+## 可选：前端联调验证
+
+如果你还要验证迁入后的默认前端，后端启动后再开一个终端：
+
+```bash
+cd modules/frontend_client/web
+npm install
+npm run dev
+```
+
+预期：
+
+- Vite 正常启动
+- 页面可加载默认聊天式 UI
+- 对话页可以调用 `/api/chat`
+- “工作流与 Skills”页可以读取 `/skills` 并提交 `/workflow/submit`

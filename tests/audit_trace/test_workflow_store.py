@@ -48,3 +48,24 @@ def test_workflow_store_persists_task_and_trace(tmp_path):
     assert loaded.result_json["state"]["final_result"]["ok"] is True
     assert len(traces) == 1
     assert traces[0]["step_id"] == "step_1"
+
+
+def test_workflow_store_persists_chat_session_and_messages(tmp_path):
+    store = WorkflowStore(tmp_path / "audit-trace.db")
+    session_id = store.create_chat_session()
+    store.append_chat_message(session_id, role="user", content="你好")
+    store.append_chat_message(
+        session_id,
+        role="assistant",
+        content="你好，我可以帮你查询天气。",
+        metadata={"steps": 1},
+    )
+    store.update_chat_session(session_id, status="active", metadata={"agent": "UniFlo"})
+
+    messages = store.get_chat_messages(session_id)
+
+    assert len(messages) == 2
+    assert messages[0]["role"] == "user"
+    assert messages[0]["content"] == "你好"
+    assert messages[1]["role"] == "assistant"
+    assert messages[1]["metadata"]["steps"] == 1
