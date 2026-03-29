@@ -23,7 +23,7 @@
 
 ```bash
 git clone git@github.com:OpenUniflo/Uniflo.git
-cd OpenUniflo
+cd Uniflo
 ```
 
 ### 2. 准备 Python 环境
@@ -64,10 +64,10 @@ cp config/config.example.toml config/config.toml
 cp .env.example .env
 ```
 
-如果你需要真实 LLM 调用，再把 `.env` 中对应的 key 配好。
+如果你需要真实 LLM 调用，再把 `.env` 或环境变量中对应的 key 配好（具体取决于你的 `config/config.toml`）。
 如果当前只是验证主链路可运行，默认配置即可完成这份场景验证。
 
-当前仓库默认使用 `DEEPSEEK_API_KEY` 驱动 chat runtime。
+当前仓库的 chat runtime 会读取 `config/config.toml`（或 `config/config.example.toml`）里的 LLM 配置。
 如果你的机器设置了全局 HTTP/SOCKS 代理，而该代理并不能真正访问 LLM 提供方，当前实现会默认**不继承系统代理环境**。
 如确实需要让 LLM 客户端继承系统代理，可显式设置：
 
@@ -128,21 +128,25 @@ python -m pytest tests/data_ingest/test_service.py tests/skill_library/test_fact
 
 ```bash
 source .venv/bin/activate
-python apps/api/main.py
+python apps/api/main.py --host 127.0.0.1 --port 8001
 ```
 
 预期日志中出现：
 
 ```text
-Uvicorn running on http://0.0.0.0:8000
+Uvicorn running on http://127.0.0.1:8001
 ```
+
+说明：
+
+- 本指南默认使用 `8001`，避免本机 Docker/其他服务占用 `8000` 导致启动失败。
 
 ## 步骤 2：健康检查
 
 新开一个终端，在仓库根目录执行：
 
 ```bash
-curl -s http://127.0.0.1:8000/health
+curl -s http://127.0.0.1:8001/health
 ```
 
 预期返回：
@@ -154,7 +158,7 @@ curl -s http://127.0.0.1:8000/health
 ## 步骤 3：提交场景任务
 
 ```bash
-curl -s -X POST http://127.0.0.1:8000/workflow/submit \
+curl -s -X POST http://127.0.0.1:8001/workflow/submit \
   -H 'Content-Type: application/json' \
   -d '{"request":"我下周去杭州出差两天，帮我整理合适的酒店、小红书出行攻略，并给我一个简洁方案"}'
 ```
@@ -172,8 +176,8 @@ curl -s -X POST http://127.0.0.1:8000/workflow/submit \
 如果你还要验证整合后的 agent/chat 链路，在提交 workflow 之前先检查：
 
 ```bash
-curl -s http://127.0.0.1:8000/api/health
-curl -s http://127.0.0.1:8000/api/status
+curl -s http://127.0.0.1:8001/api/health
+curl -s http://127.0.0.1:8001/api/status
 ```
 
 预期返回里应包含：
@@ -186,7 +190,7 @@ curl -s http://127.0.0.1:8000/api/status
 ## 步骤 3B：验证非流式 chat
 
 ```bash
-curl -s -X POST http://127.0.0.1:8000/api/chat \
+curl -s -X POST http://127.0.0.1:8001/api/chat \
   -H 'Content-Type: application/json' \
   -d '{"prompt":"你现在处于自检模式。禁止调用任何工具。请只返回两个大写字母：OK","stream":false}'
 ```
@@ -206,7 +210,7 @@ curl -s -X POST http://127.0.0.1:8000/api/chat \
 ## 步骤 3C：验证流式 chat
 
 ```bash
-curl -N -s -X POST http://127.0.0.1:8000/api/chat \
+curl -N -s -X POST http://127.0.0.1:8001/api/chat \
   -H 'Content-Type: application/json' \
   -d '{"prompt":"你现在处于自检模式。禁止调用任何工具。请只返回两个大写字母：OK","stream":true,"session_id":"stream-check"}'
 ```
@@ -232,7 +236,9 @@ data: {"type":"complete","content":"OK",...}
 优先用接口查询：
 
 ```bash
-curl -s http://127.0.0.1:8000/workflow/<task_id>/status
+curl -s http://127.0.0.1:8001/workflow/<task_id>/status
+curl -s http://127.0.0.1:8001/workflow/task_eaf07bcbbcee/status
+
 ```
 
 如果当前本地环境里状态查询偶发不稳定，可以直接查本地 SQLite：
@@ -252,7 +258,9 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); conn
 优先用接口查询：
 
 ```bash
-curl -s http://127.0.0.1:8000/workflow/<task_id>/result
+curl -s http://127.0.0.1:8001/workflow/<task_id>/result
+curl -s http://127.0.0.1:8001/workflow/task_eaf07bcbbcee/result
+
 ```
 
 如果接口查询不稳定，可以直接查库：
@@ -319,7 +327,7 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); rows
 ## 验证完成后停止服务
 
 ```bash
-pkill -f ".venv/bin/python apps/api/main.py"
+lsof -tiTCP:8001 -sTCP:LISTEN | xargs -I {} kill {}
 ```
 
 ## 可选：前端联调验证
@@ -329,7 +337,7 @@ pkill -f ".venv/bin/python apps/api/main.py"
 ```bash
 cd modules/frontend_client/web
 npm install
-npm run dev
+VITE_API_URL=http://127.0.0.1:8001 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
 预期：
@@ -338,3 +346,36 @@ npm run dev
 - 页面可加载默认聊天式 UI
 - 对话页可以调用 `/api/chat`
 - “工作流与 Skills”页可以读取 `/skills` 并提交 `/workflow/submit`
+
+## 场景 B：天气自动补 Skill（验收自动补齐闭环）
+
+验证请求：
+
+```text
+帮我查杭州未来3天天气，给出最高/最低温、降雨概率和风速
+```
+
+提交任务：
+
+```bash
+curl -s -X POST http://127.0.0.1:8001/workflow/submit \
+  -H 'Content-Type: application/json' \
+  -d '{"request":"帮我查杭州未来3天天气，给出最高/最低温、降雨概率和风速"}'
+```
+
+预期 trace（`/workflow/<task_id>/result` 或 `/workflow/<task_id>/status` 返回的 traces）里包含类似 step：
+
+- `resolve_missing_skill_weather_forecast`
+- `search_remote_skill_weather_forecast`
+- 远程不可用（例如缺少 `SKILLSMP_API_KEY`）时走本地创建：
+  - `create_local_skill_weather_forecast`
+  - `register_skill_weather_forecast`
+- `retry_workflow_weather_forecast`
+- `collect_<weather-skill-id>`
+- `normalize_results`
+
+验收点：
+
+- task 进入 `completed`
+- 最终 result 的 `total_records` 大于 0
+

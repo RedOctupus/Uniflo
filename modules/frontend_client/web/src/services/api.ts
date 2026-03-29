@@ -12,7 +12,7 @@ import type {
 } from "../types/chat";
 
 function getApiBase() {
-  return (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
+  return (import.meta.env.VITE_API_URL as string | undefined) ?? "http://127.0.0.1:8001";
 }
 
 async function parseJsonSafe(response: Response) {

@@ -78,4 +78,5 @@ description: "Fetch weather data"
     assert manifest.source_type == "github"
     assert manifest.source_ref == "https://github.com/example/weather-skill"
     assert (library.root / manifest.skill_id / "manifest.json").exists()
-    assert json.loads((bundle.skill_path / "skill.json").read_text(encoding="utf-8"))["steps"][0]["tool"] == "data_ingest_fetch"
+    loaded = library.load_bundle(manifest.skill_id)
+    assert loaded.skill_definition["steps"][0]["tool"] == "data_ingest_fetch"

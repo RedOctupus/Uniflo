@@ -1,10 +1,23 @@
-from contextlib import AsyncExitStack
-from typing import Dict, List, Optional
+from __future__ import annotations
 
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.sse import sse_client
-from mcp.client.stdio import stdio_client
-from mcp.types import ListToolsResult, TextContent
+from contextlib import AsyncExitStack
+from typing import Any, Dict, List, Optional
+
+try:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.sse import sse_client
+    from mcp.client.stdio import stdio_client
+    from mcp.types import ListToolsResult, TextContent
+
+    _MCP_AVAILABLE = True
+except Exception:
+    ClientSession = Any  # type: ignore
+    StdioServerParameters = Any  # type: ignore
+    ListToolsResult = Any  # type: ignore
+    TextContent = Any  # type: ignore
+    sse_client = None
+    stdio_client = None
+    _MCP_AVAILABLE = False
 
 from shared.utils.logger import logger
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
@@ -40,6 +53,11 @@ class MCPClients(ToolCollection):
         self.name = "mcp"
 
     async def connect_sse(self, server_url: str, server_id: str = "") -> None:
+        if not _MCP_AVAILABLE:
+            raise RuntimeError(
+                "MCP optional dependency is unavailable. "
+                "Install `mcp` (requires Python >= 3.10) to enable MCP servers."
+            )
         if not server_url:
             raise ValueError("Server URL is required.")
         server_id = server_id or server_url
@@ -56,6 +74,11 @@ class MCPClients(ToolCollection):
     async def connect_stdio(
         self, command: str, args: List[str], server_id: str = ""
     ) -> None:
+        if not _MCP_AVAILABLE:
+            raise RuntimeError(
+                "MCP optional dependency is unavailable. "
+                "Install `mcp` (requires Python >= 3.10) to enable MCP servers."
+            )
         if not command:
             raise ValueError("Server command is required.")
         server_id = server_id or command
@@ -106,6 +129,11 @@ class MCPClients(ToolCollection):
         return sanitized
 
     async def list_tools(self) -> ListToolsResult:
+        if not _MCP_AVAILABLE:
+            raise RuntimeError(
+                "MCP optional dependency is unavailable. "
+                "Install `mcp` (requires Python >= 3.10) to enable MCP servers."
+            )
         tools_result = ListToolsResult(tools=[])
         for session in self.sessions.values():
             response = await session.list_tools()

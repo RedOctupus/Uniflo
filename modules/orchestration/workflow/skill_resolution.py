@@ -17,7 +17,7 @@ class CapabilityRequirement:
     search_query: str
     create_description: str
     adapter_name: str = "mock"
-    create_name: str | None = None
+    create_name: Optional[str] = None
 
 
 class SkillResolutionService:

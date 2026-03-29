@@ -20,7 +20,7 @@ def utc_now_iso() -> str:
 
 
 class WorkflowStore:
-    def __init__(self, db_path: Path | None = None) -> None:
+    def __init__(self, db_path: Optional[Path] = None) -> None:
         self.db_path = db_path or PROJECT_ROOT / "workspace" / "openuniflo.db"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()

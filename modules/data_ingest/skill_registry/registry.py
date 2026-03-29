@@ -24,15 +24,15 @@ LEGACY_SKILLS_ROOT = PROJECT_ROOT / "backend" / "skills"
 
 
 class LocalSkillLibrary:
-    def __init__(self, root: Path | None = None) -> None:
-        self.root = root or SKILLS_ROOT
+    def __init__(self, root: Optional[Path] = None) -> None:
+        self.root = root or PROJECT_ROOT / "skills"
         self.root.mkdir(parents=True, exist_ok=True)
 
     def list_manifests(
         self,
-        platform: str | None = None,
-        category: str | None = None,
-        workflow_compatible: bool | None = None,
+        platform: Optional[str] = None,
+        category: Optional[str] = None,
+        workflow_compatible: Optional[bool] = None,
     ) -> List[SkillManifest]:
         manifests: List[SkillManifest] = []
         candidate_roots = [self.root]

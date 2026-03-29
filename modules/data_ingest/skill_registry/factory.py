@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from shared.utils.exceptions import ToolError
 
@@ -21,16 +21,17 @@ def _slugify(text: str) -> str:
 
 
 class SkillFactory:
-    def __init__(self, library: LocalSkillLibrary | None = None) -> None:
+    def __init__(self, library: Optional[LocalSkillLibrary] = None) -> None:
         self.library = library or skill_library
 
     def create_skill(
         self,
+        *,
         platform: str,
         category: str,
         description: str,
-        adapter_spec: Dict[str, Any] | None = None,
-        name: str | None = None,
+        adapter_spec: Optional[Dict[str, Any]] = None,
+        name: Optional[str] = None,
         status: SkillStatus = SkillStatus.ACTIVE,
     ) -> SkillBundle:
         skill_id = f"{platform}_{category}_{_slugify(name or description or platform)}"

@@ -295,6 +295,21 @@ def _extract_weather_location(query: str) -> str:
     if not text:
         return "Shanghai"
 
+    direct_city = re.search(
+        r"(?:帮我)?(?:查|查询|看看|问问)?\s*([\u4e00-\u9fff]{2,10})(?:市)?"
+        r"(?:未来\d+天|未来几天|今天|明天|后天|这周|本周|周末|天气|预报|气温|温度|降雨|风力)",
+        text,
+    )
+    if direct_city:
+        return direct_city.group(1)
+
+    lookup_city = re.search(
+        r"(?:帮我)?(?:查|查询|看看|问问)\s*([\u4e00-\u9fff]{2,10})(?:市)?",
+        text,
+    )
+    if lookup_city:
+        return lookup_city.group(1)
+
     patterns = [
         r"未来\d+天",
         r"未来几天",
