@@ -1,0 +1,29 @@
+.market-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.market-content h2 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.market-content p {
+  color: #475569;
+  font-size: 14px;
+}
+
+.market-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.market-item {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+}

@@ -46,6 +46,15 @@
 
 - [modules/frontend_client/web](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/modules/frontend_client/web)
 
+当前默认前端已不再是最小联调页，而是迁入 `feature/FBR-v1` 后的整套聊天式 UI：
+
+- 聊天页
+- 工作流与 Skills 页
+- 轨迹与审计页
+- 后台运行页
+- 市场页
+- 设置页
+
 MCP 包装服务则在：
 
 - [integrations/skillsmp-mcp](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/integrations/skillsmp-mcp)
@@ -122,7 +131,15 @@ MCP 包装服务则在：
 
 ## 自测方式
 
-前端联调时：
+前端联调时，推荐直接在真实前端目录启动：
+
+```bash
+cd modules/frontend_client/web
+npm install
+npm run dev
+```
+
+兼容壳方式仍可保留：
 
 ```bash
 cd frontend
