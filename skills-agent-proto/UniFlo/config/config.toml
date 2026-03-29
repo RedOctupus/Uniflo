@@ -1,0 +1,22 @@
+# Global LLM configuration (DeepSeek)
+[llm]
+api_type = "openai"
+model = "env:DEEPSEEK_MODEL"
+base_url = "env:DEEPSEEK_BASE_URL"
+api_key = "env:DEEPSEEK_API_KEY"
+max_tokens = 8192
+temperature = 0.0
+
+[llm.vision]
+api_type = "openai"
+model = "env:DEEPSEEK_MODEL"
+base_url = "env:DEEPSEEK_BASE_URL"
+api_key = "env:DEEPSEEK_API_KEY"
+max_tokens = 8192
+temperature = 0.0
+
+[mcp]
+server_reference = "app.mcp.server"
+
+[runflow]
+use_data_analysis_agent = false

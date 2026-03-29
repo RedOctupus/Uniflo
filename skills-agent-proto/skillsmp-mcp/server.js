@@ -1,5 +1,10 @@
 import http from "node:http";
 import cors from "cors";
+import { config as loadDotenv } from "dotenv";
+import { resolve } from "node:path";
+
+loadDotenv({ path: resolve(process.cwd(), ".env"), override: false });
+loadDotenv({ path: resolve(process.cwd(), "..", ".env"), override: false });
 
 const PORT = Number(process.env.PORT ?? 3000);
 const API_BASE = (process.env.SKILLSMP_API_BASE ?? "https://skillsmp.com").replace(/\/+$/, "");

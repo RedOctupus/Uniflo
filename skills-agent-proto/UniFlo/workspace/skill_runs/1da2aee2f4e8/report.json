@@ -1,0 +1,59 @@
+{
+  "run_id": "1da2aee2f4e8",
+  "skill_name": "hko-current",
+  "inputs": {},
+  "steps": [
+    {
+      "step_id": "cli_1",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: 'hko' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\r\n���������ļ���\r\n",
+      "error": null
+    },
+    {
+      "step_id": "cli_2",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: 'hko' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\r\n���������ļ���\r\n",
+      "error": null
+    },
+    {
+      "step_id": "cli_3",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: 'hko' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\r\n���������ļ���\r\n",
+      "error": null
+    },
+    {
+      "step_id": "cli_4",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: 'hko' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\r\n���������ļ���\r\n",
+      "error": null
+    },
+    {
+      "step_id": "cli_5",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: 'hko' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\r\n���������ļ���\r\n",
+      "error": null
+    },
+    {
+      "step_id": "cli_6",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: 'hko' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\r\n���������ļ���\r\n",
+      "error": null
+    },
+    {
+      "step_id": "cli_7",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: 'hko' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\r\n���������ļ���\r\n",
+      "error": null
+    }
+  ],
+  "success": true,
+  "summary": "Finished 7 step(s), success=True",
+  "result_path": "skill_runs\\1da2aee2f4e8\\report.json"
+}

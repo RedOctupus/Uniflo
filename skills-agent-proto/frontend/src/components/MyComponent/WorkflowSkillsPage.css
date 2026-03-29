@@ -1,0 +1,78 @@
+.workflow-skills-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.workflow-skills-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.workflow-skills-header h2 {
+  margin: 0;
+  font-size: 32px;
+  color: #0f172a;
+}
+
+.workflow-skills-subtitle {
+  font-size: 14px;
+  color: #64748b;
+}
+
+.workflow-skills-tabs {
+  display: flex;
+  gap: 10px;
+}
+
+.workflow-tab {
+  border: 0;
+  background: #f1f5f9;
+  color: #0f172a;
+  padding: 8px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.workflow-tab.active {
+  background: linear-gradient(135deg, #0f68d9, #1fb5ff);
+  color: #fff;
+}
+
+.workflow-skills-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.workflow-card {
+  padding: 16px;
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.workflow-card-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.workflow-card-meta {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.workflow-badge {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #0f5132;
+  background: #d1fae5;
+  padding: 2px 8px;
+  border-radius: 999px;
+}

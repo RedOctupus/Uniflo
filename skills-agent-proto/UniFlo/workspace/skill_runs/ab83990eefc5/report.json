@@ -1,0 +1,17 @@
+{
+  "run_id": "ab83990eefc5",
+  "skill_name": "hk-weather",
+  "inputs": {},
+  "steps": [
+    {
+      "step_id": "cli_1",
+      "tool": "command_execute",
+      "status": "success",
+      "output": "ERROR: /bin/bash: .agents/skills/hk-weather/scripts/run.sh: No such file or directory\n",
+      "error": null
+    }
+  ],
+  "success": true,
+  "summary": "Finished 1 step(s), success=True",
+  "result_path": "skill_runs\\ab83990eefc5\\report.json"
+}
