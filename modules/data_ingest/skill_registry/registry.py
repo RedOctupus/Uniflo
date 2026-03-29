@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List
 
 from shared.utils.exceptions import ToolError
 from shared.config.backend_config import PROJECT_ROOT
 
-from modules.data_ingest.skill_registry.models import SkillBundle, SkillManifest
+from modules.data_ingest.core.models import Category, Platform
+from modules.data_ingest.skill_registry.models import (
+    SkillBundle,
+    SkillManifest,
+    SkillStatus,
+    utc_now_iso,
+)
 
 
 REPO_ROOT = PROJECT_ROOT
@@ -73,6 +81,212 @@ class LocalSkillLibrary:
             adapter_config=adapter_config,
             skill_path=skill_dir,
         )
+
+    def register_bundle(
+        self,
+        bundle: SkillBundle,
+        *,
+        source_type: str,
+        source_ref: str,
+        installed_by: str,
+    ) -> SkillManifest:
+        manifest = bundle.manifest.model_copy(deep=True)
+        now = utc_now_iso()
+        target_dir = self.root / manifest.skill_id
+
+        manifest.status = SkillStatus.ACTIVE
+        manifest.workflow_compatible = True
+        manifest.source_type = source_type
+        manifest.source_ref = source_ref
+        manifest.installed_at = now
+        manifest.installed_by = installed_by
+        manifest.updated_at = now
+        if not manifest.created_at:
+            manifest.created_at = now
+        manifest.skill_dir = str(target_dir)
+
+        if manifest.output_schema != "DataResult@v1":
+            raise ToolError(
+                f"Skill output_schema must be DataResult@v1, got {manifest.output_schema!r}"
+            )
+        if manifest.platform not in {item.value for item in Platform}:
+            raise ToolError(f"Unsupported skill platform={manifest.platform}")
+        if manifest.category not in {item.value for item in Category}:
+            raise ToolError(f"Unsupported skill category={manifest.category}")
+
+        if target_dir.exists():
+            shutil.rmtree(target_dir)
+        target_dir.mkdir(parents=True, exist_ok=False)
+        (target_dir / "SKILL.md").write_text(bundle.skill_markdown, encoding="utf-8")
+        (target_dir / "skill.json").write_text(
+            json.dumps(bundle.skill_definition, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        (target_dir / "manifest.json").write_text(
+            manifest.model_dump_json(indent=2),
+            encoding="utf-8",
+        )
+        (target_dir / "adapter_config.json").write_text(
+            json.dumps(bundle.adapter_config, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return manifest
+
+    def import_skill_from_path(
+        self,
+        path: str | Path,
+        *,
+        platform: str,
+        category: str,
+        source_type: str,
+        source_ref: str,
+        installed_by: str = "auto_resolver",
+    ) -> SkillManifest:
+        from modules.orchestration.skill_runtime.parser import parse_skill_markdown
+
+        skill_root = Path(path)
+        if skill_root.is_file():
+            skill_root = skill_root.parent
+
+        skill_md_path = skill_root / "SKILL.md"
+        if not skill_md_path.exists():
+            alt = skill_root / "skill.md"
+            if alt.exists():
+                skill_md_path = alt
+        if not skill_md_path.exists():
+            raise ToolError(f"Missing SKILL.md under {skill_root}")
+
+        skill_markdown = skill_md_path.read_text(encoding="utf-8")
+        parsed = parse_skill_markdown(skill_markdown)
+        if not parsed.steps:
+            raise ToolError(f"Skill markdown under {skill_root} has no executable steps")
+
+        skill_json_path = skill_root / "skill.json"
+        manifest_path = skill_root / "manifest.json"
+        adapter_path = skill_root / "adapter_config.json"
+
+        if skill_json_path.exists():
+            skill_definition = json.loads(skill_json_path.read_text(encoding="utf-8"))
+        else:
+            skill_definition = {
+                "name": parsed.name or skill_root.name,
+                "description": parsed.description,
+                "steps": [step.model_dump(mode="json") for step in parsed.steps],
+                "parameters": {
+                    item.name: {
+                        "type": item.type,
+                        "description": item.description,
+                        **({"default": item.default_value} if item.default_value is not None else {}),
+                    }
+                    for item in parsed.parameters
+                },
+            }
+
+        adapter_config: Dict[str, Any] = {}
+        if adapter_path.exists():
+            adapter_config = json.loads(adapter_path.read_text(encoding="utf-8"))
+
+        if manifest_path.exists():
+            manifest_payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest_payload["platform"] = platform
+            manifest_payload["category"] = category
+            manifest_payload["workflow_compatible"] = True
+            manifest_payload["status"] = SkillStatus.ACTIVE.value
+            manifest_payload["output_schema"] = "DataResult@v1"
+            manifest_payload["skill_dir"] = str(self.root / manifest_payload["skill_id"])
+            manifest = SkillManifest(**manifest_payload)
+        else:
+            skill_id = self._skill_id_from_source(platform, category, parsed.name or skill_root.name)
+            now = utc_now_iso()
+            manifest = SkillManifest(
+                skill_id=skill_id,
+                name=parsed.name or skill_root.name,
+                platform=platform,
+                category=category,
+                created_at=now,
+                updated_at=now,
+                status=SkillStatus.ACTIVE,
+                entrypoint="skill.json",
+                output_schema="DataResult@v1",
+                input_schema=skill_definition.get("parameters") or {},
+                workflow_compatible=True,
+                description=parsed.description,
+                adapter_name=(adapter_config.get("adapter_name") or "mock"),
+                skill_dir=str(self.root / skill_id),
+            )
+
+        bundle = SkillBundle(
+            manifest=manifest,
+            skill_markdown=skill_markdown,
+            skill_definition=skill_definition,
+            adapter_config=adapter_config,
+            skill_path=self.root / manifest.skill_id,
+        )
+        return self.register_bundle(
+            bundle,
+            source_type=source_type,
+            source_ref=source_ref,
+            installed_by=installed_by,
+        )
+
+    async def install_remote_skill(
+        self,
+        *,
+        platform: str,
+        category: str,
+        source_type: str,
+        source_ref: str,
+        installed_by: str = "auto_resolver",
+    ) -> SkillManifest:
+        if source_type == "skillsmp":
+            from modules.orchestration.runtime.tools.skillsmp import SkillsMPInstallSkillZipTool
+
+            tool = SkillsMPInstallSkillZipTool()
+            result = await tool.execute(source=source_ref)
+            payload = result.output if isinstance(result.output, dict) else {}
+            for item in payload.get("skills", []):
+                skill_dir = item.get("skillDir")
+                if not skill_dir:
+                    continue
+                try:
+                    return self.import_skill_from_path(
+                        skill_dir,
+                        platform=platform,
+                        category=category,
+                        source_type=source_type,
+                        source_ref=source_ref,
+                        installed_by=installed_by,
+                    )
+                except Exception:
+                    continue
+            raise ToolError(f"Unable to import an executable skill from SkillsMP source={source_ref}")
+
+        if source_type == "github":
+            from modules.orchestration.skill_runtime.tools import _load_skill_md_from_github
+
+            markdown = _load_skill_md_from_github(source_ref)
+            import_root = PROJECT_ROOT / "workspace" / "remote_skill_imports"
+            import_root.mkdir(parents=True, exist_ok=True)
+            temp_dir = import_root / self._skill_id_from_source(platform, category, source_ref)
+            if temp_dir.exists():
+                shutil.rmtree(temp_dir)
+            temp_dir.mkdir(parents=True, exist_ok=False)
+            (temp_dir / "SKILL.md").write_text(markdown, encoding="utf-8")
+            return self.import_skill_from_path(
+                temp_dir,
+                platform=platform,
+                category=category,
+                source_type=source_type,
+                source_ref=source_ref,
+                installed_by=installed_by,
+            )
+
+        raise ToolError(f"Unsupported remote source_type={source_type}")
+
+    @staticmethod
+    def _skill_id_from_source(platform: str, category: str, seed: str) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "-", (seed or "").lower()).strip("-")
+        return f"{platform}_{category}_{slug or 'skill'}"
 
 
 skill_library = LocalSkillLibrary()

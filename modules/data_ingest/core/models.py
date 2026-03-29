@@ -12,6 +12,7 @@ class Platform(str, Enum):
     JD = "jd"
     CTRIP = "ctrip"
     XIAOHONGSHU = "xiaohongshu"
+    WEATHER = "weather"
 
 
 class Category(str, Enum):
@@ -20,6 +21,7 @@ class Category(str, Enum):
     HOTEL = "hotel"
     ATTRACTION = "attraction"
     CONTENT = "content"
+    FORECAST = "forecast"
 
 
 class Record(BaseModel):

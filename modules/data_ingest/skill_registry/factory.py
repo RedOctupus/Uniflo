@@ -79,6 +79,10 @@ class SkillFactory:
             workflow_compatible=True,
             description=description,
             adapter_name=adapter_config["adapter_name"],
+            source_type="local_factory",
+            source_ref="",
+            installed_at=created_at,
+            installed_by="skill_factory",
             skill_dir=str(target_dir),
         )
         skill_markdown = self._render_skill_markdown(manifest, skill_definition)
