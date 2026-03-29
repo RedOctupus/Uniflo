@@ -29,6 +29,10 @@ class SkillManifest(BaseModel):
     workflow_compatible: bool = True
     description: str = ""
     adapter_name: str = "mock"
+    source_type: str = "local_factory"
+    source_ref: str = ""
+    installed_at: Optional[str] = None
+    installed_by: str = ""
     skill_dir: Optional[str] = None
 
 
