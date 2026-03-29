@@ -20,6 +20,8 @@ from app.tool.skillsmp_tool import (
     SkillsMPInstallSkillZipTool,
     SkillsMPRunLocalSkillCliTool,
 )
+from app.tool.lark_cli_tool import LarkCliTool
+from app.tool.xhs_mediacrawler_tool import XhsMediaCrawlerTool
 
 
 class Manus(ToolCallAgent):
@@ -42,6 +44,7 @@ class Manus(ToolCallAgent):
         default_factory=lambda: ToolCollection(
             PythonExecute(),
             AskHuman(),
+            LarkCliTool(),
             SkillsMPSearchTool(),
             SkillsMPDownloadSkillCliTool(),
             SkillsMPInstallSkillZipTool(),
@@ -49,6 +52,7 @@ class Manus(ToolCallAgent):
             SkillsMPDownloadAndExecuteCliTool(),
             SkillEngineExecuteTool(),
             SkillEngineParseTool(),
+            XhsMediaCrawlerTool(),
             CommandExecute(),
             Terminate(),
         )

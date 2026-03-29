@@ -22,6 +22,18 @@ _DEFAULT_USER_AGENT = (
     "Chrome/120.0.0.0 Safari/537.36"
 )
 
+import platform as _platform
+
+def _python_cmd() -> str:
+    """Return the platform-appropriate Python command.
+
+    Windows has the ``py`` launcher (``py -3.10``); macOS / Linux use ``python3``.
+    Falls back to ``python3`` when ``py`` is not on PATH even on Windows.
+    """
+    if _platform.system() == "Windows" and shutil.which("py"):
+        return "py -3.10"
+    return shutil.which("python3") or "python3"
+
 
 def _find_and_load_env_from_parents(start: Path, max_levels: int = 6) -> None:
     """
@@ -379,7 +391,7 @@ def _find_top_package_parent_for_pythonpath(repo_root: Path, top_package: str) -
 
 async def _can_import_module(module: str, pythonpath_parent: Optional[Path], timeout: float = 30.0) -> Tuple[bool, str]:
     """
-    Return (ok, detail) for `import <module>` using py -3.10 with optional PYTHONPATH.
+    Return (ok, detail) for ``import <module>`` with optional PYTHONPATH.
     """
     if not module:
         return False, "empty module"
@@ -389,9 +401,9 @@ async def _can_import_module(module: str, pythonpath_parent: Optional[Path], tim
         env["PYTHONPATH"] = (
             f"{str(pythonpath_parent)}{os.pathsep}{old}" if old else str(pythonpath_parent)
         )
-    # Use importlib to avoid shell quoting issues.
+    py = _python_cmd()
     cmd = (
-        "py -3.10 -c "
+        f"{py} -c "
         "\"import importlib; importlib.import_module(r'%s'); print('OK')\""
         % module
     )
@@ -609,7 +621,7 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
             if not pythonpath_parent:
                 # Sometimes skills rely on a pip package rather than code inside the skill repo.
                 logger.info(f"Top package '{top_package}' not found; trying pip install {top_package}")
-                install_pkg_cmd = f"py -3.10 -m pip install {top_package}"
+                install_pkg_cmd = f"{_python_cmd()} -m pip install {top_package}"
                 rc, out, err = await _run_shell(
                     install_pkg_cmd, cwd=str(repo_dir), timeout=timeout
                 )
@@ -636,9 +648,9 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
         cmd = cmd.replace("{baseDir}", exec_dir)
         cmd = cmd.replace("{base_dir}", exec_dir)
 
-        # Ensure we use Python 3.10 for both `pip install` and `python ...`.
-        cmd = re.sub(r"(?i)\bpip\s+install\b", "py -3.10 -m pip install", cmd)
-        cmd = re.sub(r"(?i)^\s*python(\.exe)?\s+", "py -3.10 ", cmd, count=1)
+        py = _python_cmd()
+        cmd = re.sub(r"(?i)\bpip\s+install\b", f"{py} -m pip install", cmd)
+        cmd = re.sub(r"(?i)^\s*python(\.exe)?\s+", f"{py} ", cmd, count=1)
 
         env = os.environ.copy()
         if pythonpath_parent:
@@ -781,8 +793,8 @@ class SkillsMPRunLocalSkillCliTool(BaseTool):
     Execute CLI commands extracted from a *local* SKILL.md on disk.
     - Extract commands from ```bash``` blocks
     - Replace {baseDir}/{base_dir} with the local skill directory
-    - Normalize `python ...` / `pip install ...` to use py -3.10
-    - If a command starts with `scripts/<x>.py` (no python), run it with py -3.10.
+    - Normalize `python ...` / `pip install ...` to use the platform-appropriate Python
+    - If a command starts with `scripts/<x>.py` (no python), prefix with the Python command.
     """
 
     name: str = "skillsmp_run_local_skill_cli"
@@ -830,15 +842,12 @@ class SkillsMPRunLocalSkillCliTool(BaseTool):
             raise ToolError("No valid command indices to run")
 
         def normalize(cmd: str) -> str:
+            py = _python_cmd()
             c = cmd.strip()
             c = c.replace("{baseDir}", str(skill_dir))
             c = c.replace("{base_dir}", str(skill_dir))
-            # pip -> py -3.10 -m pip
-            c = re.sub(r"(?i)\bpip\s+install\b", "py -3.10 -m pip install", c)
-            # leading python -> py -3.10
-            c = re.sub(r"(?i)^\s*python(\.exe)?\s+", "py -3.10 ", c, count=1)
-            # bare `scripts/foo.py ...` (no python) -> `py -3.10 scripts/foo.py ...`
-            # Use simple prefix check to avoid fragile regex on Windows.
+            c = re.sub(r"(?i)\bpip\s+install\b", f"{py} -m pip install", c)
+            c = re.sub(r"(?i)^\s*python(\.exe)?\s+", f"{py} ", c, count=1)
             c_l = c.lstrip()
             first = c_l.split(maxsplit=1)[0] if c_l else ""
             if (
@@ -847,7 +856,7 @@ class SkillsMPRunLocalSkillCliTool(BaseTool):
             ) and first.lower().endswith(".py") and not (
                 c_l.lower().startswith("py ") or c_l.lower().startswith("python ")
             ):
-                c = "py -3.10 " + c_l
+                c = f"{py} " + c_l
             return c
 
         results: List[Dict[str, Any]] = []

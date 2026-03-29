@@ -1,0 +1,12 @@
+{
+  "name": "openuniflo-backend-tools",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Node-based CLI dependencies used by backend tools.",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "lark-cli": "^0.1.0"
+  }
+}

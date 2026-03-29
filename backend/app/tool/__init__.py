@@ -11,6 +11,8 @@ from app.tool.skillsmp_tool import (
     SkillsMPRunLocalSkillCliTool,
 )
 from app.tool.python_execute import PythonExecute
+from app.tool.lark_cli_tool import LarkCliTool
+from app.tool.xhs_mediacrawler_tool import XhsMediaCrawlerTool
 
 
 __all__ = [
@@ -20,9 +22,11 @@ __all__ = [
     "Terminate",
     "ToolCollection",
     "CreateChatCompletion",
+    "LarkCliTool",
     "SkillsMPSearchTool",
     "SkillsMPDownloadSkillCliTool",
     "SkillsMPDownloadAndExecuteCliTool",
     "SkillsMPInstallSkillZipTool",
     "SkillsMPRunLocalSkillCliTool",
+    "XhsMediaCrawlerTool",
 ]

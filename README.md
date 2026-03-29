@@ -140,6 +140,7 @@ cd backend
 cp config/config.example.toml config/config.toml   # 填写必要配置
 uv venv && source .venv/bin/activate
 uv pip install -e .
+npm install  # 安装后端工具依赖（含 lark-cli）
 
 # 3. 前端
 cd ../frontend
@@ -153,6 +154,30 @@ node server.js
 ```
 
 > 详细配置说明请参见 `backend/config/config.example.toml`。
+
+### Feishu/Lark（可选）
+
+如果要让 Agent 调用 `lark_cli` 操作飞书，需要先在 `backend/` 目录完成本机 CLI 初始化与授权：
+
+```bash
+cd backend
+npx lark-cli --version
+npx lark-cli auth status
+
+# 首次配置（如果提示未初始化）
+npx lark-cli config init
+# 或
+npx lark-cli config init --new
+
+# 需要用户身份授权时
+npx lark-cli auth login --recommend
+```
+
+说明：
+
+- `config init` / 浏览器授权步骤必须在你的本机终端完成，Agent 不能代替点击飞书控制台。
+- 如果报 `permission` / `scope`，按提示补充授权，例如：`npx lark-cli auth login --scope "<missing_scope>"`。
+- token 与本地配置文件只保存在本机，请勿提交到仓库。
 
 ---
 

@@ -117,6 +117,33 @@ base_url = "https://api.openai.com/v1"
 api_key = "sk-..."  # 替换为真实 API 密钥
 ```
 
+### Feishu/Lark CLI（可选）
+
+如果要使用 Agent 的 `lark_cli` 工具，请在仓库 `backend/` 目录先安装并初始化本机 CLI：
+
+```bash
+cd backend
+npm install
+npx lark-cli --version
+npx lark-cli auth status
+
+# 首次配置（若提示未初始化）
+npx lark-cli config init
+# 或
+npx lark-cli config init --new
+
+# 需要用户身份授权时
+npx lark-cli auth login --recommend
+```
+
+常见问题：
+
+- 如果报错涉及 `permission` 或 `scope`，按缺失权限补授权，例如：
+  `npx lark-cli auth login --scope "<missing_scope>"`。
+- 个人资源（如日历、邮箱）优先使用 `--as user`；应用级操作使用 `--as bot`。
+- `config init` 与浏览器授权必须由用户在本机完成，Agent 无法代替点击开发者后台。
+- 本地 token/配置请勿提交到 Git。
+
 ## 快速启动
 
 一行命令运行 OpenManus：
@@ -137,6 +164,23 @@ python run_mcp.py
 ```bash
 python run_flow.py
 ```
+
+### 小红书抓取工具（MediaCrawler）
+
+仓库内已集成一个 `xhs_mediacrawler` 工具（封装 `third_party/MediaCrawler`），可由 Manus 直接调用，不必手工打开终端拼命令。
+
+示例提示词：
+
+```text
+使用 xhs_mediacrawler 抓取一条小红书 detail 数据：
+mode=detail
+note_url=https://www.xiaohongshu.com/explore/<id>?xsec_token=...&xsec_source=...
+save_data_option=json
+get_comment=false
+headless=true
+```
+
+输出文件默认位于：`third_party/MediaCrawler/data/xhs/`
 
 ## 添加自定义多智能体
 
