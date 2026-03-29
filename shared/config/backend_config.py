@@ -162,6 +162,11 @@ class Config:
                     self._load_initial_config()
                     self._initialized = True
 
+    def reload(self) -> None:
+        with self._lock:
+            self._load_initial_config()
+            self._initialized = True
+
     @staticmethod
     def _get_config_path() -> Path:
         config_path = PROJECT_ROOT / "config" / "config.toml"

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -31,3 +31,27 @@ class WorkflowTask(BaseModel):
 class WorkflowStatusResponse(BaseModel):
     task: WorkflowTask
     traces: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class ChatRequest(BaseModel):
+    prompt: str
+    session_id: Optional[str] = None
+    stream: bool = False
+    context: Dict[str, Any] = Field(default_factory=dict)
+    options: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ChatResponse(BaseModel):
+    content: str
+    status: str = "success"
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    session_id: Optional[str] = None
+    requires_followup: bool = False
+    error: Optional[str] = None
+
+
+class AgentStatusResponse(BaseModel):
+    status: str
+    agent_initialized: bool
+    timestamp: str
+    error: Optional[str] = None

@@ -9,6 +9,7 @@ __all__ = [
     "SkillFactoryAgent",
     "SWEAgent",
     "ToolCallAgent",
+    "UniFlo",
 ]
 
 
@@ -41,6 +42,10 @@ def __getattr__(name: str):
         from modules.orchestration.agents.manus import Manus
 
         return Manus
+    if name == "UniFlo":
+        from modules.orchestration.agents.uniflo import UniFlo
+
+        return UniFlo
     if name == "MCPAgent":
         from modules.orchestration.agents.mcp import MCPAgent
 

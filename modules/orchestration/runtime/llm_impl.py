@@ -1,6 +1,8 @@
 import math
+import os
 from typing import Dict, List, Optional, Union
 
+import httpx
 import tiktoken
 from openai import (
     APIError,
@@ -39,6 +41,25 @@ MULTIMODAL_MODELS = [
     "claude-3-sonnet-20240229",
     "claude-3-haiku-20240307",
 ]
+
+
+def _llm_trust_env(base_url: str) -> bool:
+    """
+    Decide whether OpenAI-compatible clients should inherit ambient proxy envs.
+
+    In the current developer environment the global SOCKS/HTTP proxy is not
+    reachable, while direct access to the configured provider works. Defaulting
+    to `False` keeps chat/runtime requests independent from machine-level proxy
+    state. Local endpoints still trust the environment by default.
+    """
+    override = os.getenv("OPENUNIFLO_LLM_TRUST_ENV")
+    if override is not None:
+        return override.strip().lower() in {"1", "true", "yes", "on"}
+
+    lowered = (base_url or "").lower()
+    return lowered.startswith("http://127.0.0.1") or lowered.startswith(
+        "http://localhost"
+    )
 
 
 class TokenCounter:
@@ -217,6 +238,9 @@ class LLM:
                     base_url=self.base_url,
                     api_key=self.api_key,
                     api_version=self.api_version,
+                    http_client=httpx.AsyncClient(
+                        trust_env=_llm_trust_env(self.base_url)
+                    ),
                 )
             elif self.api_type == "aws":
                 # Lazy import to avoid requiring boto3 unless AWS is used.
@@ -224,7 +248,13 @@ class LLM:
 
                 self.client = BedrockClient()
             else:
-                self.client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
+                self.client = AsyncOpenAI(
+                    api_key=self.api_key,
+                    base_url=self.base_url,
+                    http_client=httpx.AsyncClient(
+                        trust_env=_llm_trust_env(self.base_url)
+                    ),
+                )
 
             self.token_counter = TokenCounter(self.tokenizer)
 
