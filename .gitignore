@@ -25,6 +25,7 @@ htmlcov/
 logs/
 workspace/
 legacy/backend_runtime/
+skills_test_local/
 
 # Historical caches from previous layouts
 openmanus/.skillsmp_zip_cache/

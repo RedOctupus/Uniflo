@@ -187,35 +187,38 @@ class SkillResolutionService:
                 search_trace.status = WorkflowStepStatus.FAILED
                 search_trace.output_summary = str(remote_exc)
                 search_trace.finished_at = utc_now_iso()
-                manifest = self._create_local_skill(capability)
-                traces.append(
-                    WorkflowTrace(
-                        task_id=task_id,
-                        workflow_id=workflow_id,
-                        step_id=f"create_local_skill_{capability.platform}_{capability.category}",
-                        tool_or_skill_id="skill_factory.create_skill",
-                        input_summary=capability.create_description,
-                        output_summary=manifest.skill_id,
-                        status=WorkflowStepStatus.COMPLETED,
-                        started_at=utc_now_iso(),
-                        finished_at=utc_now_iso(),
-                        artifact_path=manifest.skill_dir or "",
+                if capability.adapter_name != "mock":
+                    manifest = self._create_local_skill(capability)
+                    traces.append(
+                        WorkflowTrace(
+                            task_id=task_id,
+                            workflow_id=workflow_id,
+                            step_id=f"create_local_skill_{capability.platform}_{capability.category}",
+                            tool_or_skill_id="skill_factory.create_skill",
+                            input_summary=capability.create_description,
+                            output_summary=manifest.skill_id,
+                            status=WorkflowStepStatus.COMPLETED,
+                            started_at=utc_now_iso(),
+                            finished_at=utc_now_iso(),
+                            artifact_path=manifest.skill_dir or "",
+                        )
                     )
-                )
-                traces.append(
-                    WorkflowTrace(
-                        task_id=task_id,
-                        workflow_id=workflow_id,
-                        step_id=f"register_skill_{capability.platform}_{capability.category}",
-                        tool_or_skill_id="skill_factory.create_skill",
-                        input_summary=capability.platform,
-                        output_summary=manifest.skill_id,
-                        status=WorkflowStepStatus.COMPLETED,
-                        started_at=utc_now_iso(),
-                        finished_at=utc_now_iso(),
-                        artifact_path=manifest.skill_dir or "",
+                    traces.append(
+                        WorkflowTrace(
+                            task_id=task_id,
+                            workflow_id=workflow_id,
+                            step_id=f"register_skill_{capability.platform}_{capability.category}",
+                            tool_or_skill_id="skill_factory.create_skill",
+                            input_summary=capability.platform,
+                            output_summary=manifest.skill_id,
+                            status=WorkflowStepStatus.COMPLETED,
+                            started_at=utc_now_iso(),
+                            finished_at=utc_now_iso(),
+                            artifact_path=manifest.skill_dir or "",
+                        )
                     )
-                )
+                else:
+                    continue
 
             manifests.append(manifest)
             traces.append(
@@ -240,10 +243,18 @@ class SkillResolutionService:
             category=capability.category,
             workflow_compatible=True,
         )
-        for manifest in manifests:
-            if manifest.status.value == "active":
-                return manifest
-        return manifests[0] if manifests else None
+        preferred = [
+            manifest
+            for manifest in manifests
+            if manifest.status.value == "active"
+            and not (
+                manifest.source_type == "local_factory"
+                and manifest.adapter_name == "mock"
+            )
+        ]
+        if preferred:
+            return preferred[0]
+        return None
 
     async def _install_remote_skill(self, capability: CapabilityRequirement) -> SkillManifest:
         search_result = await self._search_tool.execute(q=capability.search_query, limit=5)

@@ -140,36 +140,132 @@ OpenUniflo 不是单纯的聊天产品，也不是固定功能的工具集合。
 
 - Python 3.12+
 - Node.js 18+
+- 推荐安装 `uv`
 
-### 本地运行
+### 1. 克隆仓库
 
 ```bash
-# 1. 克隆仓库
 git clone <your-remote-url>
-cd OpenUniflo
+cd Uniflo
+```
 
-# 2. 配置与依赖
+### 2. 初始化配置文件
+
+```bash
 cp config/config.example.toml config/config.toml
 cp .env.example .env
+mkdir -p workspace logs
+```
+
+### 3. 配置必要环境变量
+
+至少需要配置一套可用的 LLM；如果你要验证远程 SkillsMP 搜索与安装，还需要配置 SkillsMP key。
+
+`.env` 中建议至少包含：
+
+```bash
+# 必填：主聊天 / agent / API 使用的 LLM
+DEEPSEEK_API_KEY=your-deepseek-api-key
+
+# 可选：当你要从 SkillsMP 远程搜索并安装 skill 时配置
+SKILLSMP_API_KEY=your-skillsmp-api-key
+# SKILLSMP_API_BASE=https://skillsmp.com
+# SKILLSMP_AUTH_SCHEME=Bearer
+```
+
+如果你不用 DeepSeek，也可以直接改 `config/config.toml` 的 `[llm]` 配置，切换到：
+
+- Azure OpenAI
+- Ollama
+- Jiekou.AI
+- Amazon Bedrock
+
+当前默认示例配置读取：
+
+- `DEEPSEEK_API_KEY`
+
+### 4. 安装 Python 依赖
+
+推荐：
+
+```bash
 uv venv && source .venv/bin/activate
 uv pip install -r requirements.txt
+```
 
-# 3. 前端
+或使用标准 `venv + pip`：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 5. 启动后端 API
+
+```bash
+source .venv/bin/activate
+.venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
+```
+
+启动后可先做健康检查：
+
+```bash
+curl -s http://127.0.0.1:8001/health
+curl -s http://127.0.0.1:8001/api/health
+curl -s http://127.0.0.1:8001/api/status
+```
+
+### 6. 启动前端
+
+真实前端源码位于 `modules/frontend_client/web`，根目录 `frontend/` 只是兼容壳。
+
+你可以直接启动正式前端：
+
+```bash
+cd modules/frontend_client/web
+npm install
+VITE_API_URL=http://127.0.0.1:8001 npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+如果你仍想使用兼容入口，也可以：
+
+```bash
 cd frontend
 npm install
 npm run dev
+```
 
-# 4. 后端 API
-cd ..
-.venv/bin/python apps/api/main.py
+### 7. 可选：启动独立 SkillsMP MCP 服务
 
-# 5. MCP 服务（可选）
+只有在你明确需要独立集成服务时再启动；常规 API / workflow 验证不依赖这一步。
+
+```bash
 cd integrations/skillsmp-mcp
 npm install
 node server.js
 ```
 
-> 详细配置说明请参见 `config/config.example.toml`。
+### 8. 最小验证
+
+后端启动后，建议至少执行：
+
+```bash
+curl -s -X POST http://127.0.0.1:8001/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"你现在处于自检模式。禁止调用任何工具。请只返回两个大写字母：OK","stream":false}'
+```
+
+如果你要验证 workflow 与 skill 搜索链路，请继续阅读：
+
+- [场景验证说明](./docs/architecture/scenario_validation_guide.md)
+
+### 配置说明
+
+- LLM 主配置：`config/config.toml`
+- 环境变量示例：`.env.example`
+- MCP 示例配置：`config/mcp.example.json`
+- 当前仓库默认不会再内置本地 mock skill；本地优先使用稳定 skill，本地没有时再尝试远程搜索和安装。
 
 ---
 

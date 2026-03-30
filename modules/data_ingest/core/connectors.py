@@ -110,16 +110,45 @@ def _filter_records(records: Iterable[Dict[str, Any]], query: str) -> List[Dict[
     q = query.strip().lower()
     if not q:
         return [deepcopy(item) for item in items]
+
+    stop_terms = {
+        "帮我",
+        "我想",
+        "一个",
+        "一下",
+        "整理",
+        "推荐",
+        "查询",
+        "查找",
+        "看看",
+        "出差",
+        "旅行",
+        "攻略",
+        "内容",
+        "笔记",
+        "酒店",
+        "住宿",
+        "商品",
+        "购买",
+        "比价",
+    }
+    terms = {q}
+    for chunk in re.findall(r"[\u4e00-\u9fff]{2,}|[a-z0-9]{2,}", q):
+        terms.add(chunk)
+        if re.fullmatch(r"[\u4e00-\u9fff]{3,}", chunk):
+            max_width = min(4, len(chunk))
+            for width in range(2, max_width + 1):
+                for idx in range(0, len(chunk) - width + 1):
+                    terms.add(chunk[idx : idx + width])
+    significant_terms = {term for term in terms if term not in stop_terms}
+    match_terms = significant_terms or terms
+
     out = []
     for record in items:
         blob = json.dumps(record, ensure_ascii=False).lower()
-        if q in blob:
+        if any(term in blob for term in match_terms):
             out.append(deepcopy(record))
-    if out:
-        return out
-    if items:
-        return [deepcopy(items[0])]
-    return []
+    return out
 
 
 MOCK_DATA: Dict[Tuple[str, str], List[Dict[str, Any]]] = {

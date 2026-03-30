@@ -110,8 +110,10 @@ python -m pytest tests/data_ingest/test_service.py tests/skill_library/test_fact
 
 当前这条场景会触发：
 
-- `ctrip_hotel_default`
-- `xiaohongshu_content_default`
+- `resolve_missing_skill_ctrip_hotel`
+- `search_remote_skill_ctrip_hotel`
+- `resolve_missing_skill_xiaohongshu_content`
+- `search_remote_skill_xiaohongshu_content`
 - `data_ingest_normalize`
 
 ## 前提条件
@@ -152,8 +154,13 @@ curl -s http://127.0.0.1:8001/health
 预期返回：
 
 ```json
-{"ok":true,"service":"openuniflo-backend","skills":3}
+{"ok":true,"service":"openuniflo-backend","skills":0}
 ```
+
+说明：
+
+- 当前仓库默认不再内置本地 mock skill bundle。
+- 如果后续你已经成功从远程安装过可用 skill，这里的 `skills` 数字可能大于 `0`，属于正常现象。
 
 ## 步骤 3：提交场景任务
 
@@ -271,9 +278,14 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); conn
 
 预期结果里至少应包含：
 
-- `summary = "Collected 2 batches and normalized 2 records."`
-- `sources` 长度为 `2`
-- `trace_refs` 长度约为 `3`
+- `summary` 字段存在
+- `trace_refs` 字段存在
+- 结果对象可以正常反序列化查询
+
+说明：
+
+- 当前场景 A 的主要目的，是验证“workflow 能提交、远程 skill 搜索会触发、结果和 trace 能落库可查询”。
+- 由于仓库默认已不再保留本地 mock skill，且远程 SkillsMP 是否存在可安装 skill 取决于线上实际数据，`total_records` 可能为 `0`，这不应再直接判定为主链路失败。
 
 ## 步骤 6：查询 trace
 
@@ -284,7 +296,13 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); rows
 预期看到类似：
 
 ```python
-['collect_ctrip_hotel_default', 'collect_xiaohongshu_content_default', 'normalize_results']
+[
+  'resolve_missing_skill_ctrip_hotel',
+  'search_remote_skill_ctrip_hotel',
+  'resolve_missing_skill_xiaohongshu_content',
+  'search_remote_skill_xiaohongshu_content',
+  'normalize_results'
+]
 ```
 
 ## 验收标准
@@ -300,8 +318,7 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); rows
 - task 状态能进入 `completed`
 - result 已写入
 - trace 已写入
-- 最终摘要为：
-  - `Collected 2 batches and normalized 2 records.`
+- trace 中可看到缺失 skill 的解析和远程搜索步骤
 
 ## 如何理解这次验证结果
 
@@ -316,13 +333,15 @@ python -c "import sqlite3; conn=sqlite3.connect('workspace/openuniflo.db'); rows
 
 但这次验证**不代表业务数据已经是真实生产数据**。
 
-当前默认 skill 仍然是 demo/mock 风格数据，因此它更适合验证：
+当前场景 A 更适合验证：
 
 - 系统主流程
 - 目录重构后的运行完整性
 - 模块协作是否通畅
 
 而不是验证“杭州酒店和攻略数据已经真实接入”。
+
+如果你要验证“确实能拿到真实数据并完成自动补 skill”，请优先使用下面的场景 B。
 
 ## 验证完成后停止服务
 
@@ -337,7 +356,8 @@ lsof -tiTCP:8001 -sTCP:LISTEN | xargs -I {} kill {}
 ```bash
 cd modules/frontend_client/web
 npm install
-VITE_API_URL=http://127.0.0.1:8001 npm run dev -- --host 127.0.0.1 --port 5173
+VITE_API_URL=http://127.0.0.1:8001 
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
 预期：
@@ -378,4 +398,3 @@ curl -s -X POST http://127.0.0.1:8001/workflow/submit \
 
 - task 进入 `completed`
 - 最终 result 的 `total_records` 大于 0
-

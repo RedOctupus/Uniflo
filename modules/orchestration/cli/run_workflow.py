@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import time
 from pathlib import Path
@@ -19,11 +20,15 @@ for _env in (
 
 
 async def main() -> None:
+    parser = argparse.ArgumentParser(description="Run workflow planning with a prompt")
+    parser.add_argument("--prompt", type=str, required=False, help="Input prompt for the workflow")
+    args = parser.parse_args()
+
     agents = {"manus": Manus()}
     if config.run_flow_config.use_data_analysis_agent:
         agents["data_analysis"] = DataAnalysis()
-    prompt = input("Enter your prompt: ")
-    if prompt.strip().isspace() or not prompt:
+    prompt = args.prompt if args.prompt else input("Enter your prompt: ")
+    if not prompt.strip():
         logger.warning("Empty prompt provided.")
         return
     flow = FlowFactory.create_flow(flow_type=FlowType.PLANNING, agents=agents)
