@@ -6,6 +6,8 @@ from modules.business_logic.tools.normalize import DataNormalizeTool
 from modules.data_ingest.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.prompts.manus import NEXT_STEP_PROMPT, SYSTEM_PROMPT
 from modules.orchestration.runtime.tools.ask_human import AskHuman
+from modules.orchestration.runtime.tools.xhs_mediacrawler_tool import XhsMediaCrawlerTool
+from modules.orchestration.runtime.tools.lark_cli_tool import LarkCliTool
 from modules.orchestration.runtime.tools.skill_registry import (
     SkillFactoryCreateTool,
     SkillRegistryListTool,
@@ -58,6 +60,8 @@ class Manus(ToolCallAgent):
             SkillFactoryCreateTool(),
             SkillRegistryListTool(),
             CommandExecute(),
+            XhsMediaCrawlerTool(),
+            LarkCliTool(),
             Terminate(),
         )
     )

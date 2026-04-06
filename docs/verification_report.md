@@ -12,9 +12,9 @@
 | **审计查询层** | 任务列表及详情 API | ✅ 完成 | 扩展了 `/tasks` 接口和 `/tasks/{task_id}/traces`，并完善了轨迹结构。 |
 | **后台任务层** | 任务调度模型及控制接口 | ✅ 完成 | `BackgroundJob` 状态机可用，支持 `pause/resume/terminate` 操作。 |
 | **设置管理层** | 数据源及导出状态接口 | ✅ 完成 | `/settings/datasources` 接口已实现。 |
-| **增强工具接入** | `XhsMediaCrawlerTool` | ✅ 完成 | 已迁移至主线并适配了 `BaseTool`，支持输出标准化与 Trace。 |
-| **增强工具接入** | `LarkCliTool` | ✅ 完成 | 已作为可选协作工具迁移至 `modules/orchestration/runtime/tools/`。 |
-| **增强工具接入** | `third_party/MediaCrawler` | ✅ 完成 | 作为 vendor 依赖引入。 |
+| **增强工具接入** | `XhsMediaCrawlerTool` | ⚠️ 部分完成 | 文件已迁入并作为可选增强能力注册，即使未配置 uv 或 MediaCrawler 也不阻断主服务。 |
+| **增强工具接入** | `LarkCliTool` | ⚠️ 部分完成 | 文件已迁入并作为可选增强能力注册，即使未配置 lark-cli 也不阻断主服务。 |
+| **增强工具接入** | `third_party/MediaCrawler` | ⚠️ 部分完成 | 作为可选增强能力的 vendor 依赖引入。 |
 
 ## 2. 接口兼容性测试结果
 - 新增接口完全符合 `dev0.0.1` 规范。

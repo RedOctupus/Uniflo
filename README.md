@@ -326,3 +326,7 @@ OpenUniflo/
 ## License
 
 本项目采用 [LICENSE](./LICENSE) 中指定的开源协议。
+
+## 可选增强能力 (Optional Enhancements)
+- **MediaCrawler (小红书数据接入)**: 提供跨平台的数据采集增强能力。未配置 \`uv\` 或 \`third_party/MediaCrawler\` 环境时，主服务仍正常运行，仅在调用此工具时返回失败提示。
+- **Lark-CLI (飞书协作接入)**: 提供飞书文档、日历等能力的打通。未配置或未授权 \`lark-cli\` 时，不阻断主服务。

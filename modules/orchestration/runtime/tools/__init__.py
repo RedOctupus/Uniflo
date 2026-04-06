@@ -131,4 +131,10 @@ def __getattr__(name: str):
         from modules.orchestration.runtime.tools.web_search import WebSearch
 
         return WebSearch
+    if name == "XhsMediaCrawlerTool":
+        from modules.orchestration.runtime.tools.xhs_mediacrawler_tool import XhsMediaCrawlerTool
+        return XhsMediaCrawlerTool
+    if name == "LarkCliTool":
+        from modules.orchestration.runtime.tools.lark_cli_tool import LarkCliTool
+        return LarkCliTool
     raise AttributeError(name)
