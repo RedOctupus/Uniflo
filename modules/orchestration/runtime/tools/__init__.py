@@ -21,6 +21,8 @@ __all__ = [
     "Terminate",
     "ToolCollection",
     "WebSearch",
+    "XhsMediaCrawlerTool",
+    "LarkCliTool",
 ]
 
 
