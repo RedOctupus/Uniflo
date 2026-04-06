@@ -13,6 +13,16 @@ from modules.business_logic.tools.normalize import DataNormalizeTool
 from modules.data_ingest.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.data_ingest.skill_registry import skill_factory, skill_library
 from modules.orchestration.api.chat_service import ChatAgentRuntime
+
+from shared.schemas.assets import WorkflowTemplate, UserWorkflowAsset, UserSkillAsset
+from shared.schemas.market import MarketItem
+from shared.schemas.background_jobs import BackgroundJob
+from modules.orchestration.api.asset_models import SaveWorkflowRequest, AssetResponse, ListWorkflowAssetsResponse, ListSkillAssetsResponse
+from modules.orchestration.api.market_models import PublishRequest, InstallRequest, ListMarketItemsResponse
+from modules.orchestration.api.job_models import CreateJobRequest, JobResponse, ListJobsResponse
+import uuid
+from datetime import datetime
+
 from modules.orchestration.api.models import (
     AgentStatusResponse,
     ChatRequest,
@@ -222,3 +232,163 @@ async def workflow_result(task_id: str):
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="task not found") from exc
     return {"ok": True, "task": task.model_dump(mode="json"), "traces": workflow_store.list_traces(task_id)}
+
+
+# --- Assets API ---
+@app.post("/assets/workflow", response_model=AssetResponse)
+async def save_workflow_asset(request: SaveWorkflowRequest):
+    user_id = "default_user"
+    try:
+        task = workflow_store.get_task(request.task_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="task not found")
+
+    template_id = f"tpl_{uuid.uuid4().hex[:12]}"
+    template = WorkflowTemplate(
+        template_id=template_id,
+        name=request.name,
+        description=request.description,
+        category=request.category,
+        tags=request.tags,
+        source_type="chat_task",
+        definition_json=task.result_json,
+        created_from_task_id=request.task_id
+    )
+    workflow_store.save_workflow_template(template)
+
+    asset_id = f"ast_{uuid.uuid4().hex[:12]}"
+    asset = UserWorkflowAsset(
+        asset_id=asset_id,
+        template_id=template_id,
+        user_id=user_id,
+        display_name=request.name
+    )
+    workflow_store.save_user_workflow_asset(asset)
+    return AssetResponse(status="success", asset_id=asset_id)
+
+@app.get("/assets/workflow", response_model=ListWorkflowAssetsResponse)
+async def list_workflow_assets():
+    user_id = "default_user"
+    items = workflow_store.get_user_workflow_assets(user_id)
+    return ListWorkflowAssetsResponse(items=items)
+
+@app.get("/assets/skill", response_model=ListSkillAssetsResponse)
+async def list_skill_assets():
+    user_id = "default_user"
+    items = workflow_store.get_user_skill_assets(user_id)
+    return ListSkillAssetsResponse(items=items)
+
+# --- Market API ---
+@app.post("/market/publish", response_model=AssetResponse)
+async def publish_market_item(request: PublishRequest):
+    market_id = f"mkt_{uuid.uuid4().hex[:12]}"
+    item = MarketItem(
+        market_id=market_id,
+        item_type=request.item_type,
+        name=request.name,
+        description=request.description,
+        category=request.category,
+        tags=request.tags,
+        publisher="default_user"
+    )
+    if request.item_type == "app":
+        item.source_template_id = request.asset_id
+    else:
+        item.source_skill_id = request.asset_id
+
+    workflow_store.publish_market_item(item)
+    return AssetResponse(status="success", asset_id=market_id)
+
+@app.get("/market/items", response_model=ListMarketItemsResponse)
+async def list_market_items():
+    items = workflow_store.get_market_items()
+    return ListMarketItemsResponse(items=items)
+
+@app.post("/market/install", response_model=AssetResponse)
+async def install_market_item(request: InstallRequest):
+    item = workflow_store.get_market_item(request.market_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="market item not found")
+
+    user_id = "default_user"
+    asset_id = f"ast_{uuid.uuid4().hex[:12]}"
+
+    if item.item_type == "app":
+        asset = UserWorkflowAsset(
+            asset_id=asset_id,
+            template_id=item.source_template_id or "",
+            user_id=user_id,
+            display_name=item.name,
+            installed_from_market_id=item.market_id
+        )
+        existing = workflow_store.get_user_workflow_assets(user_id)
+        if any(a.installed_from_market_id == item.market_id for a in existing):
+            raise HTTPException(status_code=400, detail="Already installed")
+        workflow_store.save_user_workflow_asset(asset)
+    else:
+        asset = UserSkillAsset(
+            asset_id=asset_id,
+            skill_id=item.source_skill_id or "",
+            user_id=user_id,
+            display_name=item.name,
+            installed_from_market_id=item.market_id
+        )
+        existing = workflow_store.get_user_skill_assets(user_id)
+        if any(a.installed_from_market_id == item.market_id for a in existing):
+            raise HTTPException(status_code=400, detail="Already installed")
+        workflow_store.save_user_skill_asset(asset)
+
+    return AssetResponse(status="success", asset_id=asset_id)
+
+# --- Audit & Tasks API ---
+@app.get("/tasks")
+async def list_all_tasks(limit: int = 50):
+    tasks = workflow_store.get_all_tasks(limit)
+    return {"ok": True, "tasks": tasks}
+
+@app.get("/tasks/{task_id}/traces")
+async def get_task_traces(task_id: str):
+    traces = workflow_store.list_traces(task_id)
+    return {"ok": True, "traces": traces}
+
+# --- Background Jobs API ---
+@app.post("/jobs", response_model=JobResponse)
+async def create_background_job(request: CreateJobRequest):
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    user_id = "default_user"
+    job = BackgroundJob(
+        job_id=job_id,
+        template_id=request.template_id,
+        user_id=user_id,
+        name=request.name,
+        schedule_type=request.schedule_type,
+        schedule_config_json=request.schedule_config_json
+    )
+    workflow_store.save_background_job(job)
+    return JobResponse(status="success", job_id=job_id)
+
+@app.get("/jobs", response_model=ListJobsResponse)
+async def list_background_jobs():
+    user_id = "default_user"
+    jobs = workflow_store.get_background_jobs(user_id)
+    return ListJobsResponse(items=jobs)
+
+@app.post("/jobs/{job_id}/{action}")
+async def control_background_job(job_id: str, action: str):
+    if action not in ["pause", "resume", "terminate"]:
+        raise HTTPException(status_code=400, detail="invalid action")
+
+    status_map = {"pause": "paused", "resume": "running", "terminate": "terminated"}
+    workflow_store.update_background_job_status(job_id, status_map[action])
+    return {"ok": True, "status": status_map[action]}
+
+# --- Settings & Management ---
+@app.get("/settings/datasources")
+async def list_datasources():
+    return {
+        "ok": True,
+        "datasources": [
+            {"name": "Local File System", "status": "connected", "description": "Access local files"},
+            {"name": "Web Crawler", "status": "connected", "description": "General web scraping"}
+        ]
+    }
