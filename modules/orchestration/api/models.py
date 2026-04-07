@@ -46,6 +46,7 @@ class ChatResponse(BaseModel):
     status: str = "success"
     metadata: Dict[str, Any] = Field(default_factory=dict)
     session_id: Optional[str] = None
+    run_id: Optional[str] = None
     requires_followup: bool = False
     error: Optional[str] = None
 

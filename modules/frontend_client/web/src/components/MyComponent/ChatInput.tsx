@@ -69,17 +69,6 @@ export default function ChatInput({
           <span className="hint-text">AI 正在等待更多输入以继续执行</span>
         </div>
       ) : null}
-
-      {isStreaming ? (
-        <div className="streaming-status">
-          <div className="streaming-indicator">
-            <div className="streaming-dot" />
-            <div className="streaming-dot" />
-            <div className="streaming-dot" />
-          </div>
-          <span className="streaming-text">正在接收流式响应</span>
-        </div>
-      ) : null}
     </div>
   );
 }

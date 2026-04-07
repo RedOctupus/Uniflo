@@ -9,7 +9,9 @@ from typing import AsyncIterator, Awaitable, Callable, Optional
 from fastapi.responses import StreamingResponse
 
 from modules.audit_trace.store import workflow_store
+from modules.audit_trace.store.run_store import RunStore
 from modules.orchestration.agents.uniflo import UniFlo
+from modules.orchestration.run.engine import RunEngine
 from shared.schemas.runtime_messages import AgentState, Message
 
 
@@ -28,6 +30,7 @@ class ChatAgentRuntime:
 
     def __init__(
         self,
+        run_engine: RunEngine,
         *,
         store=workflow_store,
         agent_factory: Optional[Callable[[], Awaitable[UniFlo]]] = None,
@@ -36,6 +39,7 @@ class ChatAgentRuntime:
         self._lock = asyncio.Lock()
         self.last_error: str = ""
         self._store = store
+        self._run_engine = run_engine
         self._agent_factory = agent_factory or UniFlo.create
 
     @property
@@ -118,8 +122,22 @@ class ChatAgentRuntime:
             raise
 
     async def run(self, prompt: str, session_id: Optional[str] = None) -> dict:
+        # P1-D: Create or advance Run
+        # --- Phase 1 Compatibility Strategy ---
+        # Currently, chat requests create or advance a `Run`, but we reuse `run_id` as `session_id`.
+        # This is a temporary implicit coupling to avoid breaking the frontend during Phase 1.
+        # In subsequent phases, `session_id` and `run_id` will be explicitly separated.
+        if not session_id:
+            run = self._run_engine.create_run(entry_type="chat", goal=prompt)
+            session_id = run.run_id
+        else:
+            try:
+                run = self._run_engine.advance_run(session_id)
+            except ValueError:
+                pass
         async with self._lock:
             async with self._prepare_agent(session_id) as (agent, resolved_session_id):
+                initial_msg_count = len(agent.messages)
                 agent.update_memory("user", prompt)
                 self._store.append_chat_message(
                     resolved_session_id,
@@ -130,7 +148,10 @@ class ChatAgentRuntime:
                 content = "No steps executed"
                 step_count = 0
                 async with agent.state_context(AgentState.RUNNING):
-                    while step_count < agent.max_steps and agent.state != AgentState.FINISHED:
+                    while (
+                        step_count < agent.max_steps
+                        and agent.state != AgentState.FINISHED
+                    ):
                         step_count += 1
                         step_result = await agent.step()
                         content = step_result
@@ -144,7 +165,23 @@ class ChatAgentRuntime:
                         if step_count >= agent.max_steps:
                             agent.current_step = 0
                             agent.state = AgentState.IDLE
-                            content = f"Terminated: Reached max steps ({agent.max_steps})"
+                            content = (
+                                f"Terminated: Reached max steps ({agent.max_steps})"
+                            )
+                        else:
+                            content = None
+                            new_messages = agent.messages[initial_msg_count:]
+                            for msg in reversed(new_messages):
+                                if msg.role == "assistant" and msg.content:
+                                    content = msg.content
+                                    break
+                            if not content:
+                                for msg in reversed(new_messages):
+                                    if msg.role == "tool" and msg.name != "terminate" and msg.content:
+                                        content = f"执行完成。最近操作结果：\n```text\n{msg.content}\n```"
+                                        break
+                            if not content:
+                                content = "执行完毕，但未能生成有效的最终答案文本。"
                 self._store.append_chat_message(
                     resolved_session_id,
                     role="assistant",
@@ -162,6 +199,7 @@ class ChatAgentRuntime:
                 "content": content,
                 "status": "success",
                 "session_id": resolved_session_id,
+                "run_id": session_id,
                 "metadata": {
                     "steps": step_count,
                     "agent": agent.name,
@@ -169,10 +207,28 @@ class ChatAgentRuntime:
                 },
             }
 
-    async def stream(self, prompt: str, session_id: Optional[str] = None) -> StreamingResponse:
+    async def stream(
+        self, prompt: str, session_id: Optional[str] = None
+    ) -> StreamingResponse:
+        # P1-D: Create or advance Run
+        # --- Phase 1 Compatibility Strategy ---
+        # Same as `run()`, we temporarily reuse `run_id` as `session_id` to maintain Phase 1 boundaries.
+        if not session_id:
+            run = self._run_engine.create_run(entry_type="chat", goal=prompt)
+            session_id = run.run_id
+        else:
+            try:
+                run = self._run_engine.advance_run(session_id)
+            except ValueError:
+                pass
+
         async def event_stream() -> AsyncIterator[str]:
             async with self._lock:
-                async with self._prepare_agent(session_id) as (agent, resolved_session_id):
+                async with self._prepare_agent(session_id) as (
+                    agent,
+                    resolved_session_id,
+                ):
+                    initial_msg_count = len(agent.messages)
                     self._store.append_chat_message(
                         resolved_session_id,
                         role="user",
@@ -193,7 +249,10 @@ class ChatAgentRuntime:
                     max_steps = getattr(agent, "max_steps", 20)
                     try:
                         async with agent.state_context(AgentState.RUNNING):
-                            while step_count < max_steps and agent.state != AgentState.FINISHED:
+                            while (
+                                step_count < max_steps
+                                and agent.state != AgentState.FINISHED
+                            ):
                                 step_count += 1
                                 step_event = {
                                     "type": "thinking",
@@ -205,14 +264,20 @@ class ChatAgentRuntime:
                                 yield f"data: {json.dumps(step_event, ensure_ascii=False)}\n\n"
 
                                 step_result = await agent.step()
-                                result_event = {
-                                    "type": "response",
-                                    "content": step_result,
-                                    "step": step_count,
-                                    "session_id": resolved_session_id,
-                                    "timestamp": _utc_now(),
-                                }
-                                yield f"data: {json.dumps(result_event, ensure_ascii=False)}\n\n"
+                                
+                                # Send tool calls as thinking if any
+                                if hasattr(agent, "tool_calls") and agent.tool_calls:
+                                    tool_names = [call.function.name for call in agent.tool_calls]
+                                    if tool_names:
+                                        tools_str = ", ".join(tool_names)
+                                        thinking_event = {
+                                            "type": "thinking",
+                                            "content": f"Executing tools: {tools_str}",
+                                            "step": step_count,
+                                            "session_id": resolved_session_id,
+                                            "timestamp": _utc_now(),
+                                        }
+                                        yield f"data: {json.dumps(thinking_event, ensure_ascii=False)}\n\n"
 
                                 if agent.is_stuck():
                                     agent.handle_stuck_state()
@@ -231,12 +296,18 @@ class ChatAgentRuntime:
                                         role="assistant",
                                         content=final_content,
                                         status="completed",
-                                        metadata={"steps": step_count, "agent": agent.name},
+                                        metadata={
+                                            "steps": step_count,
+                                            "agent": agent.name,
+                                        },
                                     )
                                     self._store.update_chat_session(
                                         resolved_session_id,
                                         status="active",
-                                        metadata={"agent": agent.name, "steps": step_count},
+                                        metadata={
+                                            "agent": agent.name,
+                                            "steps": step_count,
+                                        },
                                     )
                                     yield f"data: {json.dumps(done, ensure_ascii=False)}\n\n"
                                     break
@@ -246,7 +317,19 @@ class ChatAgentRuntime:
                                     agent.state = AgentState.IDLE
                                     final_content = f"Terminated: Reached max steps ({agent.max_steps})"
                                 else:
-                                    final_content = "Agent execution completed"
+                                    final_content = None
+                                    new_messages = agent.messages[initial_msg_count:]
+                                    for msg in reversed(new_messages):
+                                        if msg.role == "assistant" and msg.content:
+                                            final_content = msg.content
+                                            break
+                                    if not final_content:
+                                        for msg in reversed(new_messages):
+                                            if msg.role == "tool" and msg.name != "terminate" and msg.content:
+                                                final_content = f"执行完成。最近操作结果：\n```text\n{msg.content}\n```"
+                                                break
+                                    if not final_content:
+                                        final_content = "执行完毕，但未能生成有效的最终答案文本。"
                                 self._store.append_chat_message(
                                     resolved_session_id,
                                     role="assistant",

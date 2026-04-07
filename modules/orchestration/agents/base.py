@@ -22,9 +22,7 @@ class BaseAgent(BaseModel, ABC):
     current_step: int = Field(default=0)
     duplicate_threshold: int = 2
 
-    class Config:
-        arbitrary_types_allowed = True
-        extra = "allow"
+    model_config = {"arbitrary_types_allowed": True, "extra": "allow"}
 
     @model_validator(mode="after")
     def initialize_agent(self) -> "BaseAgent":
@@ -73,7 +71,9 @@ class BaseAgent(BaseModel, ABC):
             self.update_memory("user", request)
         results: List[str] = []
         async with self.state_context(AgentState.RUNNING):
-            while self.current_step < self.max_steps and self.state != AgentState.FINISHED:
+            while (
+                self.current_step < self.max_steps and self.state != AgentState.FINISHED
+            ):
                 self.current_step += 1
                 logger.info(f"Executing step {self.current_step}/{self.max_steps}")
                 step_result = await self.step()

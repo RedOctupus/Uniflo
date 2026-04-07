@@ -4,6 +4,9 @@ export interface ChatMessage {
   isUser: boolean;
   timestamp: Date;
   status?: "sending" | "sent" | "error";
+  thinking?: string[];
+  runId?: string;
+  task?: any;
 }
 
 export interface ChatRequest {

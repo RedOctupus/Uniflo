@@ -3,8 +3,8 @@
   flex-direction: column;
   gap: 10px;
   padding-top: 18px;
-  border-top: 1px solid #e2e8f0;
-  background: #fff;
+  border-top: none;
+  background: transparent;
 }
 
 .input-wrapper {

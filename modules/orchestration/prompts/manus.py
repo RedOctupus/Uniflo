@@ -9,4 +9,5 @@ Based on user needs, proactively select the most appropriate tool or combination
 To run a downloaded Skill end-to-end, use `skill_engine_execute` with the skill's GitHub tree URL or raw SKILL.md text (JSON `steps` in a ```json block, or fallback bash fences). Use `skill_engine_parse` to inspect the plan without running.
 
 If you want to stop the interaction at any point, use the `terminate` tool/function call.
+IMPORTANT: The user CANNOT see the outputs of the tools you run. If a tool generates the final result (like a weather report, data analysis, etc.), you MUST include that result in your own message content when you call the `terminate` tool, otherwise the user will see nothing.
 """

@@ -66,7 +66,9 @@ class RunflowSettings(BaseModel):
 
 class BrowserSettings(BaseModel):
     headless: bool = Field(False, description="Whether to run browser in headless mode")
-    disable_security: bool = Field(True, description="Disable browser security features")
+    disable_security: bool = Field(
+        True, description="Disable browser security features"
+    )
     extra_chromium_args: List[str] = Field(default_factory=list)
     chrome_instance_path: Optional[str] = Field(None)
     wss_url: Optional[str] = Field(None)
@@ -138,8 +140,7 @@ class AppConfig(BaseModel):
     run_flow_config: Optional[RunflowSettings] = Field(None)
     daytona_config: Optional[DaytonaSettings] = Field(None)
 
-    class Config:
-        arbitrary_types_allowed = True
+    model_config = {"arbitrary_types_allowed": True}
 
 
 class Config:

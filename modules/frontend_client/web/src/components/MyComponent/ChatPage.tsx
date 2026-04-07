@@ -7,7 +7,7 @@ import MarketPage from "./MarketPage";
 import SettingsPage from "./SettingsPage";
 import Sidebar from "./Sidebar";
 import TrackingAuditPage from "./TrackingAuditPage";
-import WorkflowSkillsPage from "./WorkflowSkillsPage";
+import LibraryPage from "./LibraryPage";
 import "./ChatPage.css";
 
 export default function ChatPage() {
@@ -21,27 +21,35 @@ export default function ChatPage() {
   }, []);
 
   function renderMainContent() {
-    if (activeTab === "对话") return <DialogPage />;
     if (activeTab === "市场") return <MarketPage />;
-    if (activeTab === "工作流与 Skills") return <WorkflowSkillsPage />;
+    if (activeTab === "对话") return <DialogPage />;
+    if (activeTab === "我的应用与技能") return <LibraryPage />;
     if (activeTab === "后台运行") return <BackendRunPage />;
     if (activeTab === "轨迹与审计") return <TrackingAuditPage />;
-    if (activeTab === "设置") return <SettingsPage />;
-    return null;
+    if (activeTab === "配置") return <SettingsPage />;
+    return <DialogPage />;
+  }
+
+  function getTabSubtitle() {
+    switch (activeTab) {
+      case "市场": return "浏览系统预设与市场发布能力。";
+      case "对话": return "与 Agent 交互，探索能力并沉淀资产。";
+      case "我的应用与技能": return "管理您的二级 Skill (应用) 与一级原子能力资产。";
+      case "后台运行": return "查看和管理正在后台执行的任务。";
+      case "轨迹与审计": return "查看基于 Run 视角的完整执行轨迹。";
+      case "配置": return "系统治理与基础配置。";
+      default: return "前端 UI 展示";
+    }
   }
 
   return (
     <div className="chat-page-container">
-      <Sidebar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        agentReady={Boolean(health?.agent_initialized ?? agentStatus?.agent_initialized)}
-      />
+      <Sidebar />
       <main className="chat-main">
         <div className="chat-shell-header">
           <div>
-            <h1>OpenUniflo Frontend</h1>
-            <p>当前默认前端已切换为 `feature/FBR-v1` 整体 UI，并对齐当前 `/api/chat` 与 `/workflow/*`。</p>
+            <h1>{activeTab}</h1>
+            <p>{getTabSubtitle()}</p>
           </div>
           <div className="chat-shell-meta">
             <span>runtime: {agentStatus?.status ?? "unknown"}</span>

@@ -7,7 +7,7 @@ from shared.schemas.market import MarketItem
 
 class PublishRequest(BaseModel):
     asset_id: str
-    item_type: str  # "app" or "skill"
+    item_type: str  # "second_level_skill" or "skill"
     name: str
     description: str
     category: str
@@ -18,5 +18,9 @@ class InstallRequest(BaseModel):
     market_id: str
 
 
+class MarketItemResponse(MarketItem):
+    installed: bool = False
+
+
 class ListMarketItemsResponse(BaseModel):
-    items: List[MarketItem]
+    items: List[MarketItemResponse]

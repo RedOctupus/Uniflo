@@ -1,5 +1,16 @@
 # Repository Conventions
 
+## Global Term Constraints
+
+Before applying any repository rule, first follow:
+
+- [global_term_constraints.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/architecture/global_term_constraints.md)
+
+In particular:
+
+- the formal concept for OpenUniflo's core composite capability is `二级 Skill`
+- `workflow` remains only as a historical compatibility name and must not be used as a new formal product term
+
 ## Canonical Runtime Paths
 
 - Python virtualenv: `.venv/`

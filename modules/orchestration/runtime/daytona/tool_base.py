@@ -55,22 +55,20 @@ class SandboxToolsBase(BaseTool):
     workspace_path: str = Field(default="/workspace", exclude=True)
     _sessions: dict[str, str] = {}
 
-    class Config:
-        arbitrary_types_allowed = True
-        underscore_attrs_are_private = True
+    model_config = {"arbitrary_types_allowed": True}
 
     async def _ensure_sandbox(self) -> Sandbox:
         if self._sandbox is None:
             try:
-                from modules.orchestration.runtime.daytona.sandbox import (
-                    create_sandbox,
-                )
+                from modules.orchestration.runtime.daytona.sandbox import create_sandbox
 
                 self._sandbox = create_sandbox(password=config.daytona.VNC_password)
                 if not SandboxToolsBase._urls_printed:
                     vnc_link = self._sandbox.get_preview_link(6080)
                     website_link = self._sandbox.get_preview_link(8080)
-                    vnc_url = vnc_link.url if hasattr(vnc_link, "url") else str(vnc_link)
+                    vnc_url = (
+                        vnc_link.url if hasattr(vnc_link, "url") else str(vnc_link)
+                    )
                     website_url = (
                         website_link.url
                         if hasattr(website_link, "url")
@@ -89,10 +87,11 @@ class SandboxToolsBase(BaseTool):
             if sandbox_state in {"ARCHIVED", "STOPPED"}:
                 logger.info(f"Sandbox is in {sandbox_state} state. Starting...")
                 try:
+                    from daytona import Daytona, DaytonaConfig
+
                     from modules.orchestration.runtime.daytona.sandbox import (
                         start_supervisord_session,
                     )
-                    from daytona import Daytona, DaytonaConfig
 
                     daytona_settings = config.daytona
                     daytona = Daytona(

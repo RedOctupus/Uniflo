@@ -12,7 +12,7 @@ import type {
 } from "../types/chat";
 
 function getApiBase() {
-  return (import.meta.env.VITE_API_URL as string | undefined) ?? "http://127.0.0.1:8001";
+  return (import.meta.env.VITE_API_URL as string | undefined) ?? "http://127.0.0.1:8000";
 }
 
 async function parseJsonSafe(response: Response) {
@@ -133,6 +133,15 @@ export async function sendChatMessage(prompt: string, sessionId?: string): Promi
   return (await response.json()) as ChatResponse;
 }
 
+export async function getChatHistory(sessionId: string): Promise<any[]> {
+  const response = await fetch(`${getApiBase()}/api/chat/${sessionId}/history`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  const data = await response.json();
+  return data.messages || [];
+}
+
 export async function checkHealth(): Promise<{ ok: boolean; service: string; skills: number }> {
   const response = await fetch(`${getApiBase()}/health`);
   if (!response.ok) {
@@ -166,7 +175,7 @@ export async function listSkills(): Promise<SkillManifest[]> {
   return data.skills ?? [];
 }
 
-export async function submitWorkflow(request: string): Promise<{ ok: boolean; task_id: string }> {
+export async function submitWorkflow(request: string): Promise<{ ok: boolean; task_id: string; run_id: string }> {
   const response = await fetch(`${getApiBase()}/workflow/submit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -188,6 +197,217 @@ export async function getWorkflowStatus(taskId: string): Promise<{ task: Workflo
 
 export async function getWorkflowResult(taskId: string): Promise<{ ok: boolean; task: WorkflowTask; traces: TraceRecord[] }> {
   const response = await fetch(`${getApiBase()}/workflow/${taskId}/result`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export interface UserSkillAsset {
+  asset_id: string;
+  skill_id: string;
+  user_id: string;
+  display_name: string;
+  installed_from_market_id?: string;
+  created_at: string;
+}
+
+export async function listUserSkillAssets(): Promise<UserSkillAsset[]> {
+  const response = await fetch(`${getApiBase()}/assets/skill`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  const data = await response.json();
+  return data.items || [];
+}
+
+export async function deleteUserSkillAsset(assetId: string): Promise<{ ok: boolean }> {
+  const response = await fetch(`${getApiBase()}/assets/skill/${assetId}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+export interface MarketItem {
+  market_id: string;
+  item_type: string;
+  source_second_level_skill_id?: string;
+  source_skill_id?: string;
+  name: string;
+  description: string;
+  category: string;
+  tags: string[];
+  publisher: string;
+  published_at: string;
+  status: string;
+  installed?: boolean;
+}
+
+export async function publishMarketItem(assetId: string, itemType: string, name: string, description: string): Promise<{ status: string; asset_id: string }> {
+  const response = await fetch(`${getApiBase()}/market/publish`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ asset_id: assetId, item_type: itemType, name, description, category: "default", tags: [] }),
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export async function listMarketItems(): Promise<MarketItem[]> {
+  const response = await fetch(`${getApiBase()}/market/items`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  const data = await response.json();
+  return data.items || [];
+}
+
+export async function installMarketItem(marketId: string): Promise<{ status: string; asset_id: string }> {
+  const response = await fetch(`${getApiBase()}/market/install`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ market_id: marketId }),
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export interface SecondLevelSkillAsset {
+  asset_id: string;
+  second_level_skill_id: string;
+  user_id: string;
+  display_name: string;
+  status: string;
+  installed_from_market_id?: string;
+  asset_created_at: string;
+
+  name: string;
+  description: string;
+  category: string;
+  tags: string[];
+  source_run_id?: string;
+  input_contract_summary: Record<string, unknown>;
+  output_contract_summary: Record<string, unknown>;
+  dependency_summary: Record<string, unknown>;
+  definition_summary: Record<string, unknown>;
+  template_created_at: string;
+}
+
+export async function saveSecondLevelSkill(runId: string, name: string, description: string): Promise<{ status: string; asset_id: string; second_level_skill_id: string }> {
+  const response = await fetch(`${getApiBase()}/assets/second_level_skill`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ run_id: runId, name, description, category: "default", tags: [] }),
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export async function listSecondLevelSkills(): Promise<SecondLevelSkillAsset[]> {
+  const response = await fetch(`${getApiBase()}/assets/second_level_skill`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  const data = await response.json();
+  return data.items || [];
+}
+
+export async function deleteSecondLevelSkill(assetId: string): Promise<{ ok: boolean }> {
+  const response = await fetch(`${getApiBase()}/assets/second_level_skill/${assetId}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+// --- Phase 6 Run-centric APIs ---
+
+export async function getRuns(limit = 50, offset = 0): Promise<any[]> {
+  const response = await fetch(`${getApiBase()}/runs?limit=${limit}&offset=${offset}`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  const data = await response.json();
+  return data.runs || [];
+}
+
+export async function getRunDetail(runId: string): Promise<any> {
+  const response = await fetch(`${getApiBase()}/runs/${runId}/detail`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+// --- Background Jobs APIs ---
+
+export async function getBackgroundJobs(): Promise<any[]> {
+  const response = await fetch(`${getApiBase()}/jobs`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  const data = await response.json();
+  return data.items || [];
+}
+
+export async function getBackgroundJobDetail(jobId: string): Promise<any> {
+  const response = await fetch(`${getApiBase()}/jobs/${jobId}/detail`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export async function controlBackgroundJob(jobId: string, action: 'pause' | 'resume' | 'terminate'): Promise<any> {
+  const response = await fetch(`${getApiBase()}/jobs/${jobId}/${action}`, {
+    method: "POST"
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+// --- Settings & Governance APIs ---
+
+export async function getDatasources(): Promise<any> {
+  const response = await fetch(`${getApiBase()}/settings/datasources`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export async function getSystemParams(): Promise<any> {
+  const response = await fetch(`${getApiBase()}/settings/system_params`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export async function triggerCleanup(daysToKeep: number = 30): Promise<any> {
+  const response = await fetch(`${getApiBase()}/settings/cleanup?days_to_keep=${daysToKeep}`, {
+    method: "POST"
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
+export async function exportSettingsData(entity: string = "runs"): Promise<any> {
+  const response = await fetch(`${getApiBase()}/settings/export?entity=${entity}`);
   if (!response.ok) {
     await handleError(response);
   }

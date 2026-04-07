@@ -1,5 +1,6 @@
 import asyncio
 import re
+import sys
 from typing import Optional
 
 from shared.utils.exceptions import ToolError
@@ -62,20 +63,36 @@ class CommandExecute(BaseTool):
                 )
         try:
             cmd = command.strip()
-            cmd = re.sub(
-                r"^\s*python(\.exe)?\s+",
-                "py -3.10 ",
-                cmd,
-                count=1,
-                flags=re.IGNORECASE,
-            )
-            cmd = re.sub(
-                r"^\s*python(\.exe)?$",
-                "py -3.10",
-                cmd,
-                count=1,
-                flags=re.IGNORECASE,
-            )
+            if sys.platform == "win32":
+                cmd = re.sub(
+                    r"^\s*python(\.exe)?\s+",
+                    "py -3.10 ",
+                    cmd,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                cmd = re.sub(
+                    r"^\s*python(\.exe)?$",
+                    "py -3.10",
+                    cmd,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+            else:
+                cmd = re.sub(
+                    r"^\s*python(\.exe)?\s+",
+                    "python3 ",
+                    cmd,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                cmd = re.sub(
+                    r"^\s*python(\.exe)?$",
+                    "python3",
+                    cmd,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
             proc = await asyncio.create_subprocess_shell(
                 cmd,
                 cwd=cwd,
@@ -94,6 +111,14 @@ class CommandExecute(BaseTool):
         stdout = (stdout_b or b"").decode(errors="replace")
         stderr = (stderr_b or b"").decode(errors="replace")
         system = f"return_code={proc.returncode}"
+        
+        if proc.returncode != 0:
+            error_msg = stderr if stderr.strip() else stdout or f"Command failed with exit code {proc.returncode}"
+            # Summarize the error to prevent large tool logs polluting the prompt and logs
+            if len(error_msg) > 500:
+                error_msg = error_msg[:500] + "... (truncated)"
+            return CLIResult(system=system, output=stdout, error=error_msg)
+            
         if stderr.strip():
             return CLIResult(system=system, output=stdout, error=stderr)
         return CLIResult(system=system, output=stdout)

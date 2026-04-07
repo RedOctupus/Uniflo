@@ -1,6 +1,12 @@
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
 from pydantic import BaseModel, Field
-from typing import Dict, Any, Optional
-from datetime import datetime
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
 
 class BackgroundJob(BaseModel):
     job_id: str
@@ -9,8 +15,8 @@ class BackgroundJob(BaseModel):
     name: str
     schedule_type: str
     schedule_config_json: Dict[str, Any]
-    status: str = "pending" # pending, running, paused, completed, terminated
+    status: str = "pending"  # pending, running, paused, completed, terminated
     last_run_at: Optional[datetime] = None
     next_run_at: Optional[datetime] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
