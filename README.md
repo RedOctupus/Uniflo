@@ -1,6 +1,6 @@
 # OpenUniflo
 
-> 一个面向真实用户需求的开箱即用智能应用平台——通过多平台公开数据、Skill、Agent 和 Workflow，自动为用户生成可用的结果或方案，并具备可扩展、可追溯、可治理、可保护的能力。
+> 一个面向真实用户需求的开箱即用智能应用平台——通过多平台公开数据、Skill、Agent 和二级 Skill / Run 执行链路，自动为用户生成可用的结果或方案，并具备可扩展、可追溯、可治理、可保护的能力。
 
 > **重构说明**
 >
@@ -31,7 +31,7 @@ OpenUniflo 不是单纯的聊天产品，也不是固定功能的工具集合。
 |------|------|
 | **开箱即用** | 用户无需自行配置工具、接口或数据源，直接使用应用 |
 | **跨平台自动任务** | 将多平台公开数据接入后，自动整理、比较、筛选、组合，输出用户真正需要的结果 |
-| **可扩展** | 沉淀可复用的 Skill、Agent 和 Workflow，并支持自动创建新的采集 Skill |
+| **可扩展** | 沉淀可复用的 Skill、Agent 和二级 Skill，并支持自动创建新的采集 Skill |
 | **可追溯** | 记录完整调用链路与执行轨迹，每个结果都可以看到它是如何生成的 |
 | **可治理** | 身份管理、调用权限控制、高风险操作识别、敏感数据保护、异常链路回溯 |
 
@@ -89,7 +89,7 @@ OpenUniflo 不是单纯的聊天产品，也不是固定功能的工具集合。
 **目标**：把不同的 Skill 和 Agent 组织成完整的执行流程。
 
 - 管理 Skill、Agent 和 MCP
-- 编排 2 级 Skill（Workflow）
+- 编排 2 级 Skill（旧接口中仍可能看到 `workflow` 兼容命名）
 - 控制调用顺序和中间状态流转
 - 保证整条任务链路跑通
 - 实现形式：**编排优化智能体 + 自动编排智能体**
@@ -120,7 +120,7 @@ OpenUniflo 不是单纯的聊天产品，也不是固定功能的工具集合。
 
 - [x] 多平台公开数据接入
 - [x] 结果自动生成
-- [x] Workflow 执行
+- [x] 二级 Skill / Run 执行
 - [x] 调用轨迹展示
 - [x] 基础身份标识与安全控制
 - [x] 本地一键安装，用户无需自行配置
@@ -141,6 +141,7 @@ OpenUniflo 不是单纯的聊天产品，也不是固定功能的工具集合。
 - Python 3.12+
 - Node.js 18+
 - 推荐安装 `uv`
+- 建议使用仓库根目录的 `.venv/`
 
 ### 1. 克隆仓库
 
@@ -216,9 +217,15 @@ curl -s http://127.0.0.1:8001/api/health
 curl -s http://127.0.0.1:8001/api/status
 ```
 
+说明：
+
+- 当前主线运行模型已经开始收敛到 `Run`
+- 旧 `/workflow/*` 接口仍保留兼容语义
+- 聊天请求会返回 `run_id`，后续可通过 run 状态接口继续查询
+
 ### 6. 启动前端
 
-真实前端源码位于 `modules/frontend_client/web`，根目录 `frontend/` 只是兼容壳。
+真实前端源码位于 `modules/frontend_client/web`，根目录 `frontend/` 只是兼容壳；日常开发和验证优先使用正式前端入口。
 
 你可以直接启动正式前端：
 
@@ -254,6 +261,34 @@ node server.js
 curl -s -X POST http://127.0.0.1:8001/api/chat \
   -H 'Content-Type: application/json' \
   -d '{"prompt":"你现在处于自检模式。禁止调用任何工具。请只返回两个大写字母：OK","stream":false}'
+```
+
+你会在响应中看到 `session_id` 和 `run_id`。拿到 `run_id` 后，继续验证 run 状态接口：
+
+```bash
+curl -s http://127.0.0.1:8001/run/<run_id>/status
+```
+
+如果你要验证兼容提交入口，也可以执行：
+
+```bash
+curl -s -X POST http://127.0.0.1:8001/workflow/submit \
+  -H 'Content-Type: application/json' \
+  -d '{"request":"列出一个最小的系统自检步骤"}'
+```
+
+该接口会同时返回旧 `task_id` 和新的 `run_id`。
+
+### 9. 可选：运行最小回归
+
+如果你刚改过 Run 内核、聊天入口或前端状态流，建议至少跑一组最小测试：
+
+```bash
+source .venv/bin/activate
+pytest tests/test_run_kernel_phase_1.py \
+  tests/test_run_kernel_phase_2.py \
+  tests/test_run_kernel_phase_3.py \
+  tests/test_run_kernel_phase_4.py -q
 ```
 
 如果你要验证 workflow 与 skill 搜索链路，请继续阅读：
