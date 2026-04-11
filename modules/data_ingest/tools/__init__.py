@@ -1,3 +1,5 @@
-from modules.data_ingest.tools.data_ingest_fetch import DataIngestFetchTool
+from __future__ import annotations
 
-__all__ = ["DataIngestFetchTool"]
+from modules.data_ingest.tools.xhs_mediacrawler import XhsMediaCrawlerTool
+
+__all__ = ["XhsMediaCrawlerTool"]

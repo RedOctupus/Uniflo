@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from modules.data_ingest.skill_registry import skill_factory, skill_library
+from modules.data_ingest import create_skill, list_skill_manifests
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 
 
@@ -32,7 +32,7 @@ class SkillFactoryCreateTool(BaseTool):
         adapter_spec: Optional[Dict[str, Any]] = None,
         **kwargs: Any,
     ) -> ToolResult:
-        bundle = skill_factory.create_skill(
+        bundle = create_skill(
             platform=platform,
             category=category,
             description=description,
@@ -49,7 +49,9 @@ class SkillFactoryCreateTool(BaseTool):
 
 class SkillRegistryListTool(BaseTool):
     name: str = "skill_registry_list"
-    description: str = "List locally persisted workflow-compatible skills from the skill library."
+    description: str = (
+        "List locally persisted workflow-compatible skills from the skill library."
+    )
     parameters: dict = {
         "type": "object",
         "properties": {
@@ -66,11 +68,14 @@ class SkillRegistryListTool(BaseTool):
         workflow_compatible: Optional[bool] = None,
         **kwargs: Any,
     ) -> ToolResult:
-        manifests = skill_library.list_manifests(
+        manifests = list_skill_manifests(
             platform=platform or None,
             category=category or None,
             workflow_compatible=workflow_compatible,
         )
-        return self.success_response([manifest.model_dump(mode="json") for manifest in manifests])
+        return self.success_response(
+            [manifest.model_dump(mode="json") for manifest in manifests]
+        )
+
 
 __all__ = ["SkillFactoryCreateTool", "SkillRegistryListTool"]

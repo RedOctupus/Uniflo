@@ -84,7 +84,7 @@ export function sendChatMessageStream(
             streamHandler?.onEvent?.(eventData);
             if (eventData.type === "start") streamHandler?.onStart?.(eventData);
             if (eventData.type === "thinking") streamHandler?.onThinking?.(eventData);
-            if (eventData.type === "response") streamHandler?.onResponse?.(eventData);
+            if (eventData.type === "status") streamHandler?.onStatus?.(eventData);
             if (eventData.type === "requires_input") streamHandler?.onRequiresInput?.(eventData);
             if (eventData.type === "complete") streamHandler?.onComplete?.(eventData);
             if (eventData.type === "error") streamHandler?.onError?.(eventData);
@@ -140,6 +140,23 @@ export async function getChatHistory(sessionId: string): Promise<any[]> {
   }
   const data = await response.json();
   return data.messages || [];
+}
+
+export interface ChatSession {
+  session_id: string;
+  status: string;
+  updated_at: string;
+  last_message_summary?: string;
+  last_message_role?: string;
+}
+
+export async function listChatSessions(limit = 50): Promise<ChatSession[]> {
+  const response = await fetch(`${getApiBase()}/api/chat/sessions?limit=${limit}`);
+  if (!response.ok) {
+    await handleError(response);
+  }
+  const data = await response.json();
+  return data.sessions || [];
 }
 
 export async function checkHealth(): Promise<{ ok: boolean; service: string; skills: number }> {
@@ -320,6 +337,18 @@ export async function listSecondLevelSkills(): Promise<SecondLevelSkillAsset[]> 
   return data.items || [];
 }
 
+export async function updateSecondLevelSkillAsset(assetId: string, displayName: string): Promise<{ ok: boolean }> {
+  const response = await fetch(`${getApiBase()}/assets/second_level_skill/${assetId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ display_name: displayName }),
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
+}
+
 export async function deleteSecondLevelSkill(assetId: string): Promise<{ ok: boolean }> {
   const response = await fetch(`${getApiBase()}/assets/second_level_skill/${assetId}`, {
     method: "DELETE",
@@ -358,6 +387,18 @@ export async function getBackgroundJobs(): Promise<any[]> {
   }
   const data = await response.json();
   return data.items || [];
+}
+
+export async function createBackgroundJob(templateId: string, name: string, scheduleType: string = "one_off", scheduleConfigJson: any = {}): Promise<any> {
+  const response = await fetch(`${getApiBase()}/jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ template_id: templateId, name, schedule_type: scheduleType, schedule_config_json: scheduleConfigJson }),
+  });
+  if (!response.ok) {
+    await handleError(response);
+  }
+  return await response.json();
 }
 
 export async function getBackgroundJobDetail(jobId: string): Promise<any> {

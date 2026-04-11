@@ -12,8 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from modules.orchestration.api.models import TaskStatus
-    from shared.schemas.workflow_state import WorkflowRunResult, WorkflowState
+    from shared.schemas.workflow_state import TaskStatus, WorkflowRunResult, WorkflowState
 
 
 class WorkflowServiceAPI(Protocol):

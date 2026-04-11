@@ -1,9 +1,8 @@
-import multiprocessing
+import asyncio
 import sys
-from io import StringIO
 from typing import Dict
 
-from modules.orchestration.runtime.tools.base import BaseTool
+from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 
 
 class PythonExecute(BaseTool):
@@ -23,37 +22,54 @@ class PythonExecute(BaseTool):
         "required": ["code"],
     }
 
-    def _run_code(self, code: str, result_dict: dict, safe_globals: dict) -> None:
-        original_stdout = sys.stdout
+    async def execute(self, code: str, timeout: int = 5) -> ToolResult:
         try:
-            output_buffer = StringIO()
-            sys.stdout = output_buffer
-            exec(code, safe_globals, safe_globals)
-            result_dict["observation"] = output_buffer.getvalue()
-            result_dict["success"] = True
-        except Exception as e:
-            result_dict["observation"] = str(e)
-            result_dict["success"] = False
-        finally:
-            sys.stdout = original_stdout
-
-    async def execute(self, code: str, timeout: int = 5) -> Dict:
-        with multiprocessing.Manager() as manager:
-            result = manager.dict({"observation": "", "success": False})
-            if isinstance(__builtins__, dict):
-                safe_globals = {"__builtins__": __builtins__}
-            else:
-                safe_globals = {"__builtins__": __builtins__.__dict__.copy()}
-            proc = multiprocessing.Process(
-                target=self._run_code, args=(code, result, safe_globals)
+            # We use asyncio.create_subprocess_exec to run Python code safely and capture outputs.
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-c",
+                code,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
-            proc.start()
-            proc.join(timeout)
-            if proc.is_alive():
-                proc.terminate()
-                proc.join(1)
-                return {
-                    "observation": f"Execution timeout after {timeout} seconds",
-                    "success": False,
-                }
-            return dict(result)
+
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    proc.communicate(), timeout=timeout
+                )
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return self.fail_response(
+                    msg=f"Execution timeout after {timeout} seconds",
+                    summary="Execution timeout",
+                )
+
+            stdout_str = stdout.decode(errors="replace")
+            stderr_str = stderr.decode(errors="replace")
+
+            if proc.returncode == 0:
+                # If there's stderr but returncode is 0, it might just be warnings, but we still consider it successful.
+                # However, we only show stdout as user_visible_result typically.
+                return ToolResult(
+                    output=stdout_str + ("\n" + stderr_str if stderr_str else ""),
+                    success=True,
+                    user_visible_result=stdout_str.strip()
+                    or "Code executed successfully without output.",
+                )
+            else:
+                # Identify the actual exception type if possible from the traceback
+                err_lines = stderr_str.strip().split("\n")
+                error_summary = "Python Execution Failed"
+                if err_lines and err_lines[-1].strip():
+                    error_summary = err_lines[-1].strip()
+
+                return self.fail_response(
+                    msg=stderr_str or stdout_str, summary=error_summary
+                )
+        except Exception as e:
+            return self.fail_response(
+                msg=str(e), summary=f"Failed to execute python code: {type(e).__name__}"
+            )

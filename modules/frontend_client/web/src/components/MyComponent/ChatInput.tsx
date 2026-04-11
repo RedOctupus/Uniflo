@@ -62,13 +62,6 @@ export default function ChatInput({
           {isStreaming ? "继续发送" : "发送"}
         </button>
       </div>
-
-      {isWaitingForInput ? (
-        <div className="waiting-input-hint">
-          <span className="hint-icon">💡</span>
-          <span className="hint-text">AI 正在等待更多输入以继续执行</span>
-        </div>
-      ) : null}
     </div>
   );
 }

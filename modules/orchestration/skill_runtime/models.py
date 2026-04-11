@@ -8,28 +8,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
-class SkillParameterSpec(BaseModel):
-    name: str
-    description: str = ""
-    type: str = "string"
-    default_value: Optional[str] = None
-
-
-class SkillStepSpec(BaseModel):
-    id: str = ""
-    tool: str = Field(..., description="Registry tool name, e.g. python_execute")
-    args: Dict[str, Any] = Field(default_factory=dict)
-    description: str = ""
-
-
-class ParsedSkill(BaseModel):
-    name: str = ""
-    description: str = ""
-    parameters: List[SkillParameterSpec] = Field(default_factory=list)
-    steps: List[SkillStepSpec] = Field(default_factory=list)
-    fallback_cli: bool = False
-    raw_markdown: str = ""
-
+from modules.data_ingest.skill_registry.models import ParsedSkill, SkillParameterSpec, SkillStepSpec
 
 class StepStatus(str, Enum):
     PENDING = "pending"

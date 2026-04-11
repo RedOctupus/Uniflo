@@ -4,12 +4,11 @@ import asyncio
 import datetime as dt
 import json
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, Awaitable, Callable, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 from fastapi.responses import StreamingResponse
 
 from modules.audit_trace.store import workflow_store
-from modules.audit_trace.store.run_store import RunStore
 from modules.orchestration.agents.uniflo import UniFlo
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.runtime_messages import AgentState, Message
@@ -83,6 +82,10 @@ class ChatAgentRuntime:
         self._agent.state = AgentState.IDLE
         self._agent.current_step = 0
         self._agent.memory.clear()
+        if hasattr(self._agent, "final_answer"):
+            self._agent.final_answer = ""
+        if hasattr(self._agent, "current_thought"):
+            self._agent.current_thought = ""
         return self._agent
 
     def _ensure_session(self, session_id: Optional[str]) -> str:
@@ -121,6 +124,74 @@ class ChatAgentRuntime:
             )
             raise
 
+    def _touch_running_session(
+        self,
+        session_id: str,
+        *,
+        agent_name: str,
+        step_count: int,
+    ) -> None:
+        self._store.update_chat_session(
+            session_id,
+            status="running",
+            metadata={"agent": agent_name, "steps": step_count},
+        )
+
+    def _mark_session_active(
+        self,
+        session_id: str,
+        *,
+        agent_name: str,
+        step_count: int,
+    ) -> None:
+        self._store.update_chat_session(
+            session_id,
+            status="active",
+            metadata={"agent": agent_name, "steps": step_count},
+        )
+
+    def _record_assistant_message(
+        self,
+        session_id: str,
+        *,
+        content: str,
+        status: str,
+        step_count: int,
+        agent_name: str,
+        thinking: Optional[list[str]] = None,
+        execution: Optional[list[dict[str, Any]]] = None,
+    ) -> None:
+        self._store.append_chat_message(
+            session_id,
+            role="assistant",
+            content=content,
+            status=status,
+            metadata={
+                "steps": step_count,
+                "agent": agent_name,
+                "thinking": thinking or [],
+                "execution": execution or [],
+            },
+        )
+
+    @staticmethod
+    def _build_execution_status(
+        agent: UniFlo, step_count: int
+    ) -> Optional[dict[str, Any]]:
+        tool_calls = getattr(agent, "tool_calls", None) or []
+        tool_names = [call.function.name for call in tool_calls if call.function.name]
+        if not tool_names:
+            return None
+        label = "、".join(tool_names)
+        return {
+            "type": "status",
+            "content": f"正在执行第 {step_count} 步：调用 {label}",
+            "step": step_count,
+            "tool": tool_names[0],
+            "tools": tool_names,
+            "timestamp": _utc_now(),
+        }
+
     async def run(self, prompt: str, session_id: Optional[str] = None) -> dict:
         # P1-D: Create or advance Run
         # --- Phase 1 Compatibility Strategy ---
@@ -137,7 +208,6 @@ class ChatAgentRuntime:
                 pass
         async with self._lock:
             async with self._prepare_agent(session_id) as (agent, resolved_session_id):
-                initial_msg_count = len(agent.messages)
                 agent.update_memory("user", prompt)
                 self._store.append_chat_message(
                     resolved_session_id,
@@ -147,13 +217,100 @@ class ChatAgentRuntime:
                 )
                 content = "No steps executed"
                 step_count = 0
+                thinking_log: list[str] = []
+                execution_log: list[dict[str, Any]] = []
                 async with agent.state_context(AgentState.RUNNING):
                     while (
                         step_count < agent.max_steps
                         and agent.state != AgentState.FINISHED
                     ):
                         step_count += 1
-                        step_result = await agent.step()
+                        self._touch_running_session(
+                            resolved_session_id,
+                            agent_name=agent.name,
+                            step_count=step_count,
+                        )
+
+                        should_act = await agent.think()
+                        if agent.current_thought.strip():
+                            thinking_log.append(agent.current_thought.strip())
+
+                        if should_act:
+                            status_event = self._build_execution_status(
+                                agent, step_count
+                            )
+                            if status_event is not None:
+                                execution_log.append(
+                                    {
+                                        "step": step_count,
+                                        "status": status_event["content"],
+                                        "tools": status_event.get("tools", []),
+                                    }
+                                )
+                            step_result = await agent.act()
+
+                            if agent.last_tool_result:
+                                tool_res = agent.last_tool_result
+                                if (
+                                    getattr(tool_res, "requires_input", False)
+                                    or getattr(tool_res, "status") == "waiting_input"
+                                ):
+                                    self._store.update_chat_session(
+                                        resolved_session_id,
+                                        status="waiting_input",
+                                        metadata={
+                                            "agent": agent.name,
+                                            "steps": step_count,
+                                        },
+                                    )
+                                    agent.state = AgentState.IDLE
+                                    content = (
+                                        getattr(tool_res, "user_visible_result", None)
+                                        or "需要补充信息"
+                                    )
+                                    self._record_assistant_message(
+                                        resolved_session_id,
+                                        content=content,
+                                        status="waiting_input",
+                                        step_count=step_count,
+                                        agent_name=agent.name,
+                                        thinking=thinking_log,
+                                        execution=execution_log,
+                                    )
+                                    return {
+                                        "content": content,
+                                        "status": "waiting_input",
+                                        "session_id": resolved_session_id,
+                                        "run_id": session_id,
+                                        "requires_input": True,
+                                        "metadata": {
+                                            "steps": step_count,
+                                            "agent": agent.name,
+                                            "timestamp": _utc_now(),
+                                        },
+                                    }
+                                elif (
+                                    getattr(tool_res, "degraded", False)
+                                    or getattr(tool_res, "status") == "degraded"
+                                ):
+                                    self._store.update_chat_session(
+                                        resolved_session_id,
+                                        status="degraded",
+                                        metadata={
+                                            "agent": agent.name,
+                                            "steps": step_count,
+                                        },
+                                    )
+                        else:
+                            execution_log.append(
+                                {
+                                    "step": step_count,
+                                    "status": f"正在执行第 {step_count} 步：整理最终答案",
+                                    "tools": [],
+                                }
+                            )
+                            step_result = "Thinking complete - no action needed"
+
                         content = step_result
                         if agent.is_stuck():
                             agent.handle_stuck_state()
@@ -162,37 +319,28 @@ class ChatAgentRuntime:
                             content = final_content
                             break
                     else:
-                        if step_count >= agent.max_steps:
-                            agent.current_step = 0
-                            agent.state = AgentState.IDLE
-                            content = (
-                                f"Terminated: Reached max steps ({agent.max_steps})"
-                            )
-                        else:
-                            content = None
-                            new_messages = agent.messages[initial_msg_count:]
-                            for msg in reversed(new_messages):
-                                if msg.role == "assistant" and msg.content:
-                                    content = msg.content
-                                    break
-                            if not content:
-                                for msg in reversed(new_messages):
-                                    if msg.role == "tool" and msg.name != "terminate" and msg.content:
-                                        content = f"执行完成。最近操作结果：\n```text\n{msg.content}\n```"
-                                        break
-                            if not content:
-                                content = "执行完毕，但未能生成有效的最终答案文本。"
-                self._store.append_chat_message(
+                        agent.current_step = 0
+                        agent.state = AgentState.IDLE
+                        # Try to extract fallback result even on max steps
+                        fallback = self._extract_fallback_result(agent)
+                        content = (
+                            fallback
+                            if fallback
+                            else f"Terminated: Reached max steps ({agent.max_steps})"
+                        )
+                self._record_assistant_message(
                     resolved_session_id,
-                    role="assistant",
                     content=content,
                     status="completed",
-                    metadata={"steps": step_count, "agent": agent.name},
+                    step_count=step_count,
+                    agent_name=agent.name,
+                    thinking=thinking_log,
+                    execution=execution_log,
                 )
-                self._store.update_chat_session(
+                self._mark_session_active(
                     resolved_session_id,
-                    status="active",
-                    metadata={"agent": agent.name, "steps": step_count},
+                    agent_name=agent.name,
+                    step_count=step_count,
                 )
             self.last_error = ""
             return {
@@ -228,7 +376,6 @@ class ChatAgentRuntime:
                     agent,
                     resolved_session_id,
                 ):
-                    initial_msg_count = len(agent.messages)
                     self._store.append_chat_message(
                         resolved_session_id,
                         role="user",
@@ -237,6 +384,8 @@ class ChatAgentRuntime:
                     )
                     final_content = ""
                     step_count = 0
+                    thinking_log: list[str] = []
+                    execution_log: list[dict[str, Any]] = []
                     start = {
                         "type": "start",
                         "content": f"Start processing: {prompt[:80]}",
@@ -254,30 +403,138 @@ class ChatAgentRuntime:
                                 and agent.state != AgentState.FINISHED
                             ):
                                 step_count += 1
-                                step_event = {
-                                    "type": "thinking",
-                                    "content": f"Executing step {step_count}/{max_steps}...",
-                                    "step": step_count,
-                                    "session_id": resolved_session_id,
-                                    "timestamp": _utc_now(),
-                                }
-                                yield f"data: {json.dumps(step_event, ensure_ascii=False)}\n\n"
+                                self._touch_running_session(
+                                    resolved_session_id,
+                                    agent_name=agent.name,
+                                    step_count=step_count,
+                                )
 
-                                step_result = await agent.step()
-                                
-                                # Send tool calls as thinking if any
-                                if hasattr(agent, "tool_calls") and agent.tool_calls:
-                                    tool_names = [call.function.name for call in agent.tool_calls]
-                                    if tool_names:
-                                        tools_str = ", ".join(tool_names)
-                                        thinking_event = {
-                                            "type": "thinking",
-                                            "content": f"Executing tools: {tools_str}",
+                                should_act = await agent.think()
+
+                                thought = agent.current_thought
+
+                                if thought.strip():
+                                    thinking_log.append(thought.strip())
+                                    thinking_event = {
+                                        "type": "thinking",
+                                        "content": thought.strip(),
+                                        "step": step_count,
+                                        "session_id": resolved_session_id,
+                                        "timestamp": _utc_now(),
+                                    }
+                                    yield f"data: {json.dumps(thinking_event, ensure_ascii=False)}\n\n"
+
+                                if should_act:
+                                    status_event = self._build_execution_status(
+                                        agent, step_count
+                                    )
+                                    if status_event is not None:
+                                        status_event["session_id"] = resolved_session_id
+                                        execution_log.append(
+                                            {
+                                                "step": step_count,
+                                                "status": status_event["content"],
+                                                "tools": status_event.get("tools", []),
+                                            }
+                                        )
+                                        yield f"data: {json.dumps(status_event, ensure_ascii=False)}\n\n"
+                                    step_result = await agent.act()
+
+                                    if agent.last_tool_result:
+                                        tool_res = agent.last_tool_result
+                                        if (
+                                            getattr(tool_res, "requires_input", False)
+                                            or getattr(tool_res, "status")
+                                            == "waiting_input"
+                                        ):
+                                            content_val = (
+                                                getattr(
+                                                    tool_res,
+                                                    "user_visible_result",
+                                                    None,
+                                                )
+                                                or "需要补充信息"
+                                            )
+                                            req_input_event = {
+                                                "type": "requires_input",
+                                                "content": content_val,
+                                                "step": step_count,
+                                                "session_id": resolved_session_id,
+                                                "timestamp": _utc_now(),
+                                            }
+                                            self._store.update_chat_session(
+                                                resolved_session_id,
+                                                status="waiting_input",
+                                                metadata={
+                                                    "agent": agent.name,
+                                                    "steps": step_count,
+                                                },
+                                            )
+                                            yield f"data: {json.dumps(req_input_event, ensure_ascii=False)}\n\n"
+
+                                            agent.state = AgentState.IDLE
+                                            final_content = content_val
+                                            self._record_assistant_message(
+                                                resolved_session_id,
+                                                content=final_content,
+                                                status="waiting_input",
+                                                step_count=step_count,
+                                                agent_name=agent.name,
+                                                thinking=thinking_log,
+                                                execution=execution_log,
+                                            )
+                                            break
+                                        elif getattr(tool_res, "status") == "failed":
+                                            error_val = (
+                                                getattr(tool_res, "error_summary", None)
+                                                or "执行失败"
+                                            )
+                                            # Could optionally emit an error event and break, but let agent decide to retry
+                                            pass
+                                        elif (
+                                            getattr(tool_res, "degraded", False)
+                                            or getattr(tool_res, "status") == "degraded"
+                                        ):
+                                            degraded_val = (
+                                                getattr(
+                                                    tool_res,
+                                                    "user_visible_result",
+                                                    None,
+                                                )
+                                                or "部分服务降级"
+                                            )
+                                            degraded_event = {
+                                                "type": "degraded",
+                                                "content": degraded_val,
+                                                "step": step_count,
+                                                "session_id": resolved_session_id,
+                                                "timestamp": _utc_now(),
+                                            }
+                                            yield f"data: {json.dumps(degraded_event, ensure_ascii=False)}\n\n"
+                                            self._store.update_chat_session(
+                                                resolved_session_id,
+                                                status="degraded",
+                                                metadata={
+                                                    "agent": agent.name,
+                                                    "steps": step_count,
+                                                },
+                                            )
+                                else:
+                                    status_event = {
+                                        "type": "status",
+                                        "content": f"正在执行第 {step_count} 步：整理最终答案",
+                                        "step": step_count,
+                                        "session_id": resolved_session_id,
+                                        "timestamp": _utc_now(),
+                                    }
+                                    execution_log.append(
+                                        {
                                             "step": step_count,
-                                            "session_id": resolved_session_id,
-                                            "timestamp": _utc_now(),
+                                            "status": status_event["content"],
+                                            "tools": [],
                                         }
-                                        yield f"data: {json.dumps(thinking_event, ensure_ascii=False)}\n\n"
+                                    )
+                                    yield f"data: {json.dumps(status_event, ensure_ascii=False)}\n\n"
 
                                 if agent.is_stuck():
                                     agent.handle_stuck_state()
@@ -291,56 +548,44 @@ class ChatAgentRuntime:
                                         "session_id": resolved_session_id,
                                         "timestamp": _utc_now(),
                                     }
-                                    self._store.append_chat_message(
+                                    self._record_assistant_message(
                                         resolved_session_id,
-                                        role="assistant",
                                         content=final_content,
                                         status="completed",
-                                        metadata={
-                                            "steps": step_count,
-                                            "agent": agent.name,
-                                        },
+                                        step_count=step_count,
+                                        agent_name=agent.name,
+                                        thinking=thinking_log,
+                                        execution=execution_log,
                                     )
-                                    self._store.update_chat_session(
+                                    self._mark_session_active(
                                         resolved_session_id,
-                                        status="active",
-                                        metadata={
-                                            "agent": agent.name,
-                                            "steps": step_count,
-                                        },
+                                        agent_name=agent.name,
+                                        step_count=step_count,
                                     )
                                     yield f"data: {json.dumps(done, ensure_ascii=False)}\n\n"
                                     break
                             else:
-                                if step_count >= agent.max_steps:
-                                    agent.current_step = 0
-                                    agent.state = AgentState.IDLE
-                                    final_content = f"Terminated: Reached max steps ({agent.max_steps})"
-                                else:
-                                    final_content = None
-                                    new_messages = agent.messages[initial_msg_count:]
-                                    for msg in reversed(new_messages):
-                                        if msg.role == "assistant" and msg.content:
-                                            final_content = msg.content
-                                            break
-                                    if not final_content:
-                                        for msg in reversed(new_messages):
-                                            if msg.role == "tool" and msg.name != "terminate" and msg.content:
-                                                final_content = f"执行完成。最近操作结果：\n```text\n{msg.content}\n```"
-                                                break
-                                    if not final_content:
-                                        final_content = "执行完毕，但未能生成有效的最终答案文本。"
-                                self._store.append_chat_message(
+                                agent.current_step = 0
+                                agent.state = AgentState.IDLE
+                                fallback = self._extract_fallback_result(agent)
+                                final_content = (
+                                    fallback
+                                    if fallback
+                                    else f"Terminated: Reached max steps ({agent.max_steps})"
+                                )
+                                self._record_assistant_message(
                                     resolved_session_id,
-                                    role="assistant",
                                     content=final_content,
                                     status="completed",
-                                    metadata={"steps": step_count, "agent": agent.name},
+                                    step_count=step_count,
+                                    agent_name=agent.name,
+                                    thinking=thinking_log,
+                                    execution=execution_log,
                                 )
-                                self._store.update_chat_session(
+                                self._mark_session_active(
                                     resolved_session_id,
-                                    status="active",
-                                    metadata={"agent": agent.name, "steps": step_count},
+                                    agent_name=agent.name,
+                                    step_count=step_count,
                                 )
                                 done = {
                                     "type": "complete",
@@ -350,15 +595,31 @@ class ChatAgentRuntime:
                                     "timestamp": _utc_now(),
                                 }
                                 yield f"data: {json.dumps(done, ensure_ascii=False)}\n\n"
+                    except asyncio.CancelledError:
+                        agent.state = AgentState.IDLE
+                        self._mark_session_active(
+                            resolved_session_id,
+                            agent_name=agent.name,
+                            step_count=step_count,
+                        )
+                        raise
                     except Exception as exc:
                         self.last_error = str(exc)
                         agent.state = AgentState.IDLE
-                        self._store.append_chat_message(
+                        self._record_assistant_message(
                             resolved_session_id,
-                            role="assistant",
                             content=f"Processing failed: {str(exc)}",
                             status="error",
-                            metadata={"steps": step_count, "agent": agent.name},
+                            step_count=step_count,
+                            agent_name=agent.name,
+                            thinking=thinking_log,
+                            execution=execution_log,
+                        )
+                        self._store.update_chat_session(
+                            resolved_session_id,
+                            status="error",
+                            metadata={"agent": agent.name, "steps": step_count},
+                            error=str(exc),
                         )
                         error_event = {
                             "type": "error",
@@ -382,16 +643,37 @@ class ChatAgentRuntime:
         )
 
     @staticmethod
+    def _extract_fallback_result(agent: UniFlo) -> Optional[str]:
+        if hasattr(agent, "last_tool_result") and agent.last_tool_result:
+            result = agent.last_tool_result
+
+            # Use error_summary if tool failed
+            if hasattr(result, "success") and not getattr(result, "success", True):
+                err_sum = getattr(result, "error_summary", None)
+                if err_sum:
+                    return f"任务执行失败: {err_sum}"
+
+            # Use user_visible_result if tool succeeded
+            uvr = getattr(result, "user_visible_result", None)
+            if uvr:
+                return str(uvr)
+
+        return None
+
+    @staticmethod
     def _extract_final_response(agent: UniFlo) -> Optional[str]:
-        if getattr(agent, "tool_calls", None):
-            return None
-        if not agent.messages:
-            return None
-        last_message = agent.messages[-1]
-        if last_message.role != "assistant":
-            return None
-        content = last_message.content or ""
-        return content.strip() or None
+        # Main formal path: agent explicitly provides final answer via special tool (like terminate)
+        if hasattr(agent, "final_answer") and agent.final_answer.strip():
+            return agent.final_answer.strip()
+
+        # Only fallback if the agent has finished its work or reached max steps
+        if agent.state == AgentState.FINISHED:
+            fallback = ChatAgentRuntime._extract_fallback_result(agent)
+            if fallback:
+                return fallback
+            return "任务已结束，但未生成可展示答案。"
+
+        return None
 
 
 __all__ = ["ChatAgentRuntime"]

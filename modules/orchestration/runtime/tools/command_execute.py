@@ -3,8 +3,8 @@ import re
 import sys
 from typing import Optional
 
-from shared.utils.exceptions import ToolError
 from modules.orchestration.runtime.tools.base import BaseTool, CLIResult
+from shared.utils.exceptions import ToolError
 
 
 class CommandExecute(BaseTool):
@@ -111,14 +111,56 @@ class CommandExecute(BaseTool):
         stdout = (stdout_b or b"").decode(errors="replace")
         stderr = (stderr_b or b"").decode(errors="replace")
         system = f"return_code={proc.returncode}"
-        
+
         if proc.returncode != 0:
-            error_msg = stderr if stderr.strip() else stdout or f"Command failed with exit code {proc.returncode}"
-            # Summarize the error to prevent large tool logs polluting the prompt and logs
+            error_msg = (
+                stderr
+                if stderr.strip()
+                else stdout or f"Command failed with exit code {proc.returncode}"
+            )
+            full_error = error_msg
             if len(error_msg) > 500:
-                error_msg = error_msg[:500] + "... (truncated)"
-            return CLIResult(system=system, output=stdout, error=error_msg)
-            
+                error_msg = error_msg[-500:] + " (truncated from end)"
+
+            # Detect common errors
+            summary = f"Command failed (exit code {proc.returncode})"
+            if (
+                "not found" in error_msg.lower()
+                or "no such file or directory" in error_msg.lower()
+            ):
+                summary = "Command not found or missing dependency"
+            elif "timeout" in error_msg.lower():
+                summary = "Command timed out"
+
+            return CLIResult(
+                system=system,
+                output=stdout,
+                error=full_error,
+                success=False,
+                error_summary=summary,
+                debug_output=full_error,
+                user_visible_result=f"Failed: {summary}",
+            )
+
         if stderr.strip():
-            return CLIResult(system=system, output=stdout, error=stderr)
-        return CLIResult(system=system, output=stdout)
+            # Sometimes commands write to stderr even on success, but we treat it as success if return code is 0
+            return CLIResult(
+                system=system,
+                output=stdout,
+                error=stderr,
+                success=True,
+                user_visible_result=(
+                    stdout.strip()
+                    if stdout.strip()
+                    else "Command executed successfully"
+                ),
+            )
+
+        return CLIResult(
+            system=system,
+            output=stdout,
+            success=True,
+            user_visible_result=(
+                stdout.strip() if stdout.strip() else "Command executed successfully"
+            ),
+        )

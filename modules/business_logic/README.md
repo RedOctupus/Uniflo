@@ -36,9 +36,9 @@
 
 公共契约见：
 
-- [data_result.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/data_result.md)
-- [normalized_result.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/normalized_result.md)
-- [final_result.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/final_result.md)
+- [data_result.md](../../docs/contracts/data_result.md)
+- [normalized_result.md](../../docs/contracts/normalized_result.md)
+- [final_result.md](../../docs/contracts/final_result.md)
 
 ## 当前目录说明
 

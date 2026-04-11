@@ -1,10 +1,10 @@
 import asyncio
-import shutil
 import json
 import os
-import uuid
 import re
+import shutil
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.error import HTTPError
@@ -15,7 +15,6 @@ from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 from shared.utils.exceptions import ToolError
 from shared.utils.logger import logger
 
-
 _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -23,212 +22,15 @@ _DEFAULT_USER_AGENT = (
 )
 
 
-def _find_and_load_env_from_parents(start: Path, max_levels: int = 6) -> None:
-    """
-    Load .env from ancestor directories into os.environ (only if keys are missing).
-
-    This is needed because OpenManus is cloned into a subfolder, while your
-    SkillsMP keys live in the parent project folder.
-    """
-
-    for i in range(max_levels):
-        candidate = start.parents[i] / ".env"
-        if not candidate.exists():
-            continue
-        try:
-            for line in candidate.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                k = k.strip()
-                v = v.strip()
-                if k and os.getenv(k) is None:
-                    os.environ[k] = v
-        except Exception as e:
-            logger.debug(f"Failed to load env file {candidate}: {e}")
-
-
-def _ensure_skillsmp_env_loaded() -> None:
-    here = Path(__file__).resolve()
-    _find_and_load_env_from_parents(here, max_levels=8)
-
-
-def _skillsmp_request_json(url: str) -> Dict[str, Any]:
-    _ensure_skillsmp_env_loaded()
-
-    api_key = os.getenv("SKILLSMP_API_KEY", "")
-    if not api_key:
-        raise ToolError("Missing SKILLSMP_API_KEY in environment or ancestor .env")
-    api_base = os.getenv("SKILLSMP_API_BASE", "https://skillsmp.com").rstrip("/")
-    _ = api_base  # for future use
-
-    auth_scheme = (os.getenv("SKILLSMP_AUTH_SCHEME", "auto") or "auto").strip()
-    candidates = (
-        ["Bearer", "Token", "ApiKey", "X-API-Key", "x-api-key"]
-        if auth_scheme.lower() == "auto"
-        else [auth_scheme]
-    )
-
-    last_err: Optional[str] = None
-    for scheme in candidates:
-        headers: Dict[str, str] = {"Accept": "application/json", "User-Agent": _DEFAULT_USER_AGENT}
-        if scheme.lower() == "x-api-key":
-            headers["x-api-key"] = api_key
-        elif scheme == "X-API-Key":
-            headers["X-API-Key"] = api_key
-        elif scheme == "ApiKey":
-            headers["Authorization"] = f"ApiKey {api_key}"
-        elif scheme == "Token":
-            headers["Authorization"] = f"Token {api_key}"
-        else:
-            headers["Authorization"] = f"Bearer {api_key}"
-
-        req = Request(url, headers=headers)
-        try:
-            with urlopen(req, timeout=60) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except HTTPError as e:
-            try:
-                body = e.read().decode("utf-8")
-            except Exception:
-                body = ""
-            last_err = f"scheme={scheme} status={e.code} body_prefix={body[:140]}"
-
-            # For invalid keys, retry next scheme; otherwise fail fast.
-            try:
-                j = json.loads(body) if body else {}
-                code = j.get("error", {}).get("code")
-            except Exception:
-                code = None
-            if len(candidates) > 1 and e.code == 401 and code == "INVALID_API_KEY":
-                continue
-            break
-
-    raise ToolError(f"SkillsMP request failed: {last_err or 'unknown error'}")
-
-
-def _join_bash_lines_from_fence(block: str) -> List[str]:
-    """
-    Convert a bash code block into one-line commands.
-
-    - Ignore empty lines
-    - Ignore comment lines starting with '#'
-    - Support line continuation with trailing '\\'
-    """
-
-    cmds: List[str] = []
-    pending: str = ""
-    for raw_line in block.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.endswith("\\"):
-            pending += line[:-1].strip() + " "
-            continue
-        pending += line
-        if pending.strip():
-            cmds.append(pending.strip())
-        pending = ""
-    if pending.strip():
-        cmds.append(pending.strip())
-    return cmds
-
-
-def _extract_fenced_code_blocks(markdown: str) -> List[Tuple[str, str]]:
-    """
-    Return [(language, code), ...] from fenced code blocks.
-    """
-
-    # Match fenced code blocks like:
-    # ```bash
-    # ...
-    # ```
-    # We need to use \s (whitespace) not \\s (literal backslash-s).
-    pattern = re.compile(
-        r"```\s*([a-zA-Z0-9_-]+)?\s*\n(.*?)```",
-        re.DOTALL,
-    )
-    out: List[Tuple[str, str]] = []
-    for m in pattern.finditer(markdown):
-        lang = (m.group(1) or "").strip()
-        code = m.group(2) or ""
-        out.append((lang, code))
-    return out
-
-
-def _extract_cli_commands_from_skill_md(skill_md: str, max_commands: int = 5) -> List[str]:
-    blocks = _extract_fenced_code_blocks(skill_md)
-    commands: List[str] = []
-
-    for lang, code in blocks:
-        lang_norm = lang.lower()
-        if lang_norm in ("bash", "sh", "shell", "command"):
-            commands.extend(_join_bash_lines_from_fence(code))
-        if len(commands) >= max_commands:
-            break
-
-    # De-dup while preserving order
-    seen = set()
-    uniq: List[str] = []
-    for c in commands:
-        if c in seen:
-            continue
-        seen.add(c)
-        uniq.append(c)
-        if len(uniq) >= max_commands:
-            break
-    return uniq
-
-
-def _parse_github_tree_url(github_url: str) -> Tuple[str, str, str, str]:
-    """
-    Parse:
-      https://github.com/{owner}/{repo}/tree/{branch}/{path...}
-    into:
-      (owner, repo, branch, path)
-    """
-
-    # Note: use github\.com (single escaped dot). github\\.com would match a literal backslash.
-    m = re.match(
-        r"^https?://github\.com/([^/]+)/([^/]+)/tree/([^/]+)/(.+)$",
-        github_url.strip(),
-    )
-    if not m:
-        raise ToolError(f"Unsupported githubUrl format: {github_url}")
-    owner, repo, branch, path = m.group(1), m.group(2), m.group(3), m.group(4)
-    return owner, repo, branch, path
-
-
-def _fetch_github_raw_text(raw_url: str) -> str:
-    _ensure_skillsmp_env_loaded()
-    headers: Dict[str, str] = {"Accept": "text/plain", "User-Agent": _DEFAULT_USER_AGENT}
-    req = Request(raw_url, headers=headers)
-    try:
-        with urlopen(req, timeout=60) as resp:
-            return resp.read().decode("utf-8", errors="replace")
-    except HTTPError as e:
-        raise ToolError(f"Failed to fetch raw github content {raw_url}: status={e.code}")
-
-
-def _extract_front_matter_value(skill_md: str, key: str) -> Optional[str]:
-    # Very small front-matter parser: finds "key: value" inside the first YAML block.
-    m = re.search(r"^---\s*$\n(.*?)\n---\s*$", skill_md, flags=re.DOTALL | re.MULTILINE)
-    if not m:
-        return None
-    block = m.group(1)
-    km = re.search(
-        rf"^{re.escape(key)}\s*:\s*(.*)$",
-        block,
-        flags=re.MULTILINE,
-    )
-    if not km:
-        return None
-    v = km.group(1).strip()
-    # Strip surrounding quotes
-    if len(v) >= 2 and ((v[0] == v[-1] == "'") or (v[0] == v[-1] == '"')):
-        v = v[1:-1]
-    return v or None
+from modules.data_ingest.providers.skillsmp_client import (
+    fetch_github_raw_text,
+    parse_github_tree_url,
+    skillsmp_request_json,
+)
+from modules.data_ingest.skill_registry.parser_utils import (
+    extract_cli_commands_from_skill_md,
+    extract_front_matter_value,
+)
 
 
 class SkillsMPSearchTool(BaseTool):
@@ -241,16 +43,22 @@ class SkillsMPSearchTool(BaseTool):
         "type": "object",
         "properties": {
             "q": {"type": "string", "description": "Search query."},
-            "limit": {"type": "number", "description": "Max items to return.", "default": 5},
+            "limit": {
+                "type": "number",
+                "description": "Max items to return.",
+                "default": 5,
+            },
         },
         "required": ["q"],
     }
 
     async def execute(self, q: str, limit: int = 5, **kwargs) -> ToolResult:
         url = f"https://skillsmp.com/api/v1/skills/search?q={quote(q)}"
-        data = _skillsmp_request_json(url)
+        data = skillsmp_request_json(url)
 
-        skills = data.get("data", {}).get("skills", []) if isinstance(data, dict) else []
+        skills = (
+            data.get("data", {}).get("skills", []) if isinstance(data, dict) else []
+        )
         if not isinstance(skills, list):
             skills = []
         limit_i = max(1, int(limit or 5))
@@ -269,7 +77,9 @@ class SkillsMPSearchTool(BaseTool):
                     "skillUrl": it.get("skillUrl"),
                 }
             )
-        return self.success_response({"query": q, "skills": simplified, "meta": data.get("meta")})
+        return self.success_response(
+            {"query": q, "skills": simplified, "meta": data.get("meta")}
+        )
 
 
 class SkillsMPDownloadSkillCliTool(BaseTool):
@@ -281,8 +91,15 @@ class SkillsMPDownloadSkillCliTool(BaseTool):
     parameters: dict = {
         "type": "object",
         "properties": {
-            "githubUrl": {"type": "string", "description": "SkillsMP skill githubUrl (tree/.../path)."},
-            "max_commands": {"type": "number", "description": "Max extracted commands.", "default": 5},
+            "githubUrl": {
+                "type": "string",
+                "description": "SkillsMP skill githubUrl (tree/.../path).",
+            },
+            "max_commands": {
+                "type": "number",
+                "description": "Max extracted commands.",
+                "default": 5,
+            },
             "file_names": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -306,7 +123,7 @@ class SkillsMPDownloadSkillCliTool(BaseTool):
         if file_names is None:
             file_names = ["SKILL.md", "skill.md"]
 
-        owner, repo, branch, path = _parse_github_tree_url(githubUrl)
+        owner, repo, branch, path = parse_github_tree_url(githubUrl)
         raw_base = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}"
 
         skill_md: Optional[str] = None
@@ -314,19 +131,23 @@ class SkillsMPDownloadSkillCliTool(BaseTool):
         for fn in file_names:
             raw_url = f"{raw_base}/{fn}"
             try:
-                skill_md = _fetch_github_raw_text(raw_url)
+                skill_md = fetch_github_raw_text(raw_url)
                 raw_used = raw_url
                 break
             except ToolError:
                 continue
 
         if not skill_md:
-            raise ToolError(f"Failed to download skill markdown from githubUrl={githubUrl}")
+            raise ToolError(
+                f"Failed to download skill markdown from githubUrl={githubUrl}"
+            )
 
-        name = _extract_front_matter_value(skill_md, "name")
-        description = _extract_front_matter_value(skill_md, "description")
+        name = extract_front_matter_value(skill_md, "name")
+        description = extract_front_matter_value(skill_md, "description")
 
-        cli_commands = _extract_cli_commands_from_skill_md(skill_md, max_commands=int(max_commands or 5))
+        cli_commands = extract_cli_commands_from_skill_md(
+            skill_md, max_commands=int(max_commands or 5)
+        )
 
         return self.success_response(
             {
@@ -338,7 +159,9 @@ class SkillsMPDownloadSkillCliTool(BaseTool):
         )
 
 
-async def _run_shell(cmd: str, cwd: Optional[str] = None, timeout: float = 120) -> Tuple[int, str, str]:
+async def _run_shell(
+    cmd: str, cwd: Optional[str] = None, timeout: float = 120
+) -> Tuple[int, str, str]:
     """Run a shell command and return (return_code, stdout, stderr)."""
     proc = await asyncio.create_subprocess_shell(
         cmd,
@@ -367,7 +190,9 @@ def _extract_python_module_from_cli(cli_command: str) -> Optional[str]:
     return m.group(2) if m else None
 
 
-def _find_top_package_parent_for_pythonpath(repo_root: Path, top_package: str) -> Optional[Path]:
+def _find_top_package_parent_for_pythonpath(
+    repo_root: Path, top_package: str
+) -> Optional[Path]:
     """
     Find `top_package/__init__.py` under repo_root and return its parent folder
     (the directory that should be added to PYTHONPATH).
@@ -377,7 +202,9 @@ def _find_top_package_parent_for_pythonpath(repo_root: Path, top_package: str) -
     return None
 
 
-async def _can_import_module(module: str, pythonpath_parent: Optional[Path], timeout: float = 30.0) -> Tuple[bool, str]:
+async def _can_import_module(
+    module: str, pythonpath_parent: Optional[Path], timeout: float = 30.0
+) -> Tuple[bool, str]:
     """
     Return (ok, detail) for `import <module>` using py -3.10 with optional PYTHONPATH.
     """
@@ -387,13 +214,14 @@ async def _can_import_module(module: str, pythonpath_parent: Optional[Path], tim
     if pythonpath_parent:
         old = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = (
-            f"{str(pythonpath_parent)}{os.pathsep}{old}" if old else str(pythonpath_parent)
+            f"{str(pythonpath_parent)}{os.pathsep}{old}"
+            if old
+            else str(pythonpath_parent)
         )
     # Use importlib to avoid shell quoting issues.
     cmd = (
         "py -3.10 -c "
-        "\"import importlib; importlib.import_module(r'%s'); print('OK')\""
-        % module
+        "\"import importlib; importlib.import_module(r'%s'); print('OK')\"" % module
     )
     try:
         proc = await asyncio.create_subprocess_shell(
@@ -410,7 +238,9 @@ async def _can_import_module(module: str, pythonpath_parent: Optional[Path], tim
         return False, str(e)
 
 
-async def _ensure_top_package_materialized(repo_dir: Path, branch: str, top_package: str, timeout: float) -> Optional[Path]:
+async def _ensure_top_package_materialized(
+    repo_dir: Path, branch: str, top_package: str, timeout: float
+) -> Optional[Path]:
     """
     Best-effort: materialize `src/<top_package>` or `<top_package>` into working tree, then return
     the directory to add to PYTHONPATH (repo_dir/src or repo_dir) if present.
@@ -457,9 +287,19 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
     parameters: dict = {
         "type": "object",
         "properties": {
-            "githubUrl": {"type": "string", "description": "SkillsMP skill githubUrl (tree URL)."},
-            "cliCommand": {"type": "string", "description": "CLI command to execute (should be python -m ...)."},
-            "timeout": {"type": "number", "description": "Execution timeout in seconds.", "default": 120},
+            "githubUrl": {
+                "type": "string",
+                "description": "SkillsMP skill githubUrl (tree URL).",
+            },
+            "cliCommand": {
+                "type": "string",
+                "description": "CLI command to execute (should be python -m ...).",
+            },
+            "timeout": {
+                "type": "number",
+                "description": "Execution timeout in seconds.",
+                "default": 120,
+            },
             "cache_dir": {
                 "type": "string",
                 "description": "Optional cache directory for git clones.",
@@ -483,7 +323,11 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
             raise ToolError("cliCommand is required")
 
         owner, repo, branch, _path = _parse_github_tree_url(githubUrl)
-        cache_base = Path(cache_dir).expanduser() if cache_dir else (Path.cwd() / ".skillsmp_cache")
+        cache_base = (
+            Path(cache_dir).expanduser()
+            if cache_dir
+            else (Path.cwd() / ".skillsmp_cache")
+        )
         cache_base.mkdir(parents=True, exist_ok=True)
         repo_dir = cache_base / f"{owner}__{repo}__{branch}"
         skill_dir = repo_dir / _path
@@ -519,7 +363,10 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
                 # If it still exists, we cannot safely re-clone into the same directory.
                 if repo_dir.exists():
                     # Fallback: clone into a fresh cache directory to avoid being blocked by leftovers.
-                    new_repo_dir = cache_base / f"{owner}__{repo}__{branch}__{uuid.uuid4().hex[:8]}"
+                    new_repo_dir = (
+                        cache_base
+                        / f"{owner}__{repo}__{branch}__{uuid.uuid4().hex[:8]}"
+                    )
                     logger.warning(
                         f"Cache directory still exists after cleanup; switching to: {new_repo_dir}"
                     )
@@ -549,7 +396,7 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
             )
             if rc != 0:
                 raise ToolError(
-                    f'git checkout for skill path failed rc={rc}: {err or out}'
+                    f"git checkout for skill path failed rc={rc}: {err or out}"
                 )
 
             # Optionally also materialize repo-level scripts referenced by the CLI.
@@ -602,13 +449,20 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
             # If the repo uses a src/ layout or the package is not materialized yet (due to partial checkout),
             # try to materialize it first, then resolve PYTHONPATH.
             pythonpath_parent = await _ensure_top_package_materialized(
-                repo_dir=repo_dir, branch=branch, top_package=top_package, timeout=timeout
+                repo_dir=repo_dir,
+                branch=branch,
+                top_package=top_package,
+                timeout=timeout,
             )
             if not pythonpath_parent:
-                pythonpath_parent = _find_top_package_parent_for_pythonpath(repo_dir, top_package)
+                pythonpath_parent = _find_top_package_parent_for_pythonpath(
+                    repo_dir, top_package
+                )
             if not pythonpath_parent:
                 # Sometimes skills rely on a pip package rather than code inside the skill repo.
-                logger.info(f"Top package '{top_package}' not found; trying pip install {top_package}")
+                logger.info(
+                    f"Top package '{top_package}' not found; trying pip install {top_package}"
+                )
                 install_pkg_cmd = f"py -3.10 -m pip install {top_package}"
                 rc, out, err = await _run_shell(
                     install_pkg_cmd, cwd=str(repo_dir), timeout=timeout
@@ -623,7 +477,9 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
 
         # If this is a `python -m pkg.mod` CLI, enforce an import precheck so we don't "execute" a nonexistent module.
         if module:
-            ok, detail = await _can_import_module(module, pythonpath_parent, timeout=min(timeout, 30.0))
+            ok, detail = await _can_import_module(
+                module, pythonpath_parent, timeout=min(timeout, 30.0)
+            )
             if not ok:
                 raise ToolError(
                     f"Module import precheck failed for '{module}'. "
@@ -661,30 +517,25 @@ class SkillsMPDownloadAndExecuteCliTool(BaseTool):
         stderr = (stderr_b or b"").decode(errors="replace")
 
         system = f"return_code={proc.returncode}"
-        if stderr.strip():
-            return self.success_response(
-                {
-                    "githubUrl": githubUrl,
-                    "module": module,
-                    "top_package": top_package,
-                    "repoDir": str(repo_dir),
-                    "pythonPathDir": str(pythonpath_parent) if pythonpath_parent else None,
-                    "system": system,
-                    "output": stdout,
-                    "error": stderr,
-                }
+
+        result_data = {
+            "githubUrl": githubUrl,
+            "module": module,
+            "top_package": top_package,
+            "repoDir": str(repo_dir),
+            "pythonPathDir": str(pythonpath_parent) if pythonpath_parent else None,
+            "system": system,
+            "output": stdout,
+            "error": stderr if stderr.strip() else None,
+        }
+
+        if proc.returncode != 0:
+            return self.fail_response(
+                msg=json.dumps(result_data, indent=2),
+                summary=f"Skill execution failed with exit code {proc.returncode}",
             )
-        return self.success_response(
-            {
-                "githubUrl": githubUrl,
-                "module": module,
-                "top_package": top_package,
-                "repoDir": str(repo_dir),
-                "pythonPathDir": str(pythonpath_parent) if pythonpath_parent else None,
-                "system": system,
-                "output": stdout,
-            }
-        )
+
+        return self.success_response(result_data)
 
 
 class SkillsMPInstallSkillZipTool(BaseTool):
@@ -735,45 +586,21 @@ class SkillsMPInstallSkillZipTool(BaseTool):
         max_skills: int = 30,
         **kwargs,
     ) -> ToolResult:
-        src = (source or "").strip()
-        if not src:
-            raise ToolError("source is required")
-
-        # Default cache folder under repo.
-        cache_base = Path(cache_dir).expanduser() if cache_dir else (Path.cwd() / ".skillsmp_zip_cache")
-        cache_base.mkdir(parents=True, exist_ok=True)
-
-        # Non-interactive install into this folder (project-level).
-        install_cmd = f'pnpm dlx skills add "{src}" --all --copy -y'
-        rc, out, err = await _run_shell(install_cmd, cwd=str(cache_base), timeout=float(timeout or 300.0))
-        if rc != 0:
-            raise ToolError(f"skills add failed rc={rc}: {err or out}")
-
-        # Discover installed skill folders.
-        agents_dir = cache_base / ".agents" / "skills"
-        results: List[Dict[str, str]] = []
-        if agents_dir.exists():
-            for skill_md in agents_dir.glob("*/SKILL.md"):
-                results.append(
-                    {
-                        "name": skill_md.parent.name,
-                        "skillDir": str(skill_md.parent),
-                        "skillMdPath": str(skill_md),
-                    }
-                )
-                if len(results) >= max(1, int(max_skills or 30)):
-                    break
-
-        return self.success_response(
-            {
-                "source": src,
-                "cacheDir": str(cache_base),
-                "agentsSkillsDir": str(agents_dir),
-                "skills": results,
-                "stdout": out,
-                "stderr": err,
-            }
-        )
+        from modules.data_ingest.providers.skillsmp_client import install_skill_zip
+        
+        try:
+            result = await install_skill_zip(
+                source=source,
+                cache_dir=cache_dir,
+                timeout=timeout,
+                max_skills=max_skills,
+            )
+            return self.success_response(result)
+        except ToolError as e:
+            return self.fail_response(
+                msg=str(e),
+                summary=f"Skill installation failed for {source}",
+            )
 
 
 class SkillsMPRunLocalSkillCliTool(BaseTool):
@@ -793,15 +620,26 @@ class SkillsMPRunLocalSkillCliTool(BaseTool):
     parameters: dict = {
         "type": "object",
         "properties": {
-            "skillMdPath": {"type": "string", "description": "Absolute path to local SKILL.md."},
-            "max_commands": {"type": "number", "description": "Max commands to extract.", "default": 5},
+            "skillMdPath": {
+                "type": "string",
+                "description": "Absolute path to local SKILL.md.",
+            },
+            "max_commands": {
+                "type": "number",
+                "description": "Max commands to extract.",
+                "default": 5,
+            },
             "run": {
                 "type": "array",
                 "items": {"type": "number"},
                 "description": "0-based indices of extracted commands to execute, in order.",
                 "default": [0, 1],
             },
-            "timeout": {"type": "number", "description": "Timeout per command (seconds).", "default": 120},
+            "timeout": {
+                "type": "number",
+                "description": "Timeout per command (seconds).",
+                "default": 120,
+            },
         },
         "required": ["skillMdPath"],
     }
@@ -820,7 +658,9 @@ class SkillsMPRunLocalSkillCliTool(BaseTool):
         skill_dir = p.parent
         skill_md = p.read_text(encoding="utf-8", errors="replace")
 
-        cmds = _extract_cli_commands_from_skill_md(skill_md, max_commands=int(max_commands or 5))
+        cmds = _extract_cli_commands_from_skill_md(
+            skill_md, max_commands=int(max_commands or 5)
+        )
         if not cmds:
             raise ToolError(f"No bash CLI commands found in {p}")
 
@@ -842,19 +682,28 @@ class SkillsMPRunLocalSkillCliTool(BaseTool):
             c_l = c.lstrip()
             first = c_l.split(maxsplit=1)[0] if c_l else ""
             if (
-                first.lower().startswith("scripts/")
-                or first.lower().startswith("scripts\\")
-            ) and first.lower().endswith(".py") and not (
-                c_l.lower().startswith("py ") or c_l.lower().startswith("python ")
+                (
+                    first.lower().startswith("scripts/")
+                    or first.lower().startswith("scripts\\")
+                )
+                and first.lower().endswith(".py")
+                and not (
+                    c_l.lower().startswith("py ") or c_l.lower().startswith("python ")
+                )
             ):
                 c = "py -3.10 " + c_l
             return c
 
         results: List[Dict[str, Any]] = []
+        all_ok = True
+        error_summary = None
+
         for i in indices:
             raw = cmds[i]
             cmd = normalize(raw)
-            rc, out, err = await _run_shell(cmd, cwd=str(skill_dir), timeout=float(timeout or 120.0))
+            rc, out, err = await _run_shell(
+                cmd, cwd=str(skill_dir), timeout=float(timeout or 120.0)
+            )
             results.append(
                 {
                     "index": i,
@@ -868,13 +717,20 @@ class SkillsMPRunLocalSkillCliTool(BaseTool):
 
             # Stop early on first hard failure to avoid cascading.
             if rc != 0:
+                all_ok = False
+                error_summary = f"Command {i} failed with exit code {rc}"
                 break
 
-        return self.success_response(
-            {
-                "skillMdPath": str(p),
-                "skillDir": str(skill_dir),
-                "extractedCommands": cmds,
-                "executions": results,
-            }
-        )
+        response_data = {
+            "skillMdPath": str(p),
+            "skillDir": str(skill_dir),
+            "extractedCommands": cmds,
+            "executions": results,
+        }
+
+        if not all_ok:
+            return self.fail_response(
+                msg=json.dumps(response_data, indent=2), summary=error_summary
+            )
+
+        return self.success_response(response_data)

@@ -6,31 +6,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from modules.data_ingest.providers.skillsmp_client import load_skill_md_from_github
 from modules.data_ingest.skill_registry import skill_library
+from modules.data_ingest.skill_registry.parser import parse_skill_markdown
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
-from modules.orchestration.runtime.tools.skillsmp import (
-    _fetch_github_raw_text,
-    _parse_github_tree_url,
-)
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
-from modules.orchestration.skill_runtime import (
-    SkillExecutionEngine,
-    SkillToolRegistry,
-    parse_skill_markdown,
-)
+from modules.orchestration.skill_runtime import SkillExecutionEngine, SkillToolRegistry
 from shared.utils.exceptions import ToolError
-
-
-def _load_skill_md_from_github(github_url: str) -> str:
-    owner, repo, branch, path = _parse_github_tree_url(github_url)
-    raw_base = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}"
-    for fn in ("SKILL.md", "skill.md"):
-        url = f"{raw_base}/{fn}"
-        try:
-            return _fetch_github_raw_text(url)
-        except ToolError:
-            continue
-    raise ToolError(f"Could not fetch SKILL.md from githubUrl={github_url}")
 
 
 class SkillEngineExecuteTool(BaseTool):
@@ -93,28 +75,37 @@ class SkillEngineExecuteTool(BaseTool):
         run_id: str = "",
         **kwargs: Any,
     ) -> ToolResult:
+        from shared.schemas.errors import ErrorCodes
+
         md = (skill_markdown or "").strip()
         sid = (skill_id or "").strip()
         gu = (github_url or "").strip()
         if not md and not gu and not sid:
-            raise ToolError("Provide one of skill_id, skill_markdown, or github_url")
+            res = self.fail_response(
+                "Provide one of skill_id, skill_markdown, or github_url"
+            )
+            res.error_code = ErrorCodes.INVALID_ARGUMENTS
+            res.status = "failed"
+            return res
         if sid:
             bundle = skill_library.load_bundle(sid)
             md = bundle.skill_markdown
         if not md and gu:
-            md = _load_skill_md_from_github(gu)
+            md = load_skill_md_from_github(gu)
 
         parsed = parse_skill_markdown(md)
         if parse_only:
-            return self.success_response(
+            res = self.success_response(
                 {
                     "parsed": parsed.model_dump(),
                     "note": "parse_only=true: steps not executed",
                 }
             )
+            res.status = "completed"
+            return res
 
         if not parsed.steps:
-            return self.success_response(
+            res = self.success_response(
                 {
                     "warning": "No steps to run (add JSON steps or bash fences to SKILL.md)",
                     "parsed_preview": {
@@ -124,12 +115,23 @@ class SkillEngineExecuteTool(BaseTool):
                     },
                 }
             )
+            res.status = "completed"
+            return res
 
         coll = self._require_collection()
         registry = SkillToolRegistry(coll)
         engine = SkillExecutionEngine(registry)
         report = await engine.run(parsed, inputs=inputs or {}, run_id=run_id or None)
-        return self.success_response(report.model_dump(mode="json"))
+        if not report.success:
+            res = self.fail_response(
+                msg=report.model_dump_json(indent=2),
+                summary=report.summary or "Skill execution failed",
+            )
+            res.status = "failed"
+            return res
+        res = self.success_response(report.model_dump(mode="json"))
+        res.status = "completed"
+        return res
 
 
 class SkillEngineParseTool(BaseTool):
@@ -153,17 +155,26 @@ class SkillEngineParseTool(BaseTool):
         skill_markdown: str = "",
         **kwargs: Any,
     ) -> ToolResult:
+        from shared.schemas.errors import ErrorCodes
+
         md = (skill_markdown or "").strip()
         sid = (skill_id or "").strip()
         gu = (github_url or "").strip()
         if not md and not gu and not sid:
-            raise ToolError("Provide one of skill_id, skill_markdown, or github_url")
+            res = self.fail_response(
+                "Provide one of skill_id, skill_markdown, or github_url"
+            )
+            res.error_code = ErrorCodes.INVALID_ARGUMENTS
+            res.status = "failed"
+            return res
         if sid:
             md = skill_library.load_bundle(sid).skill_markdown
         if not md and gu:
-            md = _load_skill_md_from_github(gu)
+            md = load_skill_md_from_github(gu)
         parsed = parse_skill_markdown(md)
-        return ToolResult(output=parsed.model_dump_json(indent=2))
+        res = self.success_response(parsed.model_dump_json(indent=2))
+        res.status = "completed"
+        return res
 
 
 __all__ = ["SkillEngineExecuteTool", "SkillEngineParseTool"]

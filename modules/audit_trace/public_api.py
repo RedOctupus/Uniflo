@@ -8,11 +8,11 @@ Status: planned / recommended boundary
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from shared.schemas.trace_record import TraceRecord
-    from modules.orchestration.api.models import WorkflowTask
+    from shared.schemas.workflow_state import WorkflowTask
     from shared.schemas.workflow_state import WorkflowRunResult
 
 
@@ -20,48 +20,28 @@ TaskRecord = "WorkflowTask"
 WorkflowRunRecord = "WorkflowRunResult"
 
 
-class AuditStoreAPI(Protocol):
-    """Persist and query task state plus workflow trace data."""
-
-    def submit_task(self, request: str) -> str:
-        """Create a persisted task record and return ``task_id``."""
-
-    def get_task(self, task_id: str) -> "WorkflowTask":
-        """Return the stored task record for one workflow task."""
-
-    def list_traces(self, task_id: str) -> list[dict[str, Any] | "TraceRecord"]:
-        """Return all stored traces for a task in execution order."""
-
-    def complete_task(self, task_id: str, result: "WorkflowRunResult") -> None:
-        """Persist the completed result and its traces."""
-
-    def fail_task(
-        self,
-        task_id: str,
-        error: str,
-        traces: list["TraceRecord"] | None = None,
-    ) -> None:
-        """Persist a failed task plus optional partial trace data."""
-
-
 def submit_task(request: str) -> str:
     """Recommended entry for creating a task record."""
-    ...
+    from modules.audit_trace.store import workflow_store
+    return workflow_store.submit_task(request)
 
 
 def get_task(task_id: str) -> "WorkflowTask":
     """Recommended entry for querying one task record."""
-    ...
+    from modules.audit_trace.store import workflow_store
+    return workflow_store.get_task(task_id)
 
 
 def list_traces(task_id: str) -> list[dict[str, Any] | "TraceRecord"]:
     """Recommended entry for retrieving ordered trace data."""
-    ...
+    from modules.audit_trace.store import workflow_store
+    return workflow_store.list_traces(task_id)
 
 
 def complete_task(task_id: str, result: "WorkflowRunResult") -> None:
     """Recommended entry for recording successful completion."""
-    ...
+    from modules.audit_trace.store import workflow_store
+    return workflow_store.complete_task(task_id, result)
 
 
 def fail_task(
@@ -70,7 +50,8 @@ def fail_task(
     traces: list["TraceRecord"] | None = None,
 ) -> None:
     """Recommended entry for recording failed completion."""
-    ...
+    from modules.audit_trace.store import workflow_store
+    return workflow_store.fail_task(task_id, error, traces)
 
 
 INTERNALS_NOT_RECOMMENDED = (
@@ -80,7 +61,7 @@ INTERNALS_NOT_RECOMMENDED = (
 )
 
 CURRENT_ENTRYPOINTS = (
-    "modules.audit_trace.store",
+    "modules.audit_trace.public_api",
     "shared.schemas.trace_record",
 )
 

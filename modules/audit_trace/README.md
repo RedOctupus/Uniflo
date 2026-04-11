@@ -36,8 +36,8 @@
 
 公共契约见：
 
-- [trace_record.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/trace_record.md)
-- [workflow_state.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/workflow_state.md)
+- [trace_record.md](../../docs/contracts/trace_record.md)
+- [workflow_state.md](../../docs/contracts/workflow_state.md)
 
 ## 当前目录说明
 
@@ -54,7 +54,7 @@
 
 当前 `WorkflowStore` 真实实现已经在本模块：
 
-- [workflow_store.py](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/modules/audit_trace/store/workflow_store.py)
+- [workflow_store.py](store/workflow_store.py)
 
 编排模块只负责调用，不再持有真实存储实现。
 

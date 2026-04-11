@@ -6,7 +6,7 @@ from modules.business_logic.tools.normalize import DataNormalizeTool
 from modules.data_ingest.core import data_ingest_service
 from modules.data_ingest.core.models import Category, Platform
 from modules.data_ingest.skill_registry import skill_library
-from modules.data_ingest.tools.data_ingest_fetch import DataIngestFetchTool
+from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.command_execute import CommandExecute
 from modules.orchestration.runtime.tools.skill_registry import (
     SkillFactoryCreateTool,

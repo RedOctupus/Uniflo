@@ -36,6 +36,7 @@ openmanus/logs/
 
 # Tooling / local editor state
 .cursor/
+.playwright-cli/
 *.log
 
 # Node / frontend build
@@ -46,34 +47,13 @@ dist/
 plans/
 
 # Local design / AI task documents not intended for remote
-docs/ai_single_run_prompt_feat_data_fix.md
-docs/feat_data_integration_fix_checklist.md
-docs/architecture/ai_prompt_phase_1.md
-docs/architecture/global_term_constraints.md
-docs/architecture/next_stage_development_master_plan.md
-docs/architecture/next_stage_development_roadmap.md
-docs/architecture/ns_1_chat_experience_and_stream_contract_guide.md
-docs/architecture/ns_1_single_run_task_package.md
-docs/architecture/ns_2_execution_semantics_and_tool_reliability_guide.md
-docs/architecture/ns_3_conversation_history_and_result_rendering_guide.md
-docs/architecture/ns_4_remote_skill_source_unification_guide.md
-docs/architecture/ns_5_skillhub_integration_guide.md
-docs/architecture/ns_6_product_enhancement_and_polish_guide.md
-docs/architecture/phase_1_run_kernel_minimum_guide.md
-docs/architecture/phase_1_single_run_task_packages.md
-docs/architecture/phase_2_single_run_task_packages.md
-docs/architecture/phase_2_subagent_and_audit_guide.md
-docs/architecture/phase_3_second_level_skill_assets_guide.md
-docs/architecture/phase_3_single_run_task_packages.md
-docs/architecture/phase_4_market_and_data_integration_guide.md
-docs/architecture/phase_4_single_run_task_packages.md
-docs/architecture/phase_5_background_and_recovery_guide.md
-docs/architecture/phase_5_single_run_task_packages.md
-docs/architecture/phase_6_frontend_e2e_and_governance_guide.md
-docs/architecture/phase_6_single_run_task_packages.md
-docs/architecture/project_completion_status_matrix.md
-docs/architecture/run_kernel_design.md
-docs/architecture/runtime_reference_mapping.md
-docs/architecture/skillhub_integration_task_package.md
-docs/architecture/staged_ai_execution_guide.md
+docs/local/
+
+# Local scratch scripts
 patch_chat.py
+test_chat_ns2.py
+test_mock_install.py
+scripts/manual_test_skill_sources.py
+
+# Local installed/generated skills (not source controlled)
+skills/

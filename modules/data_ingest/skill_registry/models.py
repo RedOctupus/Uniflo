@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, List
 
 from pydantic import BaseModel, Field
 
@@ -44,7 +44,36 @@ class SkillBundle(BaseModel):
     skill_path: Optional[Path] = None
 
 
+class SkillParameterSpec(BaseModel):
+    name: str
+    description: str = ""
+    type: str = "string"
+    default_value: Optional[str] = None
+
+
+class SkillStepSpec(BaseModel):
+    id: str = ""
+    tool: str = Field(..., description="Registry tool name, e.g. python_execute")
+    args: Dict[str, Any] = Field(default_factory=dict)
+    description: str = ""
+
+
+class ParsedSkill(BaseModel):
+    name: str = ""
+    description: str = ""
+    parameters: List[SkillParameterSpec] = Field(default_factory=list)
+    steps: List[SkillStepSpec] = Field(default_factory=list)
+    fallback_cli: bool = False
+    raw_markdown: str = ""
+
+
+ParsedSkill.model_rebuild()
+
+
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace(
-        "+00:00", "Z"
+    return (
+        datetime.now(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
     )

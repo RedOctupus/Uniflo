@@ -13,6 +13,10 @@ __all__ = [
     "StrReplaceEditor",
     "SkillFactoryCreateTool",
     "SkillRegistryListTool",
+    "SkillHubSearchTool",
+    "SkillHubInspectTool",
+    "SkillHubInstallTool",
+    "SkillHubCheckEligibilityTool",
     "SkillsMPDownloadAndExecuteCliTool",
     "SkillsMPDownloadSkillCliTool",
     "SkillsMPInstallSkillZipTool",
@@ -58,7 +62,7 @@ def __getattr__(name: str):
 
         return CreateChatCompletion
     if name == "DataIngestFetchTool":
-        from modules.data_ingest.tools.data_ingest_fetch import DataIngestFetchTool
+        from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 
         return DataIngestFetchTool
     if name == "DataNormalizeTool":
@@ -91,6 +95,24 @@ def __getattr__(name: str):
         )
 
         return SkillRegistryListTool
+    if name == "SkillHubSearchTool":
+        from modules.orchestration.runtime.tools.skillhub import SkillHubSearchTool
+
+        return SkillHubSearchTool
+    if name == "SkillHubInspectTool":
+        from modules.orchestration.runtime.tools.skillhub import SkillHubInspectTool
+
+        return SkillHubInspectTool
+    if name == "SkillHubInstallTool":
+        from modules.orchestration.runtime.tools.skillhub import SkillHubInstallTool
+
+        return SkillHubInstallTool
+    if name == "SkillHubCheckEligibilityTool":
+        from modules.orchestration.runtime.tools.skillhub import (
+            SkillHubCheckEligibilityTool,
+        )
+
+        return SkillHubCheckEligibilityTool
     if name == "SkillsMPDownloadAndExecuteCliTool":
         from modules.orchestration.runtime.tools.skillsmp import (
             SkillsMPDownloadAndExecuteCliTool,
@@ -132,9 +154,13 @@ def __getattr__(name: str):
 
         return WebSearch
     if name == "XhsMediaCrawlerTool":
-        from modules.orchestration.runtime.tools.xhs_mediacrawler_tool import XhsMediaCrawlerTool
+        from modules.data_ingest.tools.xhs_mediacrawler import (
+            XhsMediaCrawlerTool,
+        )
+
         return XhsMediaCrawlerTool
     if name == "LarkCliTool":
         from modules.orchestration.runtime.tools.lark_cli_tool import LarkCliTool
+
         return LarkCliTool
     raise AttributeError(name)

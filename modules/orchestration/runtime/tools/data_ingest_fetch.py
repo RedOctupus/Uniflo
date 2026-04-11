@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from typing import Any, Dict, Optional
+
+from modules.business_logic.models import DataRequest
+from modules.business_logic.public_api import route_data_request
+from modules.data_ingest import fetch
+from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
+
+
+class DataIngestFetchTool(BaseTool):
+    name: str = "data_ingest_fetch"
+    description: str = (
+        "Fetch public platform data through the unified data-ingest layer and return a DataResult JSON object."
+    )
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "platform": {"type": "string"},
+            "category": {"type": "string"},
+            "domain": {"type": "string"},
+            "resource": {"type": "string"},
+            "query": {"type": "string"},
+            "constraints": {"type": "object"},
+            "ttl_seconds": {"type": "integer", "default": 1800},
+            "force_refresh": {"type": "boolean", "default": False},
+            "max_retries": {"type": "integer", "default": 2},
+            "min_interval_seconds": {"type": "number", "default": 0},
+            "adapter_name": {"type": "string", "default": "mock"},
+            "adapter_config": {"type": "object"},
+        },
+        "required": ["query"],
+    }
+
+    async def execute(
+        self,
+        platform: Optional[str] = None,
+        category: Optional[str] = None,
+        domain: Optional[str] = None,
+        resource: Optional[str] = None,
+        query: str = "",
+        constraints: Optional[Dict[str, Any]] = None,
+        ttl_seconds: int = 1800,
+        force_refresh: bool = False,
+        max_retries: int = 2,
+        min_interval_seconds: float = 0.0,
+        adapter_name: str = "mock",
+        adapter_config: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> ToolResult:
+        from shared.schemas.errors import ErrorCodes
+
+        use_business_mode = bool(domain and resource)
+
+        if not use_business_mode and not (platform and category and query):
+            res = self.fail_response(
+                msg="Either (platform, category, query) or (domain, resource, query) must be provided.",
+                summary="Invalid arguments for data_ingest_fetch.",
+            )
+            res.error_code = ErrorCodes.INVALID_ARGUMENTS
+            res.status = "failed"
+            return res
+
+        resolved_platform = platform
+        resolved_category = category
+        resolved_adapter = adapter_name
+        router_reason = None
+        fallback_routes = []
+
+        if use_business_mode:
+            req = DataRequest(
+                domain=domain or "",
+                resource=resource or "",
+                query=query,
+                constraints=constraints or {},
+            )
+            routes = route_data_request(req)
+            if not routes:
+                res = self.fail_response(
+                    msg=f"No route found for domain='{domain}' resource='{resource}'.",
+                    summary="Data router could not resolve a provider route.",
+                )
+                res.error_code = ErrorCodes.ROUTING_ERROR
+                res.status = "failed"
+                return res
+
+            selected = sorted(routes, key=lambda r: r.priority)[0]
+            resolved_platform = selected.platform
+            resolved_category = selected.category
+            resolved_adapter = selected.adapter_name or adapter_name
+            router_reason = selected.reason
+            fallback_routes = [f.model_dump(mode="json") for f in selected.fallbacks]
+
+        # Compatibility path guardrails for explicit provider mode only.
+        misrouted_domains = {"travel", "shopping", "research", "ecommerce", "local_life"}
+        if not use_business_mode and resolved_platform and resolved_platform.lower() in misrouted_domains:
+            res = self.fail_response(
+                msg=f"Invalid platform '{resolved_platform}'. It appears to be a business domain.",
+                summary=f"'{resolved_platform}' is not a concrete data platform. Use 'taobao', 'ctrip', 'xiaohongshu', 'weather', etc.",
+            )
+            res.error_code = ErrorCodes.ROUTING_ERROR
+            res.status = "failed"
+            return res
+
+        try:
+            result = await fetch(
+                platform=resolved_platform or "",
+                category=resolved_category or "",
+                query=query,
+                context={
+                    "ttl_seconds": ttl_seconds,
+                    "force_refresh": force_refresh,
+                    "max_retries": max_retries,
+                    "min_interval_seconds": min_interval_seconds,
+                    "adapter_name": resolved_adapter,
+                    "adapter_config": adapter_config or {},
+                },
+            )
+            res = self.success_response(result.model_dump(mode="json"))
+            res.status = "completed"
+            res.metadata.update(
+                {
+                    "mode": "business" if use_business_mode else "provider",
+                    "resolved_platform": resolved_platform,
+                    "resolved_category": resolved_category,
+                    "resolved_adapter_name": resolved_adapter,
+                }
+            )
+            if router_reason:
+                res.metadata["router_reason"] = router_reason
+            if fallback_routes:
+                res.metadata["fallback_routes"] = fallback_routes
+            return res
+        except ValueError as e:
+            # Catch enum errors like Platform(...) throwing ValueError
+            res = self.fail_response(
+                msg=str(e),
+                summary="Please ensure platform and category are correct concrete values.",
+            )
+            res.error_code = ErrorCodes.INVALID_ARGUMENTS
+            res.status = "failed"
+            return res
+        except Exception as e:
+            res = self.fail_response(
+                msg=str(e),
+                summary=f"Data ingest fetch failed: {e}",
+            )
+            res.error_code = ErrorCodes.FETCH_ERROR
+            res.status = "failed"
+            return res

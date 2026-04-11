@@ -1,31 +1,12 @@
 from __future__ import annotations
 
-from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from pydantic import BaseModel, Field
 
 from modules.data_ingest.core.models import DataResult
-
-
-class WorkflowStepStatus(str, Enum):
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-
-
-class WorkflowTrace(BaseModel):
-    task_id: str
-    workflow_id: str
-    step_id: str
-    tool_or_skill_id: str
-    input_summary: str = ""
-    output_summary: str = ""
-    status: WorkflowStepStatus
-    started_at: str
-    finished_at: Optional[str] = None
-    artifact_path: str = ""
+from shared.schemas.trace_record import WorkflowStepStatus, WorkflowTrace
+from shared.schemas.workflow_state import WorkflowRunResult as SharedWorkflowRunResult
 
 
 class WorkflowState(BaseModel):
@@ -36,8 +17,13 @@ class WorkflowState(BaseModel):
     trace_refs: List[str] = Field(default_factory=list)
 
 
-class WorkflowRunResult(BaseModel):
-    workflow_id: str
-    task_id: str
+class WorkflowRunResult(SharedWorkflowRunResult):
     state: WorkflowState
-    traces: List[WorkflowTrace] = Field(default_factory=list)
+
+
+__all__ = [
+    "WorkflowStepStatus",
+    "WorkflowTrace",
+    "WorkflowState",
+    "WorkflowRunResult",
+]

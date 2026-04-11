@@ -3,11 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Optional, Sequence
 
-from shared.utils.exceptions import ToolError
-
-from modules.data_ingest.skill_registry import skill_factory, skill_library, SkillManifest
+from modules.data_ingest import create_skill, list_skill_manifests
 from modules.orchestration.runtime.tools.skillsmp import SkillsMPSearchTool
 from modules.orchestration.workflow.models import WorkflowStepStatus, WorkflowTrace
+from shared.schemas.skill_manifest import SkillManifest
+from shared.utils.exceptions import ToolError
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,9 @@ class SkillResolutionService:
         text = request.lower()
         capabilities: List[CapabilityRequirement] = []
 
-        if any(token in text for token in ["天气", "weather", "forecast", "气温", "降雨"]):
+        if any(
+            token in text for token in ["天气", "weather", "forecast", "气温", "降雨"]
+        ):
             capabilities.append(
                 CapabilityRequirement(
                     platform="weather",
@@ -59,7 +61,10 @@ class SkillResolutionService:
                     create_name="xiaohongshu-content-default",
                 )
             )
-        if any(token in text for token in ["淘宝", "商品", "购买", "iphone", "比价", "price"]):
+        if any(
+            token in text
+            for token in ["淘宝", "商品", "购买", "iphone", "比价", "price"]
+        ):
             capabilities.append(
                 CapabilityRequirement(
                     platform="taobao",
@@ -124,7 +129,9 @@ class SkillResolutionService:
                 manifests.append(local)
                 continue
 
-            missing_step = f"resolve_missing_skill_{capability.platform}_{capability.category}"
+            missing_step = (
+                f"resolve_missing_skill_{capability.platform}_{capability.category}"
+            )
             traces.append(
                 WorkflowTrace(
                     task_id=task_id,
@@ -153,7 +160,9 @@ class SkillResolutionService:
             try:
                 manifest = await self._install_remote_skill(capability)
                 search_trace.status = WorkflowStepStatus.COMPLETED
-                search_trace.output_summary = f"installed remote skill {manifest.skill_id}"
+                search_trace.output_summary = (
+                    f"installed remote skill {manifest.skill_id}"
+                )
                 search_trace.finished_at = utc_now_iso()
                 traces.append(
                     WorkflowTrace(
@@ -237,8 +246,10 @@ class SkillResolutionService:
 
         return manifests, traces
 
-    def _find_local_skill(self, capability: CapabilityRequirement) -> Optional[SkillManifest]:
-        manifests = skill_library.list_manifests(
+    def _find_local_skill(
+        self, capability: CapabilityRequirement
+    ) -> Optional[SkillManifest]:
+        manifests = list_skill_manifests(
             platform=capability.platform,
             category=capability.category,
             workflow_compatible=True,
@@ -256,12 +267,18 @@ class SkillResolutionService:
             return preferred[0]
         return None
 
-    async def _install_remote_skill(self, capability: CapabilityRequirement) -> SkillManifest:
-        search_result = await self._search_tool.execute(q=capability.search_query, limit=5)
+    async def _install_remote_skill(
+        self, capability: CapabilityRequirement
+    ) -> SkillManifest:
+        search_result = await self._search_tool.execute(
+            q=capability.search_query, limit=5
+        )
         payload = search_result.output if isinstance(search_result.output, dict) else {}
         skills = payload.get("skills", [])
         for candidate in skills:
-            source_ref = str(candidate.get("skillUrl") or candidate.get("githubUrl") or "").strip()
+            source_ref = str(
+                candidate.get("skillUrl") or candidate.get("githubUrl") or ""
+            ).strip()
             github_url = str(candidate.get("githubUrl") or "").strip()
             if github_url:
                 try:
@@ -289,6 +306,7 @@ class SkillResolutionService:
 
     @staticmethod
     def _create_local_skill(capability: CapabilityRequirement) -> SkillManifest:
+        from modules.data_ingest.skill_registry import skill_factory
         try:
             bundle = skill_factory.create_skill(
                 platform=capability.platform,
@@ -299,7 +317,7 @@ class SkillResolutionService:
             )
             return bundle.manifest
         except ToolError:
-            manifests = skill_library.list_manifests(
+            manifests = list_skill_manifests(
                 platform=capability.platform,
                 category=capability.category,
                 workflow_compatible=True,

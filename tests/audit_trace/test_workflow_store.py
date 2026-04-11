@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from modules.audit_trace.store import WorkflowStore
 from modules.orchestration.workflow.models import (
     WorkflowRunResult,
@@ -69,3 +71,27 @@ def test_workflow_store_persists_chat_session_and_messages(tmp_path):
     assert messages[0]["content"] == "你好"
     assert messages[1]["role"] == "assistant"
     assert messages[1]["metadata"]["steps"] == 1
+    assert messages[1]["id"] > 0
+
+
+def test_workflow_store_normalizes_stale_running_chat_session(tmp_path):
+    store = WorkflowStore(tmp_path / "audit-trace.db")
+    session_id = store.create_chat_session("chat_stale")
+    store.update_chat_session(session_id, status="running", metadata={"agent": "UniFlo"})
+
+    stale_at = (
+        datetime.now(timezone.utc)
+        - store.CHAT_RUNNING_STALE_TIMEOUT
+        - timedelta(seconds=5)
+    ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    with store._connect() as conn:
+        conn.execute(
+            "update chat_sessions set updated_at=? where session_id=?",
+            (stale_at, session_id),
+        )
+
+    sessions = store.get_chat_sessions()
+
+    assert sessions[0]["session_id"] == session_id
+    assert sessions[0]["status"] == "active"

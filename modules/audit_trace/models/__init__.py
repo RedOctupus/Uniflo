@@ -1,4 +1,4 @@
-from modules.orchestration.api.models import TaskStatus, WorkflowStatusResponse, WorkflowTask
-from modules.orchestration.workflow.models import WorkflowTrace
+from shared.schemas.workflow_state import TaskStatus, WorkflowStatusResponse, WorkflowTask
+from shared.schemas.trace_record import WorkflowTrace
 
 __all__ = ["TaskStatus", "WorkflowStatusResponse", "WorkflowTask", "WorkflowTrace"]

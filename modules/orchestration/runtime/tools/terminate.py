@@ -15,10 +15,31 @@ class Terminate(BaseTool):
                 "type": "string",
                 "description": "The finish status of the interaction.",
                 "enum": ["success", "failure"],
+            },
+            "final_answer": {
+                "type": "string",
+                "description": "The formal final answer to display to the user. This is REQUIRED.",
             }
         },
-        "required": ["status"],
+        "required": ["status", "final_answer"],
     }
 
-    async def execute(self, status: str) -> str:
-        return f"The interaction has been completed with status: {status}"
+    async def execute(self, status: str, final_answer: str = "") -> "ToolResult":
+        from modules.orchestration.runtime.tools.base import ToolResult
+        
+        if status == "success" and not final_answer.strip():
+            return ToolResult(
+                error="Validation Error: 'final_answer' cannot be empty when status is 'success'.",
+                success=False,
+                error_summary="最终答案不能为空",
+                status="failed",
+            )
+        
+        msg = f"The interaction has been completed with status: {status}"
+        return ToolResult(
+            output=msg,
+            success=(status == "success"),
+            user_visible_result=final_answer,
+            status="completed" if status == "success" else "failed",
+            degraded=False,
+        )

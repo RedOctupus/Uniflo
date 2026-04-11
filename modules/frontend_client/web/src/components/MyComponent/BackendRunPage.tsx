@@ -11,6 +11,8 @@ export default function BackendRunPage() {
   const pollInterval = useRef<number | null>(null);
   const { showToast, showConfirm } = useFeedback();
 
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+
   const fetchJobs = async () => {
     try {
       const data = await getBackgroundJobs();
@@ -34,7 +36,7 @@ export default function BackendRunPage() {
 
   useEffect(() => {
     fetchJobs();
-    const interval = setInterval(fetchJobs, 10000);
+    const interval = window.setInterval(fetchJobs, 10000);
     return () => clearInterval(interval);
   }, []);
 
@@ -85,6 +87,37 @@ export default function BackendRunPage() {
     }
   };
 
+  const filteredJobs = jobs.filter(j => statusFilter === 'all' || j.status === statusFilter)
+                           .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  // Group jobs by relative date
+  const groupedJobs: Record<string, any[]> = {};
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const lastWeek = new Date(today);
+  lastWeek.setDate(lastWeek.getDate() - 7);
+
+  filteredJobs.forEach(j => {
+    const jobDate = new Date(j.created_at);
+    let groupKey = '更早';
+    if (jobDate >= today) {
+      groupKey = '今天';
+    } else if (jobDate >= yesterday) {
+      groupKey = '昨天';
+    } else if (jobDate >= lastWeek) {
+      groupKey = '近7天';
+    }
+    
+    if (!groupedJobs[groupKey]) {
+      groupedJobs[groupKey] = [];
+    }
+    groupedJobs[groupKey].push(j);
+  });
+
+  const groupOrder = ['今天', '昨天', '近7天', '更早'];
+
   return (
     <div className="page-container">
       <div className="page-header">
@@ -93,31 +126,63 @@ export default function BackendRunPage() {
       </div>
 
       <div className="page-content runtime-content">
-        <div className="runtime-list-section">
-          <div className="runtime-section-header">
-            <h3>任务列表</h3>
-            <span>实时监控的后台作业</span>
+        <div className="runtime-list-section" style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="runtime-section-header" style={{ marginBottom: '16px' }}>
+            <div>
+              <h3>任务列表</h3>
+              <span>实时监控的后台作业</span>
+            </div>
           </div>
-          <div className="runtime-list">
-            {jobs.length === 0 ? (
-              <div className="empty-state">暂无后台任务</div>
+          
+          <div style={{ marginBottom: '12px' }}>
+            <select 
+              value={statusFilter} 
+              onChange={e => setStatusFilter(e.target.value)}
+              style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '8px', background: 'white' }}
+            >
+              <option value="all">所有状态</option>
+              <option value="running">运行中 (Running)</option>
+              <option value="pending">排队中 (Pending)</option>
+              <option value="paused">已暂停 (Paused)</option>
+              <option value="completed">已完成 (Completed)</option>
+              <option value="failed">已失败 (Failed)</option>
+              <option value="terminated">已终止 (Terminated)</option>
+            </select>
+          </div>
+
+          <div className="runtime-list" style={{ flex: 1, overflowY: 'auto' }}>
+            {filteredJobs.length === 0 ? (
+              <div className="empty-state">暂无符合条件的任务</div>
             ) : (
-              jobs.map((j) => {
-                const isActive = selectedJobId === j.job_id;
-                const tone = j.status === 'completed' ? 'success' : j.status === 'running' ? 'warning' : j.status === 'failed' ? 'error' : 'muted';
+              groupOrder.map(group => {
+                const groupItems = groupedJobs[group];
+                if (!groupItems || groupItems.length === 0) return null;
                 
                 return (
-                  <button
-                    key={j.job_id}
-                    className={`runtime-list-item ${isActive ? 'active' : ''}`}
-                    onClick={() => setSelectedJobId(j.job_id)}
-                  >
-                    <div className="runtime-item-main">
-                      <span className="runtime-item-title">{j.name || j.job_id}</span>
-                      <span className="runtime-item-meta">{j.job_type}</span>
+                  <div key={group} className="runtime-group" style={{ marginBottom: '16px' }}>
+                    <div className="runtime-group-title" style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', marginBottom: '8px', padding: '0 4px', textTransform: 'uppercase' }}>
+                      {group} ({groupItems.length})
                     </div>
-                    <span className={`status-pill ${tone}`}>{j.status}</span>
-                  </button>
+                    {groupItems.map((j) => {
+                      const isActive = selectedJobId === j.job_id;
+                      const tone = j.status === 'completed' ? 'success' : j.status === 'running' ? 'warning' : j.status === 'failed' ? 'error' : 'muted';
+                      
+                      return (
+                        <button
+                          key={j.job_id}
+                          className={`runtime-list-item ${isActive ? 'active' : ''}`}
+                          onClick={() => setSelectedJobId(j.job_id)}
+                          style={{ marginBottom: '4px' }}
+                        >
+                          <div className="runtime-item-main">
+                            <span className="runtime-item-title">{j.name || j.job_id}</span>
+                            <span className="runtime-item-meta">{j.job_type || 'one_off'}</span>
+                          </div>
+                          <span className={`status-pill ${tone}`}>{j.status}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })
             )}
@@ -142,23 +207,33 @@ export default function BackendRunPage() {
                   <span className="detail-value font-mono">{jobDetail.job.job_id}</span>
                 </div>
                 <div className="detail-card-row">
-                  <span className="detail-label">Status</span>
+                  <span className="detail-label">状态</span>
                   <span className={`status-pill ${jobDetail.job.status === 'completed' ? 'success' : jobDetail.job.status === 'running' ? 'warning' : jobDetail.job.status === 'failed' ? 'error' : 'muted'}`}>
                     {jobDetail.job.status}
                   </span>
                 </div>
                 <div className="detail-card-row">
-                  <span className="detail-label">Job Type</span>
-                  <span className="detail-value">{jobDetail.job.job_type}</span>
+                  <span className="detail-label">类型</span>
+                  <span className="detail-value">{jobDetail.job.schedule_type || 'one_off'}</span>
                 </div>
                 <div className="detail-card-row">
-                  <span className="detail-label">Name</span>
+                  <span className="detail-label">名称</span>
                   <span className="detail-value">{jobDetail.job.name || "无"}</span>
                 </div>
                 <div className="detail-card-row">
-                  <span className="detail-label">Created At</span>
+                  <span className="detail-label">创建时间</span>
                   <span className="detail-value">{new Date(jobDetail.job.created_at).toLocaleString()}</span>
                 </div>
+                {jobDetail.job.error && (
+                  <div className="detail-card-row" style={{ borderTop: '1px dashed #f1f5f9', marginTop: '8px', paddingTop: '8px' }}>
+                    <span className="detail-label text-error">错误信息</span>
+                    <span className="detail-value text-error" style={{ fontSize: '13px' }}>
+                      {typeof jobDetail.job.error === 'string' ? jobDetail.job.error.split('\n')[0] : JSON.stringify(jobDetail.job.error)}
+                      <br/>
+                      <span style={{ fontSize: '12px', color: '#94a3b8' }}>建议：请检查输入参数或关联依赖是否正确配置。</span>
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="runtime-actions">
@@ -170,6 +245,11 @@ export default function BackendRunPage() {
                 {jobDetail.job.status === 'paused' && (
                   <button className="btn btn-primary" onClick={() => handleAction('resume')}>
                     恢复任务
+                  </button>
+                )}
+                {['failed', 'terminated', 'completed'].includes(jobDetail.job.status) && (
+                  <button className="btn btn-primary" onClick={() => handleAction('resume')}>
+                    重新执行 (恢复)
                   </button>
                 )}
                 {['running', 'paused', 'pending'].includes(jobDetail.job.status) && (
@@ -184,18 +264,25 @@ export default function BackendRunPage() {
                   <h4 className="runs-title">关联执行轨迹 (Runs)</h4>
                   <div className="runs-timeline">
                     {jobDetail.runs.map((r: any, idx: number) => (
-                      <div key={idx} className="run-timeline-item">
-                        <div className="run-timeline-icon"></div>
-                        <div className="run-timeline-content">
-                          <div className="run-timeline-header">
-                            <span className="run-id font-mono">{r.run_id}</span>
-                            <span className={`status-pill ${r.status === 'completed' ? 'success' : r.status === 'running' ? 'warning' : r.status === 'failed' ? 'error' : 'muted'}`}>
-                              {r.status}
-                            </span>
+                      <div key={idx} className="run-timeline-item" style={{ padding: '12px', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '8px', background: 'white' }}>
+                        <div className="run-timeline-content" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <div className="run-timeline-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <span className="run-id font-mono text-primary"><a href={`/tracking?run_id=${r.run_id}`} className="hover:underline">{r.run_id.substring(0, 8)}...</a></span>
+                              <span className={`status-pill ${r.status === 'completed' ? 'success' : r.status === 'running' ? 'warning' : r.status === 'failed' ? 'error' : 'muted'}`} style={{ fontSize: '11px', padding: '2px 6px' }}>
+                                {r.status}
+                              </span>
+                            </div>
+                            <div className="run-timeline-meta" style={{ fontSize: '12px', color: '#94a3b8' }}>
+                              {new Date(r.created_at).toLocaleString()}
+                            </div>
                           </div>
-                          <div className="run-timeline-meta">
-                            {r.entry_type} | {new Date(r.created_at).toLocaleString()}
-                          </div>
+                          
+                          {r.error && (
+                            <div style={{ fontSize: '13px', color: '#ef4444', background: '#fef2f2', padding: '8px', borderRadius: '4px' }}>
+                              {typeof r.error === 'string' ? r.error.split('\n')[0] : "执行失败"}
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))}

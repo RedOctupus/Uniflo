@@ -318,6 +318,64 @@ class XiaohongshuConnector(MockAdapterConnector):
     platform = Platform.XIAOHONGSHU
     category = Category.CONTENT
 
+    async def _fetch_adapter(
+        self,
+        query: str,
+        adapter_name: str,
+        adapter_config: Dict[str, Any],
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        if adapter_name == "mediacrawler":
+            return await self._fetch_via_mediacrawler(query, adapter_config)
+        return await super()._fetch_adapter(query, adapter_name, adapter_config)
+
+    async def _fetch_via_mediacrawler(
+        self,
+        query: str,
+        adapter_config: Dict[str, Any],
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        from modules.data_ingest.adapters.mediacrawler import run_mediacrawler
+        
+        mode = adapter_config.get("mode", "search")
+        if mode == "search" and not query and not adapter_config.get("keywords"):
+            return [], ["query or keywords is required for search mode"]
+            
+        try:
+            result = await run_mediacrawler(
+                mode=mode,
+                note_url=adapter_config.get("note_url"),
+                keywords=adapter_config.get("keywords") or query,
+                save_data_option=adapter_config.get("save_data_option", "json"),
+                get_comment=adapter_config.get("get_comment", False),
+                headless=adapter_config.get("headless", True),
+                login_type=adapter_config.get("login_type", "qrcode"),
+                timeout=adapter_config.get("timeout", 300.0),
+            )
+        except Exception as e:
+            return [], [str(e)]
+
+        if not result.get("success"):
+            return [], [result.get("error") or "MediaCrawler failed"]
+
+        # Parse output to get files
+        try:
+            summary = json.loads(result["output"])
+            # For now, we just return a single record containing the summary to preserve the CLIResult behavior
+            # In the future, this should read the actual data files and parse them into Records
+            record = {
+                "id": f"xhs_batch_{time.time()}",
+                "title": f"Xiaohongshu {mode} result",
+                "source_url": adapter_config.get("note_url", ""),
+                "extra": {
+                    "summary": summary,
+                    "cli_output": result["output"],
+                    "cli_error": result["error"],
+                    "cli_exit_code": result["exit_code"],
+                }
+            }
+            return [record], []
+        except Exception as e:
+            return [], [f"Failed to parse MediaCrawler output: {e}"]
+
 
 def _extract_weather_location(query: str) -> str:
     text = (query or "").strip()

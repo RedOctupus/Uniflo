@@ -60,20 +60,18 @@
 
 ### 当前已有入口
 
-- `modules.data_ingest.skill_registry`
-  - 当前最明确的局部公开入口，已经导出：
-    - `skill_library`
-    - `skill_factory`
-    - `SkillManifest`
-    - `SkillBundle`
-    - `SkillStatus`
+- `modules.data_ingest.public_api` / `modules.data_ingest` 根导出
+  - 当前最明确的真实公开入口，已经导出：
+    - `fetch`
+    - `list_skill_manifests`
+    - `load_skill_bundle`
+    - `register_skill`
+    - `create_skill`
 
 ### 推荐对外入口
 
-- `modules.data_ingest.skill_registry`
-  - 用于 skill 扫描、查询、加载、注册、创建
-- `modules.data_ingest.tools.data_ingest_fetch`
-  - 用于统一执行数据接入
+- `modules.data_ingest.public_api` / `modules.data_ingest` 根导出
+  - 用于统一执行数据接入和 skill 的管理
 - `shared.schemas.data_result`
   - 用于读取和传递 `DataResult`
 
@@ -136,9 +134,10 @@
   - workflow 已经明确知道要取哪个平台、哪个类别的数据
   - 后续希望在不同实现之间自由替换，但保持调用方不变
 - 当前关系
-  - 当前仓库更接近这个能力的位置是 `modules.data_ingest.tools.data_ingest_fetch`
+  - 已经通过 `modules.data_ingest.public_api` 和 `modules.data_ingest` 根目录对外导出
+  - `orchestration` 模块目前通过 `modules.orchestration.runtime.tools.data_ingest_fetch` 适配调用此入口
 - 对负责人要求
-  - 最终要提供一个稳定入口，让调用方不再直接碰 `connectors.py` 或 service 内部实现
+  - 继续保持这个稳定入口，让调用方不再直接碰 `connectors.py` 或 service 内部实现
 
 #### `list_skill_manifests(...)`
 
@@ -211,6 +210,8 @@
 
 - `modules/data_ingest/core/connectors.py`
   - 这里是平台接入实现细节，不建议其他模块直接依赖具体 connector 类。
+- `modules/data_ingest/tools/xhs_mediacrawler.py`
+  - 这是 `XhsMediaCrawlerTool` 的真实归属地与实现本体。`orchestration` 中对应的文件只是一个兼容转发壳，但不建议其他模块直接绕过 `fetch` 接口来依赖这个具体工具。
 - `modules/data_ingest/core/service.py`
   - 这是内部服务实现，不应替代统一工具入口。
 - `modules/data_ingest/skill_registry/registry.py`
@@ -246,8 +247,8 @@
 
 ### 推荐对外入口
 
-- `modules.business_logic.tools.normalize`
-  - 当前最接近公开能力的位置
+- `modules.business_logic.public_api`
+  - 作为核心能力的收口入口
 - `shared.schemas.normalized_result`
   - 统一中间结果契约
 - `shared.schemas.final_result`
@@ -629,6 +630,7 @@
 
 - `modules/orchestration/runtime/*`
   - 这里大多是运行时细节，不建议其他模块直接依赖具体 tool、LLM 或 sandbox 实现。
+  - 特别注意：`modules/orchestration/runtime/tools/xhs_mediacrawler_tool.py` 只是一个向后兼容的转发壳，真正的 `XhsMediaCrawlerTool` 实现本体已经归属到 `modules/data_ingest/tools/xhs_mediacrawler.py`，外部不应再直接依赖 orchestration 里的这个兼容壳。
 - `modules/orchestration/agents/*`
   - 这里是 agent 具体实现，通常不该作为其他模块的稳定依赖。
 - `modules/orchestration/planning/*`
@@ -664,7 +666,7 @@
 
 ### 推荐对外入口
 
-- `modules.audit_trace.store`
+- `modules.audit_trace.public_api`
   - 作为当前最明确的审计与持久化入口
 - `shared.schemas.trace_record`
   - 作为 trace 结果契约

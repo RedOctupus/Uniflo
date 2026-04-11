@@ -1,8 +1,8 @@
 from typing import Any, Dict, List
 
+from modules.orchestration.runtime.tools.base import BaseTool, ToolFailure, ToolResult
 from shared.utils.exceptions import ToolError
 from shared.utils.logger import logger
-from modules.orchestration.runtime.tools.base import BaseTool, ToolFailure, ToolResult
 
 
 class ToolCollection:
@@ -22,21 +22,59 @@ class ToolCollection:
     async def execute(
         self, *, name: str, tool_input: Dict[str, Any] = None
     ) -> ToolResult:
+        from shared.schemas.errors import ErrorCodes
+
         tool = self.tool_map.get(name)
         if not tool:
-            return ToolFailure(error=f"Tool {name} is invalid")
+            return ToolFailure(
+                error=f"Tool {name} is invalid",
+                success=False,
+                status="failed",
+                error_code=ErrorCodes.INVALID_ARGUMENTS,
+                error_summary=f"Tool {name} is invalid",
+            )
         try:
-            return await tool(**tool_input)
+            return await tool(**(tool_input or {}))
         except ToolError as e:
-            return ToolFailure(error=e.message)
+            return ToolFailure(
+                error=e.message,
+                success=False,
+                status="failed",
+                error_code=ErrorCodes.FETCH_ERROR,
+                error_summary=e.message,
+                debug_output=e.message,
+            )
+        except Exception as e:
+            import traceback
+
+            tb_str = traceback.format_exc()
+            logger.error(f"Unexpected error executing tool {name}: {e}\n{tb_str}")
+            return ToolFailure(
+                error=str(e),
+                success=False,
+                status="failed",
+                error_code=ErrorCodes.FETCH_ERROR,  # Using FETCH_ERROR as a general catch-all for now
+                error_summary=f"执行 {name} 工具时遇到意外错误。",
+                debug_output=tb_str,
+            )
 
     async def execute_all(self) -> List[ToolResult]:
+        from shared.schemas.errors import ErrorCodes
+
         results = []
         for tool in self.tools:
             try:
                 results.append(await tool())
             except ToolError as e:
-                results.append(ToolFailure(error=e.message))
+                results.append(
+                    ToolFailure(
+                        error=e.message,
+                        success=False,
+                        status="failed",
+                        error_code=ErrorCodes.FETCH_ERROR,
+                        error_summary=e.message,
+                    )
+                )
         return results
 
     def get_tool(self, name: str) -> BaseTool:

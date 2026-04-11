@@ -7,17 +7,12 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict
 
+from modules.orchestration.runtime.tools.base import ToolResult
+from modules.data_ingest.skill_registry.models import ParsedSkill, SkillStepSpec
+from modules.orchestration.skill_runtime.models import ExecutionReport, StepRunRecord, StepStatus
+from modules.orchestration.skill_runtime.registry import SkillToolRegistry
 from shared.config.backend_config import WORKSPACE_ROOT
 from shared.utils.logger import logger
-from modules.orchestration.runtime.tools.base import ToolResult
-
-from modules.orchestration.skill_runtime.models import (
-    ExecutionReport,
-    ParsedSkill,
-    StepRunRecord,
-    StepStatus,
-)
-from modules.orchestration.skill_runtime.registry import SkillToolRegistry
 
 
 def substitute_inputs(obj: Any, inputs: Dict[str, Any]) -> Any:
@@ -87,14 +82,41 @@ class SkillExecutionEngine:
             try:
                 args = substitute_inputs(dict(step.args), inputs)
                 raw = await self._registry.invoke(step.tool, args)
-                rec.status = StepStatus.SUCCESS
-                rec.output = _stringify_tool_result(raw)[: self._max_observe()]
+
+                # Check for explicit failure in ToolResult
+                if hasattr(raw, "success") and not raw.success:
+                    all_ok = False
+                    rec.status = StepStatus.FAILED
+                    err_sum = getattr(raw, "error_summary", None)
+                    err_msg = getattr(raw, "error", None)
+                    rec.error = (
+                        err_sum
+                        if err_sum
+                        else (
+                            err_msg
+                            if err_msg
+                            else _stringify_tool_result(raw)[: self._max_observe()]
+                        )
+                    )
+                else:
+                    rec.status = StepStatus.SUCCESS
+                    uvr = getattr(raw, "user_visible_result", None)
+                    rec.output = (
+                        str(uvr)
+                        if uvr is not None
+                        else _stringify_tool_result(raw)[: self._max_observe()]
+                    )
+
             except Exception as exc:
                 all_ok = False
                 rec.status = StepStatus.FAILED
                 rec.error = str(exc)
                 logger.exception("skill.engine: step failed %s", sid)
             records.append(rec)
+
+            # Stop execution on first failure
+            if not all_ok:
+                break
 
         rel = out_dir.relative_to(WORKSPACE_ROOT)
         report = ExecutionReport(

@@ -8,47 +8,13 @@ Status: planned / recommended boundary
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from modules.business_logic.models import DataRequest, DataRoute
     from shared.schemas.data_result import DataResult
     from shared.schemas.final_result import FinalResult
     from shared.schemas.normalized_result import NormalizedResult
-
-
-class NormalizerAPI(Protocol):
-    """Normalize one or more raw data batches into a stable business shape.
-
-    Goal:
-        Convert ``DataResult`` batches into a consistent intermediate result for
-        later ranking, aggregation, and presentation.
-    """
-
-    def normalize(
-        self,
-        data_results: list["DataResult"],
-        *,
-        context: dict[str, Any] | None = None,
-    ) -> "NormalizedResult":
-        """Return a workflow-friendly normalized result."""
-
-
-class ResultBuilderAPI(Protocol):
-    """Build a user-facing result from normalized data.
-
-    Goal:
-        Produce the final recommended plan / summary object without exposing
-        internal dedupe, sorting, or rationale-building details.
-    """
-
-    def build_result(
-        self,
-        normalized: "NormalizedResult",
-        *,
-        request: str,
-        context: dict[str, Any] | None = None,
-    ) -> "FinalResult":
-        """Return a stable final result for API or frontend usage."""
 
 
 def normalize(
@@ -57,17 +23,48 @@ def normalize(
     context: dict[str, Any] | None = None,
 ) -> "NormalizedResult":
     """Recommended normalization entry for cross-module usage."""
-    ...
+    from modules.business_logic.services.normalize import NormalizeService
+
+    return NormalizeService.normalize_data(data_results)
 
 
 def build_result(
     normalized: "NormalizedResult",
     *,
     request: str,
+    collected: list["DataResult"],
     context: dict[str, Any] | None = None,
 ) -> "FinalResult":
     """Recommended final result construction entry for cross-module usage."""
-    ...
+    from modules.business_logic.services.normalize import NormalizeService
+
+    return NormalizeService.build_final_result(
+        request=request,
+        collected=collected,
+        normalized=normalized,
+    )
+
+
+def normalize_task_semantics(
+    user_request: str,
+    *,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Recommended planner-like semantic normalization entry."""
+    from modules.business_logic.services.normalize import NormalizeService
+
+    return NormalizeService.normalize_task_semantics(user_request)
+
+
+def route_data_request(
+    req: "DataRequest",
+    *,
+    context: dict[str, Any] | None = None,
+) -> list["DataRoute"]:
+    """Recommended business data router entry."""
+    from modules.business_logic.services.data_router import DataRouterService
+
+    return DataRouterService.route_data_request(req)
 
 
 INTERNALS_NOT_RECOMMENDED = (
@@ -77,8 +74,7 @@ INTERNALS_NOT_RECOMMENDED = (
 )
 
 CURRENT_ENTRYPOINTS = (
-    "modules.business_logic.tools.normalize",
+    "modules.business_logic.public_api",
     "shared.schemas.normalized_result",
     "shared.schemas.final_result",
 )
-

@@ -4,13 +4,13 @@ import json
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from modules.orchestration.api.models import TaskStatus, WorkflowTask
-from modules.orchestration.workflow.models import WorkflowRunResult, WorkflowTrace
 from shared.config.backend_config import PROJECT_ROOT
+from shared.schemas.workflow_state import TaskStatus, WorkflowTask, WorkflowRunResult
+from shared.schemas.trace_record import WorkflowTrace
 from shared.schemas.assets import (
     SecondLevelSkillAsset,
     SecondLevelSkillTemplate,
@@ -32,6 +32,8 @@ def utc_now_iso() -> str:
 
 
 class WorkflowStore:
+    CHAT_RUNNING_STALE_TIMEOUT = timedelta(minutes=2)
+
     def __init__(self, db_path: Optional[Path] = None) -> None:
         self.db_path = db_path or PROJECT_ROOT / "workspace" / "openuniflo.db"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +176,13 @@ class WorkflowStore:
                 (TaskStatus.QUEUED.value, now, TaskStatus.RUNNING.value),
             )
 
+    def recover_running_chat_sessions(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "update chat_sessions set status=? where status=?",
+                ("active", "running"),
+            )
+
     def submit_task(self, request: str) -> str:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         now = utc_now_iso()
@@ -311,6 +320,29 @@ class WorkflowStore:
                 ),
             )
 
+    def touch_chat_session(
+        self,
+        session_id: str,
+        *,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        now = utc_now_iso()
+        with self._lock, self._connect() as conn:
+            if metadata is None:
+                conn.execute(
+                    "update chat_sessions set updated_at=? where session_id=?",
+                    (now, session_id),
+                )
+                return
+            conn.execute(
+                """
+                update chat_sessions
+                set updated_at=?, metadata_json=?
+                where session_id=?
+                """,
+                (now, json.dumps(metadata, ensure_ascii=False), session_id),
+            )
+
     def append_chat_message(
         self,
         session_id: str,
@@ -352,6 +384,7 @@ class WorkflowStore:
             rows = conn.execute(
                 """
                 select role, content, status, metadata_json, created_at
+                , id
                 from chat_messages
                 where session_id=?
                 order by message_order asc, id asc
@@ -360,6 +393,7 @@ class WorkflowStore:
             ).fetchall()
         return [
             {
+                "id": row["id"],
                 "role": row["role"],
                 "content": row["content"],
                 "status": row["status"],
@@ -368,6 +402,56 @@ class WorkflowStore:
             }
             for row in rows
         ]
+
+    def get_chat_sessions(self, limit: int = 50) -> List[Dict[str, Any]]:
+        stale_before = (
+            datetime.now(timezone.utc) - self.CHAT_RUNNING_STALE_TIMEOUT
+        ).replace(microsecond=0)
+        self._normalize_stale_running_chat_sessions(stale_before)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                select s.session_id, s.status, s.updated_at,
+                       (select content from chat_messages m where m.session_id = s.session_id and m.role = 'user' order by message_order asc, id asc limit 1) as first_user_message,
+                       (select content from chat_messages m where m.session_id = s.session_id order by message_order desc, id desc limit 1) as last_message,
+                       (select role from chat_messages m where m.session_id = s.session_id order by message_order desc, id desc limit 1) as last_role
+                from chat_sessions s
+                order by s.updated_at desc
+                limit ?
+                """,
+                (limit,),
+            ).fetchall()
+        
+        sessions = []
+        for row in rows:
+            title_msg = row["first_user_message"]
+            if not title_msg:
+                title_msg = row["last_message"]
+            
+            # Avoid using purely error/terminated states as title if possible
+            if title_msg and (title_msg.startswith("Processing failed") or title_msg.startswith("Terminated")):
+                title_msg = "会话执行异常"
+
+            sessions.append({
+                "session_id": row["session_id"],
+                "status": row["status"],
+                "updated_at": row["updated_at"],
+                "last_message_summary": title_msg[:100] if title_msg else None,
+                "last_message_role": row["last_role"],
+            })
+        return sessions
+
+    def _normalize_stale_running_chat_sessions(self, stale_before: datetime) -> None:
+        stale_before_iso = stale_before.isoformat().replace("+00:00", "Z")
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                update chat_sessions
+                set status=?
+                where status=? and updated_at < ?
+                """,
+                ("active", "running", stale_before_iso),
+            )
 
     # --- Assets ---
     def save_workflow_template(self, template: WorkflowTemplate) -> None:

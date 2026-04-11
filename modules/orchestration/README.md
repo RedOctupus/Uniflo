@@ -41,8 +41,8 @@
 
 公共契约见：
 
-- [workflow_state.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/workflow_state.md)
-- [trace_record.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/trace_record.md)
+- [workflow_state.md](../../docs/contracts/workflow_state.md)
+- [trace_record.md](../../docs/contracts/trace_record.md)
 
 ## 当前目录说明
 
@@ -64,8 +64,6 @@
   agent / planner prompt
 - `chart_visualization/`
   数据分析和图表能力
-- `legacy/`
-  保留一轮兼容说明，不再新增功能
 
 ## 当前实现状态
 
@@ -199,6 +197,7 @@
 
 - `runtime/*`
   - 这里是运行时细节，不建议跨模块直接依赖具体 tool、LLM 或 sandbox 实现。
+  - 特别注意：`runtime/tools/xhs_mediacrawler_tool.py` 只是一个向后兼容的转发壳，真正的实现本体已经归属到 `modules/data_ingest/tools/xhs_mediacrawler.py`。**架构规范提醒：新代码不应再把平台接入实现放回 orchestration，且未来新代码依赖请直接从 `data_ingest` 引入。**
 - `agents/*`
   - 这里是 agent 具体实现，不应成为其他模块的稳定依赖。
 - `planning/*`

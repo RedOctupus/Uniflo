@@ -1,6 +1,7 @@
 from modules.orchestration.skill_runtime.engine import SkillExecutionEngine, substitute_inputs
-from modules.orchestration.skill_runtime.models import ExecutionReport, ParsedSkill, SkillStepSpec
-from modules.orchestration.skill_runtime.parser import parse_skill_markdown
+from modules.orchestration.skill_runtime.models import ExecutionReport
+from modules.data_ingest.skill_registry.models import ParsedSkill, SkillStepSpec
+from modules.data_ingest.skill_registry.parser import parse_skill_markdown
 from modules.orchestration.skill_runtime.registry import SkillToolRegistry
 
 __all__ = [

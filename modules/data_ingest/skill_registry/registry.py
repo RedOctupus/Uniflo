@@ -142,7 +142,7 @@ class LocalSkillLibrary:
         source_ref: str,
         installed_by: str = "auto_resolver",
     ) -> SkillManifest:
-        from modules.orchestration.skill_runtime.parser import parse_skill_markdown
+        from modules.data_ingest.skill_registry.parser import parse_skill_markdown
 
         skill_root = Path(path)
         if skill_root.is_file():
@@ -239,11 +239,9 @@ class LocalSkillLibrary:
         installed_by: str = "auto_resolver",
     ) -> SkillManifest:
         if source_type == "skillsmp":
-            from modules.orchestration.runtime.tools.skillsmp import SkillsMPInstallSkillZipTool
+            from modules.data_ingest.providers.skillsmp_client import install_skill_zip
 
-            tool = SkillsMPInstallSkillZipTool()
-            result = await tool.execute(source=source_ref)
-            payload = result.output if isinstance(result.output, dict) else {}
+            payload = await install_skill_zip(source=source_ref)
             for item in payload.get("skills", []):
                 skill_dir = item.get("skillDir")
                 if not skill_dir:
@@ -262,9 +260,9 @@ class LocalSkillLibrary:
             raise ToolError(f"Unable to import an executable skill from SkillsMP source={source_ref}")
 
         if source_type == "github":
-            from modules.orchestration.skill_runtime.tools import _load_skill_md_from_github
+            from modules.data_ingest.providers.skillsmp_client import load_skill_md_from_github
 
-            markdown = _load_skill_md_from_github(source_ref)
+            markdown = load_skill_md_from_github(source_ref)
             import_root = PROJECT_ROOT / "workspace" / "remote_skill_imports"
             import_root.mkdir(parents=True, exist_ok=True)
             temp_dir = import_root / self._skill_id_from_source(platform, category, source_ref)

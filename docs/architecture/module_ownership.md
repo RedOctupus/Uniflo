@@ -31,11 +31,11 @@
 ### 4. 非核心但仍需理解的目录
 
 - `integrations/`
-  - 外部协议和独立集成服务，不承载 5 个核心模块的主业务逻辑。
+  - 外部协议和独立集成服务，不承载 5 个核心模块的主业务逻辑。注意 `modules/orchestration/integrations` 已经清理，不再是当前源码结构的一部分。
 - `legacy/`
-  - 历史兼容代码，只读不扩展。
+  - 历史兼容代码，只读不扩展。注意 `modules/orchestration/legacy` 已经清理，不再是当前源码结构的一部分。
 - `frontend/`
-  - 前端兼容壳；真实前端源码位于 `modules/frontend_client/web`
+  - 前端兼容壳；真实前端源码位于 `modules/frontend_client/web`。构建产物目录（如 `dist`、`node_modules`）已被清理，不再作为当前源码结构的一部分。
 - `workspace/`、`logs/`
   - 运行产物目录，不放源码。
 
@@ -223,11 +223,11 @@
 ## Non-Module Directories
 
 - `frontend/`
-  兼容壳；真实前端实现位于 `modules/frontend_client/web`
+  兼容壳；真实前端实现位于 `modules/frontend_client/web`。其中构建产物 `dist` 和 `node_modules` 已不作为源码结构。
 - `integrations/`
-  外部协议与独立集成服务，不承载 5 个核心模块业务逻辑
+  外部协议与独立集成服务，不承载 5 个核心模块业务逻辑。`modules/orchestration/integrations` 已被清理。
 - `legacy/`
-  冻结兼容代码，只读不扩展
+  冻结兼容代码，只读不扩展。`modules/orchestration/legacy` 已被清理。
 - `workspace/`、`logs/`
   运行产物目录，不放源码
 

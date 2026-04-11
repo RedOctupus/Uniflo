@@ -1,3 +1,9 @@
+export interface ChatExecutionStep {
+  step?: number;
+  status: string;
+  tools?: string[];
+}
+
 export interface ChatMessage {
   id: string;
   content: string;
@@ -5,8 +11,10 @@ export interface ChatMessage {
   timestamp: Date;
   status?: "sending" | "sent" | "error";
   thinking?: string[];
+  execution?: ChatExecutionStep[];
   runId?: string;
   task?: any;
+  completed?: boolean;
 }
 
 export interface ChatRequest {
@@ -29,10 +37,11 @@ export interface ChatResponse {
 }
 
 export interface StreamEvent {
-  type: "start" | "thinking" | "response" | "requires_input" | "complete" | "error";
+  type: "start" | "thinking" | "status" | "requires_input" | "complete" | "error";
   content: string;
   step?: number;
   tool?: string;
+  tools?: string[];
   requires_input?: boolean;
   session_id?: string;
   timestamp?: string;
@@ -48,7 +57,7 @@ export interface ApiError {
 export interface StreamHandler {
   onStart?: (event: StreamEvent) => void;
   onThinking?: (event: StreamEvent) => void;
-  onResponse?: (event: StreamEvent) => void;
+  onStatus?: (event: StreamEvent) => void;
   onRequiresInput?: (event: StreamEvent) => void;
   onComplete?: (event: StreamEvent) => void;
   onError?: (event: StreamEvent) => void;

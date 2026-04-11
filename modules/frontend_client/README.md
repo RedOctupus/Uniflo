@@ -38,13 +38,13 @@
 - `web/`
   真实前端源码、页面、样式和构建配置
 
-根目录 [frontend](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/frontend) 只是兼容壳，不是实际实现目录。
+根目录 [frontend](../../frontend) 只是兼容壳，不是实际实现目录。
 
 ## 当前实现状态
 
 当前真实前端源码和 Vite 配置已经迁到：
 
-- [modules/frontend_client/web](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/modules/frontend_client/web)
+- [modules/frontend_client/web](web)
 
 当前默认前端已不再是最小联调页，而是迁入 `feature/FBR-v1` 后的整套聊天式 UI：
 
@@ -57,7 +57,7 @@
 
 MCP 包装服务则在：
 
-- [integrations/skillsmp-mcp](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/integrations/skillsmp-mcp)
+- [integrations/skillsmp-mcp](../../integrations/skillsmp-mcp)
 
 ## 本模块关注的大功能
 

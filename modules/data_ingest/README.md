@@ -39,8 +39,8 @@
 
 公共契约见：
 
-- [data_result.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/data_result.md)
-- [skill_manifest.md](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/docs/contracts/skill_manifest.md)
+- [data_result.md](../../docs/contracts/data_result.md)
+- [skill_manifest.md](../../docs/contracts/skill_manifest.md)
 
 ## 当前目录说明
 

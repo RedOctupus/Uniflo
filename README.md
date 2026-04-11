@@ -11,9 +11,9 @@
 > 团队迁移和协作请优先阅读：
 > [模块分工](./docs/architecture/module_ownership.md)、
 > [仓库约定](./docs/architecture/repository_conventions.md)、
-> [迁移指南](./docs/architecture/team_migration_guide.md)
+> [迁移映射](./docs/architecture/repository_migration_map.md)
 > 
-> 如何启动该项目并验证功能： [场景验证说明](./docs/architecture/scenario_validation_guide.md)。
+> 如何启动该项目并验证功能： [用例与验证说明](./docs/examples/use_case/readme.md)。
 
 ---
 
@@ -293,7 +293,7 @@ pytest tests/test_run_kernel_phase_1.py \
 
 如果你要验证 workflow 与 skill 搜索链路，请继续阅读：
 
-- [场景验证说明](./docs/architecture/scenario_validation_guide.md)
+- [用例与验证说明](./docs/examples/use_case/readme.md)
 
 ### 配置说明
 

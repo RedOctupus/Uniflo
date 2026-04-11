@@ -20,14 +20,14 @@ orchestration layer.
 ## Prerequisites
 
 - Install the `daytona` Python package in the active environment
-- Configure the Daytona section in [`config/config.toml`](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/config/config.toml)
+- Configure the Daytona section in [`config/config.toml`](../../../../config/config.toml)
 - Provide a valid Daytona API key
 
 ## Main files
 
-- [`sandbox.py`](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/modules/orchestration/runtime/daytona/sandbox.py)
+- [`sandbox.py`](sandbox.py)
   - Creates, starts, resumes, and deletes Daytona sandboxes
-- [`tool_base.py`](/Users/fanyuhang/Documents/OpenUniflo/Uniflo/modules/orchestration/runtime/daytona/tool_base.py)
+- [`tool_base.py`](tool_base.py)
   - Shared base class for Daytona-backed tools
 
 ## Notes
