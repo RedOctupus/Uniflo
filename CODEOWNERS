@@ -1,0 +1,8 @@
+/modules/data_ingest/        @member-a
+/modules/business_logic/     @member-b
+/modules/orchestration/      @member-c
+/modules/audit_trace/        @member-d
+/modules/frontend_client/    @member-e
+/shared/                     @member-c
+/skills/                     @member-a @member-c
+/docs/contracts/             @member-a @member-b @member-c @member-d @member-e

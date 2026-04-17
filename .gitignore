@@ -1,5 +1,6 @@
 # OS / editors
 .DS_Store
+.idea/
 
 # Python virtualenv (repo root or subprojects)
 .venv/
@@ -10,15 +11,55 @@ venv/
 .env.*
 !.env.example
 
-# OpenManus caches / logs (regenerable)
+# Python caches / test artifacts
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime outputs
+logs/
+workspace/
+legacy/backend_runtime/
+skills_test_local/
+
+# Historical caches from previous layouts
 openmanus/.skillsmp_zip_cache/
 openmanus/.skillsmp_cache/
 openmanus/logs/
+.skillsmp_zip_cache/
+.skillsmp_cache/
 
-# Tooling
+# Tooling / local editor state
 .cursor/
+.playwright-cli/
 *.log
 
-# Node
+# Node / frontend build
 node_modules/
 **/node_modules/
+dist/
+**/dist/
+plans/
+
+# Local design / AI task documents not intended for remote
+docs/local/
+
+# Local scratch scripts
+patch_chat.py
+test_chat_ns2.py
+test_mock_install.py
+scripts/manual_test_skill_sources.py
+
+# Local installed/generated skills (not source controlled)
+skills/*
+!skills/README.md
+!skills/default/
+!skills/default/**
+!skills/user/
+skills/user/*
+!skills/user/README.md

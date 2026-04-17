@@ -1,0 +1,86 @@
+"""Public API draft for the data_ingest module.
+
+This file is a collaboration contract for module owners. It lists the
+recommended external boundary for ``modules.data_ingest`` without changing
+current runtime behavior.
+
+Status: planned / recommended boundary
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from modules.data_ingest.skill_registry import SkillBundle
+    from shared.schemas.data_result import DataResult
+    from shared.schemas.skill_manifest import SkillManifest
+
+
+async def fetch(
+    *,
+    platform: str,
+    category: str,
+    query: str,
+    **kwargs: Any,
+) -> "DataResult":
+    """Recommended data ingest entry.
+
+    This is the actual entrypoint. Implementers may back it with tools, services,
+    or connectors, as long as it returns ``DataResult``.
+    """
+    from modules.data_ingest.core.models import FetchContext
+    from modules.data_ingest.core.service import data_ingest_service
+
+    context = kwargs.get("context")
+    if context and not isinstance(context, FetchContext):
+        context = (
+            FetchContext(**context) if isinstance(context, dict) else FetchContext()
+        )
+
+    return await data_ingest_service.fetch(
+        platform=platform,
+        category=category,
+        query=query,
+        context=context,
+    )
+
+
+def list_skill_manifests(**filters: Any) -> list["SkillManifest"]:
+    """Recommended registry query entry for cross-module usage."""
+    from modules.data_ingest.skill_registry import skill_library
+
+    return skill_library.list_manifests(**filters)
+
+
+def load_skill_bundle(skill_id: str) -> "SkillBundle":
+    """Recommended skill asset loading entry for cross-module usage."""
+    from modules.data_ingest.skill_registry import skill_library
+
+    return skill_library.load_bundle(skill_id)
+
+
+def register_skill(bundle: "SkillBundle", **kwargs: Any) -> "SkillManifest":
+    """Recommended skill registration entry after download or local creation."""
+    from modules.data_ingest.skill_registry import skill_library
+
+    return skill_library.register(bundle, **kwargs)
+
+
+def create_skill(**definition: Any) -> "SkillBundle":
+    """Recommended skill creation entry."""
+    from modules.data_ingest.skill_registry import skill_factory
+
+    return skill_factory.create_skill(**definition)
+
+
+INTERNALS_NOT_RECOMMENDED = (
+    "modules.data_ingest.core.connectors",
+    "modules.data_ingest.core.service",
+    "modules.data_ingest.skill_registry.registry",
+)
+
+CURRENT_ENTRYPOINTS = (
+    "modules.data_ingest.public_api",
+    "shared.schemas.data_result",
+)
