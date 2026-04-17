@@ -29,3 +29,11 @@ def test_normalize_weather_missing_city():
     assert plan["resource_needs"] == ["forecast"]
     assert "city" not in plan["constraints"]
     assert "city" in plan["missing_info"]
+
+
+def test_normalize_local_life_food_semantics():
+    plan = normalize_task_semantics("帮我查上海适合约会的餐厅团购")
+
+    assert plan["domain"] == "local_life"
+    assert "food" in plan["resource_needs"]
+    assert "product" in plan["resource_needs"]

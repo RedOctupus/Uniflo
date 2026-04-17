@@ -136,6 +136,23 @@ class NormalizeService:
                 plan["missing_info"].append("days")
             return plan
 
+        if any(k in text for k in ["美食", "餐厅", "饭店", "吃", "休闲", "按摩", "洗浴", "团购", "门店", "商铺"]):
+            plan["domain"] = "local_life"
+            resource_needs = []
+            if any(k in text for k in ["美食", "餐厅", "饭店", "吃"]):
+                resource_needs.append("food")
+            if any(k in text for k in ["休闲", "按摩", "洗浴", "娱乐", "玩乐"]):
+                resource_needs.append("leisure")
+            if any(k in text for k in ["门店", "商铺", "店铺", "店"]):
+                resource_needs.append("shop")
+            if any(k in text for k in ["商品", "团购", "套餐", "价格", "买"]):
+                resource_needs.append("product")
+            plan["resource_needs"] = sorted(set(resource_needs or ["shop"]))
+            city = NormalizeService._extract_city(text)
+            if city:
+                plan["constraints"]["city"] = city
+            return plan
+
         if any(k in text for k in ["商品", "价格", "买", "购物", "比价"]) or "shopping" in lowered:
             plan["domain"] = "shopping"
             plan["resource_needs"] = ["product"]
