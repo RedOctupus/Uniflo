@@ -314,6 +314,53 @@ class CtripConnector(MockAdapterConnector):
     category = Category.HOTEL
 
 
+class MeituanConnector(BaseConnector):
+    platform = Platform.MEITUAN
+
+    def __init__(self, category: Category = Category.ATTRACTION) -> None:
+        self.category = category
+        super().__init__()
+
+    async def _fetch_adapter(
+        self,
+        query: str,
+        adapter_name: str,
+        adapter_config: Dict[str, Any],
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        if adapter_name not in {"skill", "mttravel", "mock"}:
+            return [], [f"adapter '{adapter_name}' is not configured for meituan"]
+
+        from modules.data_ingest.adapters.meituan_travel import (
+            meituan_output_to_record,
+            run_meituan_skill,
+        )
+
+        city = str(
+            adapter_config.get("city") or adapter_config.get("from_city") or "北京"
+        )
+        timeout = float(adapter_config.get("timeout", 120.0))
+
+        try:
+            result = await run_meituan_skill(
+                query=query,
+                city=city,
+                timeout=timeout,
+                env=adapter_config.get("env"),
+            )
+        except Exception as e:
+            return [], [str(e)]
+
+        if not result.get("success"):
+            error = result.get("error") or "meituan skill failed"
+            return [], [str(error)]
+
+        output = str(result.get("output") or "").strip()
+        if not output:
+            return [], ["meituan skill returned empty output"]
+
+        return [meituan_output_to_record(query, self.category.value, result)], []
+
+
 class XiaohongshuConnector(MockAdapterConnector):
     platform = Platform.XIAOHONGSHU
     category = Category.CONTENT

@@ -7,6 +7,7 @@ from shared.utils.exceptions import ToolError
 from modules.data_ingest.core.connectors import (
     BaseConnector,
     CtripConnector,
+    MeituanConnector,
     TaobaoConnector,
     WeatherConnector,
     XiaohongshuConnector,
@@ -19,6 +20,13 @@ class DataIngestService:
         self._connectors: Dict[Tuple[Platform, Category], BaseConnector] = {}
         self.register(TaobaoConnector())
         self.register(CtripConnector())
+        self.register(MeituanConnector(Category.SHOP))
+        self.register(MeituanConnector(Category.PRODUCT))
+        self.register(MeituanConnector(Category.FOOD))
+        self.register(MeituanConnector(Category.LEISURE))
+        self.register(MeituanConnector(Category.HOTEL))
+        self.register(MeituanConnector(Category.ATTRACTION))
+        self.register(MeituanConnector(Category.CONTENT))
         self.register(XiaohongshuConnector())
         self.register(WeatherConnector())
 

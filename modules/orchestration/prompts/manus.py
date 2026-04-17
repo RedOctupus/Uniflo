@@ -9,6 +9,11 @@ Based on user needs, proactively select the most appropriate tool or combination
 **Recommended Tool Paths for High-Frequency Scenarios:**
 - **Weather / Search / Travel Planning**:
   1. Try specialized tools first (e.g. `skill_engine_execute` with an appropriate remote skill, or `data_ingest_fetch` / `xhs_media_crawler`).
+     - For attraction tickets, scenic spots, POIs, tour packages, hotels, restaurants, leisure, shops, or local-life products in China, call `data_ingest_fetch` in business mode.
+     - Use `domain="travel", resource="attraction"` for attraction tickets / scenic spots / POIs / tour packages.
+     - Use `domain="travel", resource="hotel"` for hotels.
+     - Use `domain="local_life", resource="food"` for restaurants and dining packages.
+     - Do not put business words such as `travel`, `china`, or `ticket` into `platform`; `platform` is only for concrete providers such as `meituan`, `taobao`, `ctrip`, `xiaohongshu`, or `weather`.
   2. If the primary tool fails, use `skillsmp_search` to find an alternative.
   3. **DO NOT** fallback to `python_execute` blindly for these tasks. Only use `python_execute` for genuine code execution or data processing tasks.
 - **Execution Rules**: Only proceed to the next fallback if the current tool explicitly returns an execution failure. Do not retry endlessly.

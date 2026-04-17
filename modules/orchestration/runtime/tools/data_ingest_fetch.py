@@ -11,15 +11,32 @@ from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 class DataIngestFetchTool(BaseTool):
     name: str = "data_ingest_fetch"
     description: str = (
-        "Fetch public platform data through the unified data-ingest layer and return a DataResult JSON object."
+        "Fetch public platform data through the unified data-ingest layer and return a DataResult JSON object. "
+        "For user-facing travel, attraction ticket, hotel, restaurant, leisure, shop, or local-life requests, "
+        "prefer business mode with domain/resource instead of guessing a concrete platform. "
+        "Use domain='travel', resource='attraction' for scenic spots, tickets, POIs, and tour packages; "
+        "domain='travel', resource='hotel' for hotels; domain='local_life', resource='food' for restaurants. "
+        "Business mode routes Meituan travel/local-life requests to the preset meituan-travel skill when appropriate."
     )
     parameters: dict = {
         "type": "object",
         "properties": {
-            "platform": {"type": "string"},
-            "category": {"type": "string"},
-            "domain": {"type": "string"},
-            "resource": {"type": "string"},
+            "platform": {
+                "type": "string",
+                "description": "Concrete provider for provider mode only, e.g. taobao, ctrip, meituan, xiaohongshu, weather. Do not put business domains like travel/china here.",
+            },
+            "category": {
+                "type": "string",
+                "description": "Concrete provider category for provider mode only, e.g. product, hotel, attraction, food, content, forecast.",
+            },
+            "domain": {
+                "type": "string",
+                "description": "Business domain for business mode. Use travel for trips, hotels, attractions, tickets, POIs, tour packages; local_life for restaurants, shops, leisure, group-buying; weather for forecasts.",
+            },
+            "resource": {
+                "type": "string",
+                "description": "Business resource for business mode. Use attraction for tickets/POIs/scenic spots, hotel for lodging, food for restaurants, shop/product/leisure for local life.",
+            },
             "query": {"type": "string"},
             "constraints": {"type": "object"},
             "ttl_seconds": {"type": "integer", "default": 1800},
@@ -66,6 +83,7 @@ class DataIngestFetchTool(BaseTool):
         resolved_adapter = adapter_name
         router_reason = None
         fallback_routes = []
+        resolved_adapter_config = dict(adapter_config or {})
 
         if use_business_mode:
             req = DataRequest(
@@ -88,6 +106,10 @@ class DataIngestFetchTool(BaseTool):
             resolved_platform = selected.platform
             resolved_category = selected.category
             resolved_adapter = selected.adapter_name or adapter_name
+            resolved_adapter_config = {
+                **(constraints or {}),
+                **resolved_adapter_config,
+            }
             router_reason = selected.reason
             fallback_routes = [f.model_dump(mode="json") for f in selected.fallbacks]
 
@@ -113,7 +135,7 @@ class DataIngestFetchTool(BaseTool):
                     "max_retries": max_retries,
                     "min_interval_seconds": min_interval_seconds,
                     "adapter_name": resolved_adapter,
-                    "adapter_config": adapter_config or {},
+                    "adapter_config": resolved_adapter_config,
                 },
             )
             res = self.success_response(result.model_dump(mode="json"))

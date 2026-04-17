@@ -56,4 +56,10 @@ test_mock_install.py
 scripts/manual_test_skill_sources.py
 
 # Local installed/generated skills (not source controlled)
-skills/
+skills/*
+!skills/README.md
+!skills/default/
+!skills/default/**
+!skills/user/
+skills/user/*
+!skills/user/README.md

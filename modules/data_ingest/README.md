@@ -61,7 +61,7 @@
 - 默认平台 connector
 - `data_ingest_fetch` tool
 - skill registry / skill factory 主实现
-- 本地 `skills/` 目录扫描
+- 本地 `skills/user/` 与 `skills/default/` 目录扫描
 
 后续新增平台时，应直接在本模块扩展，而不是新建旧式 `backend/app/...` 目录。
 
@@ -90,6 +90,10 @@
 
 - 平台接入能力
   - 负责提供 connector、adapter 和统一接入接口。
+  - 美团数据源使用仓库内置默认 skill `skills/default/meituan-travel`，由
+    `meituan` connector 通过 CLI 调用，覆盖酒店、景点、商铺、商品、
+    美食、休闲等本地生活信息；运行环境需要提前配置
+    `~/.config/meituan-travel/config.json`。
 - 统一输出契约
   - 负责稳定产出 `DataResult / Record`。
 - 采集稳定性策略
@@ -112,7 +116,7 @@
 - 扩展 skill manifest 规则
   - 例如补平台标签、场景标签、版本字段。
 - 支持下载后注册新 skill
-  - 让远程 skill 能落到本地 `skills/` 并进入 registry。
+  - 让远程 skill 能落到本地 `skills/user/` 并进入 registry。
 
 ## 对外接口
 
@@ -174,7 +178,7 @@
 - 旧 `backend/app/skill_library/*`
   迁到 `modules/data_ingest/skill_registry/`
 - 旧 `backend/skills/*`
-  迁到仓库根 `skills/`
+  迁到仓库根 `skills/user/`
 
 如果你的代码同时包含：
 
@@ -186,7 +190,7 @@
 
 1. `core/` 中的 connector / model / service
 2. `skill_registry/` 中的 manifest / factory / registry
-3. `skills/` 中的技能资产文件
+3. `skills/user/` 或 `skills/default/` 中的技能资产文件
 
 ## 开发约定
 

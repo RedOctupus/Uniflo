@@ -20,12 +20,19 @@ from modules.data_ingest.skill_registry.models import (
 
 REPO_ROOT = PROJECT_ROOT
 SKILLS_ROOT = REPO_ROOT / "skills"
+DEFAULT_SKILLS_ROOT = SKILLS_ROOT / "default"
+USER_SKILLS_ROOT = SKILLS_ROOT / "user"
 LEGACY_SKILLS_ROOT = PROJECT_ROOT / "backend" / "skills"
 
 
 class LocalSkillLibrary:
-    def __init__(self, root: Optional[Path] = None) -> None:
-        self.root = root or PROJECT_ROOT / "skills"
+    def __init__(
+        self,
+        root: Optional[Path] = None,
+        default_root: Optional[Path] = None,
+    ) -> None:
+        self.root = root or USER_SKILLS_ROOT
+        self.default_root = default_root or DEFAULT_SKILLS_ROOT
         self.root.mkdir(parents=True, exist_ok=True)
 
     def list_manifests(
@@ -36,6 +43,8 @@ class LocalSkillLibrary:
     ) -> List[SkillManifest]:
         manifests: List[SkillManifest] = []
         candidate_roots = [self.root]
+        if self.default_root.exists() and self.default_root != self.root:
+            candidate_roots.append(self.default_root)
         if self.root != LEGACY_SKILLS_ROOT and LEGACY_SKILLS_ROOT.exists():
             candidate_roots.append(LEGACY_SKILLS_ROOT)
 

@@ -80,3 +80,40 @@ description: "Fetch weather data"
     assert (library.root / manifest.skill_id / "manifest.json").exists()
     loaded = library.load_bundle(manifest.skill_id)
     assert loaded.skill_definition["steps"][0]["tool"] == "data_ingest_fetch"
+
+
+def test_library_scans_user_and_default_roots(tmp_path):
+    user_root = tmp_path / "skills" / "user"
+    default_root = tmp_path / "skills" / "default"
+    library = LocalSkillLibrary(user_root, default_root=default_root)
+
+    for root, skill_id, platform, category in (
+        (user_root, "user_weather", "weather", "forecast"),
+        (default_root, "default_weather", "weather", "forecast"),
+    ):
+        skill_dir = root / skill_id
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "skill_id": skill_id,
+                    "name": skill_id,
+                    "platform": platform,
+                    "category": category,
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                    "status": "active",
+                    "entrypoint": "skill.json",
+                    "output_schema": "DataResult@v1",
+                    "workflow_compatible": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    manifests = library.list_manifests()
+
+    assert {manifest.skill_id for manifest in manifests} == {
+        "user_weather",
+        "default_weather",
+    }

@@ -27,7 +27,7 @@ class SkillEngineExecuteTool(BaseTool):
         "properties": {
             "skill_id": {
                 "type": "string",
-                "description": "Local skill id under repository skills/.",
+                "description": "Local skill id under repository skills/user or skills/default.",
             },
             "github_url": {
                 "type": "string",

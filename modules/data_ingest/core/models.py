@@ -11,6 +11,7 @@ class Platform(str, Enum):
     TAOBAO = "taobao"
     JD = "jd"
     CTRIP = "ctrip"
+    MEITUAN = "meituan"
     XIAOHONGSHU = "xiaohongshu"
     WEATHER = "weather"
 
@@ -18,6 +19,8 @@ class Platform(str, Enum):
 class Category(str, Enum):
     PRODUCT = "product"
     SHOP = "shop"
+    FOOD = "food"
+    LEISURE = "leisure"
     HOTEL = "hotel"
     ATTRACTION = "attraction"
     CONTENT = "content"

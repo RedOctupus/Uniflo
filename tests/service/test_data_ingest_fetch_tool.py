@@ -66,6 +66,8 @@ async def test_data_ingest_fetch_business_mode_routes_then_fetch(monkeypatch):
     async def _fake_fetch(**kwargs):
         assert kwargs["platform"] == "weather"
         assert kwargs["category"] == "forecast"
+        assert kwargs["context"]["adapter_config"]["city"] == "上海"
+        assert kwargs["context"]["adapter_config"]["days"] == 3
         return _FakeResult()
 
     monkeypatch.setattr(
@@ -85,3 +87,140 @@ async def test_data_ingest_fetch_business_mode_routes_then_fetch(monkeypatch):
     assert result.metadata["resolved_platform"] == "weather"
     assert result.metadata["resolved_category"] == "forecast"
     assert "router_reason" in result.metadata
+
+
+@pytest.mark.asyncio
+async def test_data_ingest_fetch_business_mode_routes_travel_to_meituan(monkeypatch):
+    tool = DataIngestFetchTool()
+
+    class _FakeResult:
+        def model_dump(self, mode: str = "json"):
+            return {
+                "platform": "meituan",
+                "category": "attraction",
+                "query": "北京故宫门票",
+                "records": [],
+                "total": 0,
+                "batch_id": "b3",
+                "fetched_at": "2026-01-01T00:00:00Z",
+                "ttl_seconds": 1800,
+                "is_cached": False,
+                "errors": [],
+            }
+
+    async def _fake_fetch(**kwargs):
+        assert kwargs["platform"] == "meituan"
+        assert kwargs["category"] == "attraction"
+        assert kwargs["context"]["adapter_name"] == "skill"
+        assert kwargs["context"]["adapter_config"]["city"] == "北京"
+        return _FakeResult()
+
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
+        _fake_fetch,
+    )
+
+    result = await tool.execute(
+        domain="travel",
+        resource="attraction",
+        query="北京故宫门票",
+        constraints={"city": "北京"},
+    )
+
+    assert result.success is True
+    assert result.metadata["mode"] == "business"
+    assert result.metadata["resolved_platform"] == "meituan"
+    assert result.metadata["resolved_category"] == "attraction"
+    assert result.metadata["resolved_adapter_name"] == "skill"
+
+
+@pytest.mark.asyncio
+async def test_data_ingest_fetch_business_mode_routes_ticket_alias_to_meituan(
+    monkeypatch,
+):
+    tool = DataIngestFetchTool()
+
+    class _FakeResult:
+        def model_dump(self, mode: str = "json"):
+            return {
+                "platform": "meituan",
+                "category": "attraction",
+                "query": "北京故宫门票套票",
+                "records": [],
+                "total": 0,
+                "batch_id": "b-ticket",
+                "fetched_at": "2026-01-01T00:00:00Z",
+                "ttl_seconds": 1800,
+                "is_cached": False,
+                "errors": [],
+            }
+
+    async def _fake_fetch(**kwargs):
+        assert kwargs["platform"] == "meituan"
+        assert kwargs["category"] == "attraction"
+        assert kwargs["context"]["adapter_name"] == "skill"
+        assert kwargs["context"]["adapter_config"]["city"] == "北京"
+        return _FakeResult()
+
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
+        _fake_fetch,
+    )
+
+    result = await tool.execute(
+        domain="china",
+        resource="ticket",
+        query="北京故宫门票套票",
+        constraints={"city": "北京", "attraction": "故宫"},
+    )
+
+    assert result.success is True
+    assert result.metadata["mode"] == "business"
+    assert result.metadata["resolved_platform"] == "meituan"
+    assert result.metadata["resolved_category"] == "attraction"
+    assert result.metadata["resolved_adapter_name"] == "skill"
+
+
+@pytest.mark.asyncio
+async def test_data_ingest_fetch_business_mode_routes_local_life_food_to_meituan(
+    monkeypatch,
+):
+    tool = DataIngestFetchTool()
+
+    class _FakeResult:
+        def model_dump(self, mode: str = "json"):
+            return {
+                "platform": "meituan",
+                "category": "food",
+                "query": "上海适合约会的餐厅团购",
+                "records": [],
+                "total": 0,
+                "batch_id": "b4",
+                "fetched_at": "2026-01-01T00:00:00Z",
+                "ttl_seconds": 1800,
+                "is_cached": False,
+                "errors": [],
+            }
+
+    async def _fake_fetch(**kwargs):
+        assert kwargs["platform"] == "meituan"
+        assert kwargs["category"] == "food"
+        assert kwargs["context"]["adapter_name"] == "skill"
+        assert kwargs["context"]["adapter_config"]["city"] == "上海"
+        return _FakeResult()
+
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
+        _fake_fetch,
+    )
+
+    result = await tool.execute(
+        domain="local_life",
+        resource="food",
+        query="上海适合约会的餐厅团购",
+        constraints={"city": "上海"},
+    )
+
+    assert result.success is True
+    assert result.metadata["resolved_platform"] == "meituan"
+    assert result.metadata["resolved_category"] == "food"
