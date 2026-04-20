@@ -128,5 +128,9 @@ def test_chat_stream_separates_status_from_final_answer(tmp_path):
 
         sessions = store.get_chat_sessions()
         assert sessions[0]["status"] == "active"
+        linked_run = runtime._run_engine.get_run(final_event["session_id"])
+        assert linked_run is not None
+        assert linked_run.goal == "帮我执行一个长任务"
+        assert linked_run.entry_type == "chat"
 
     asyncio.run(_run_test())

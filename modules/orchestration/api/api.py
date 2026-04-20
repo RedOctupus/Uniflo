@@ -41,6 +41,8 @@ from modules.orchestration.api.models import (
     AgentStatusResponse,
     ChatRequest,
     ChatResponse,
+    RunCreateRequest,
+    RunCreateResponse,
     WorkflowStatusResponse,
     WorkflowSubmitRequest,
 )
@@ -186,6 +188,21 @@ async def submit_workflow(request: WorkflowSubmitRequest):
     # Temporary fallback to keep task running
     task_id = workflow_store.submit_task(request.request)
     return {"ok": True, "task_id": task_id, "run_id": run.run_id}
+
+
+@app.post("/api/runs", response_model=RunCreateResponse)
+async def create_run_with_plan(request: RunCreateRequest):
+    try:
+        result = run_engine.create_run_for_task(
+            request.task,
+            session_id=request.session_id,
+            owner_id=request.owner_id,
+            source=request.source,
+            target_type=request.target_type,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return RunCreateResponse(ok=True, run=result["run"], plan=result["plan"])
 
 
 @app.post("/api/chat")

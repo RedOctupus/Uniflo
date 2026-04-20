@@ -3,7 +3,23 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from modules.audit_trace.store.run_store import RunStore
-from shared.schemas.run import Run, RunCheckpoint, RunStage, RunState, SharedContext
+from modules.business_logic.services.planner import PlannerService
+from shared.schemas.run import (
+    AuditRelationRef,
+    AuditRelationType,
+    ContractRun,
+    P1RunStage,
+    P1RunState,
+    Plan,
+    Run,
+    RunCheckpoint,
+    RunEventType,
+    RunEventVisibility,
+    RunStage,
+    RunState,
+    SharedContext,
+    run_to_contract,
+)
 
 
 def utc_now() -> datetime:
@@ -13,6 +29,109 @@ def utc_now() -> datetime:
 class RunEngine:
     def __init__(self, run_store: RunStore):
         self.store = run_store
+
+    def _append_event(
+        self,
+        run_id: str,
+        event_type: str,
+        *,
+        payload: Optional[Dict[str, Any]] = None,
+        session_id: Optional[str] = None,
+        stage: Optional[str] = None,
+        state: Optional[str] = None,
+        visibility: RunEventVisibility = RunEventVisibility.audit,
+    ) -> Dict[str, Any]:
+        safe_payload = payload or {}
+        return self.store.append_run_event(
+            event_id=f"evt_{uuid.uuid4().hex}",
+            run_id=run_id,
+            session_id=session_id,
+            event_type=event_type,
+            stage=stage,
+            state=state,
+            payload=safe_payload,
+            visibility=visibility.value,
+        )
+
+    @staticmethod
+    def _validate_transition(
+        current_state: RunState,
+        current_stage: RunStage,
+        next_state: RunState,
+        next_stage: RunStage,
+    ) -> None:
+        allowed = {
+            (RunState.queued, RunStage.intent_parse): {
+                (RunState.planning, RunStage.plan_build),
+                (RunState.running, RunStage.intent_parse),
+                (RunState.cancelled, RunStage.done),
+            },
+            (RunState.planning, RunStage.plan_build): {
+                (RunState.waiting_input, RunStage.plan_build),
+                (RunState.failed, RunStage.done),
+            },
+            (RunState.waiting_input, RunStage.plan_build): {
+                (RunState.cancelled, RunStage.done),
+                (RunState.planning, RunStage.plan_build),
+            },
+            (RunState.running, RunStage.intent_parse): {
+                (RunState.running, RunStage.plan_build),
+                (RunState.paused, RunStage.intent_parse),
+                (RunState.cancelled, RunStage.done),
+            },
+            (RunState.running, RunStage.plan_build): {
+                (RunState.running, RunStage.subagent_execute),
+                (RunState.paused, RunStage.plan_build),
+                (RunState.cancelled, RunStage.done),
+            },
+        }
+        if (next_state, next_stage) not in allowed.get(
+            (current_state, current_stage), set()
+        ):
+            raise ValueError(
+                "Illegal run transition "
+                f"{current_state.value}/{current_stage.value} -> "
+                f"{next_state.value}/{next_stage.value}"
+            )
+
+    def _transition_run(
+        self,
+        run: Run,
+        next_state: RunState,
+        next_stage: RunStage,
+        *,
+        session_id: Optional[str] = None,
+    ) -> Run:
+        old_state = run.status
+        old_stage = run.stage
+        self._validate_transition(old_state, old_stage, next_state, next_stage)
+
+        run.status = next_state
+        run.stage = next_stage
+        run.updated_at = utc_now()
+        if next_state in {RunState.completed, RunState.failed, RunState.cancelled}:
+            run.finished_at = run.updated_at
+        self.store.update_run(run)
+
+        if old_state != next_state:
+            self._append_event(
+                run.run_id,
+                RunEventType.run_state_changed.value,
+                session_id=session_id,
+                stage=run_to_contract(run).stage.value,
+                state=run_to_contract(run).state.value,
+                payload={"old_state": old_state.value, "new_state": next_state.value},
+            )
+        if old_stage != next_stage:
+            self._append_event(
+                run.run_id,
+                RunEventType.run_stage_changed.value,
+                session_id=session_id,
+                stage=run_to_contract(run).stage.value,
+                state=run_to_contract(run).state.value,
+                payload={"old_stage": old_stage.value, "new_stage": next_stage.value},
+            )
+        return run
 
     def create_run(
         self,
@@ -41,10 +160,9 @@ class RunEngine:
         )
 
         self.store.create_run(run)
-        self.store.append_run_event(
-            event_id=f"evt_{uuid.uuid4().hex}",
-            run_id=run_id,
-            event_type="run_created",
+        self._append_event(
+            run_id,
+            "run_created",
             payload={
                 "status": run.status.value,
                 "stage": run.stage.value,
@@ -53,6 +171,116 @@ class RunEngine:
         )
 
         return run
+
+    def create_run_for_task(
+        self,
+        task: str,
+        *,
+        session_id: Optional[str] = None,
+        owner_id: str = "default_user",
+        source: str = "chat",
+        target_type: str = "prompt",
+    ) -> Dict[str, Any]:
+        if not task.strip():
+            raise ValueError("task cannot be empty")
+        if source not in {"chat", "api", "skill", "create"}:
+            raise ValueError("unsupported run source")
+        if target_type not in {"prompt", "skill", "artifact", "plan"}:
+            raise ValueError("unsupported run target_type")
+
+        run = self.create_run(
+            entry_type=source,
+            goal=task.strip(),
+            user_id=owner_id,
+            initial_context=SharedContext(goal=task.strip()),
+        )
+        self._append_event(
+            run.run_id,
+            RunEventType.run_created.value,
+            session_id=session_id,
+            stage=P1RunStage.intake.value,
+            state=P1RunState.created.value,
+            payload={"source": source, "target_type": target_type},
+        )
+        self._append_event(
+            run.run_id,
+            RunEventType.message_received.value,
+            session_id=session_id,
+            stage=P1RunStage.intake.value,
+            state=P1RunState.created.value,
+            payload={"content_summary": task.strip()[:200], "role": "user"},
+            visibility=RunEventVisibility.user,
+        )
+
+        run = self._transition_run(
+            run, RunState.planning, RunStage.plan_build, session_id=session_id
+        )
+        plan = PlannerService.build_minimum_plan(run.run_id, task.strip())
+        self.store.save_plan(plan)
+
+        relation = AuditRelationRef(
+            relation_id=f"rel_{uuid.uuid4().hex}",
+            run_id=run.run_id,
+            from_type="run",
+            from_id=run.run_id,
+            to_type="plan",
+            to_id=plan.plan_id,
+            relation_type=AuditRelationType.has_plan,
+            visibility=RunEventVisibility.audit,
+        )
+        self.store.save_audit_relation_ref(relation)
+        self._append_event(
+            run.run_id,
+            RunEventType.audit_relation_recorded.value,
+            session_id=session_id,
+            stage=P1RunStage.plan.value,
+            state=P1RunState.planning.value,
+            payload={"relation_id": relation.relation_id, "relation_type": "has_plan"},
+        )
+        self._append_event(
+            run.run_id,
+            RunEventType.plan_created.value,
+            session_id=session_id,
+            stage=P1RunStage.plan.value,
+            state=P1RunState.planning.value,
+            payload={"plan_id": plan.plan_id, "version": plan.version},
+        )
+
+        run = self._transition_run(
+            run, RunState.waiting_input, RunStage.plan_build, session_id=session_id
+        )
+        return {
+            "run": self.to_contract_run(
+                run,
+                session_id=session_id,
+                owner_id=owner_id,
+                source=source,
+                target_type=target_type,
+            ),
+            "plan": plan,
+        }
+
+    def to_contract_run(
+        self,
+        run: Run,
+        *,
+        session_id: Optional[str] = None,
+        owner_id: Optional[str] = None,
+        source: Optional[str] = None,
+        target_type: str = "prompt",
+    ) -> ContractRun:
+        return run_to_contract(
+            run,
+            session_id=session_id,
+            owner_id=owner_id,
+            source=source,
+            target_type=target_type,
+            artifact_refs=self.store.list_artifact_refs(run.run_id),
+            relation_refs=self.store.list_audit_relation_refs(run.run_id),
+        )
+
+    def get_latest_plan(self, run_id: str) -> Optional[Plan]:
+        return self.store.get_latest_plan(run_id)
 
     def advance_run(self, run_id: str, payload: Optional[Dict[str, Any]] = None) -> Run:
         run = self.store.get_run(run_id)

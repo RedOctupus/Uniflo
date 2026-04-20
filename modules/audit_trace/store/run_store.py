@@ -6,7 +6,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from shared.config.backend_config import PROJECT_ROOT
-from shared.schemas.run import Run, RunCheckpoint, RunStage, RunState, SharedContext
+from shared.schemas.run import (
+    ArtifactRef,
+    AuditRelationRef,
+    Plan,
+    PlanStatus,
+    Run,
+    RunCheckpoint,
+    RunEventVisibility,
+    RunStage,
+    RunState,
+    SharedContext,
+)
 from shared.schemas.subagent import AgentRun, AgentRunStatus
 
 
@@ -54,8 +65,40 @@ class RunStore:
                 create table if not exists run_events (
                     event_id text primary key,
                     run_id text not null,
+                    session_id text,
                     event_type text not null,
+                    stage text,
+                    state text,
+                    seq integer,
                     payload_json text not null default '{}',
+                    visibility text not null default 'audit',
+                    timestamp text,
+                    created_at text not null
+                );
+                create table if not exists plans (
+                    plan_id text primary key,
+                    run_id text not null,
+                    version integer not null,
+                    status text not null,
+                    summary text not null,
+                    steps_json text not null,
+                    risks_json text not null default '[]',
+                    confirmation_required integer not null default 1,
+                    supersedes_plan_id text,
+                    superseded_by_plan_id text,
+                    created_at text not null,
+                    updated_at text not null
+                );
+                create table if not exists artifact_refs (
+                    artifact_id text primary key,
+                    run_id text not null,
+                    artifact_json text not null,
+                    created_at text not null
+                );
+                create table if not exists audit_relation_refs (
+                    relation_id text primary key,
+                    run_id text not null,
+                    relation_json text not null,
                     created_at text not null
                 );
                 create table if not exists agent_runs (
@@ -80,6 +123,30 @@ class RunStore:
                 );
                 """
             )
+            self._ensure_column(conn, "run_events", "session_id", "text")
+            self._ensure_column(conn, "run_events", "stage", "text")
+            self._ensure_column(conn, "run_events", "state", "text")
+            self._ensure_column(conn, "run_events", "seq", "integer")
+            self._ensure_column(
+                conn, "run_events", "visibility", "text not null default 'audit'"
+            )
+            self._ensure_column(conn, "run_events", "timestamp", "text")
+            conn.execute(
+                """
+                create unique index if not exists idx_run_events_run_seq
+                on run_events(run_id, seq)
+                where seq is not null
+                """
+            )
+
+    def _ensure_column(
+        self, conn: sqlite3.Connection, table: str, column: str, definition: str
+    ) -> None:
+        columns = {
+            row["name"] for row in conn.execute(f"pragma table_info({table})").fetchall()
+        }
+        if column not in columns:
+            conn.execute(f"alter table {table} add column {column} {definition}")
 
     def create_run(self, run: Run) -> None:
         with self._lock, self._connect() as conn:
@@ -201,22 +268,73 @@ class RunStore:
         )
 
     def append_run_event(
-        self, event_id: str, run_id: str, event_type: str, payload: Dict[str, Any]
-    ) -> None:
+        self,
+        event_id: str,
+        run_id: str,
+        event_type: str,
+        payload: Dict[str, Any],
+        *,
+        session_id: Optional[str] = None,
+        stage: Optional[str] = None,
+        state: Optional[str] = None,
+        visibility: str = RunEventVisibility.audit.value,
+        seq: Optional[int] = None,
+        timestamp: Optional[str] = None,
+    ) -> Dict[str, Any]:
         with self._lock, self._connect() as conn:
+            if seq is None:
+                row = conn.execute(
+                    "select coalesce(max(seq), 0) as max_seq from run_events where run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                seq = int(row["max_seq"] or 0) + 1
+            else:
+                existing = conn.execute(
+                    "select event_id from run_events where run_id = ? and seq = ?",
+                    (run_id, seq),
+                ).fetchone()
+                if existing:
+                    raise ValueError(f"RunEvent sequence conflict for {run_id} seq {seq}")
+            event_time = timestamp or utc_now_iso()
             conn.execute(
                 """
                 insert into run_events (
-                    event_id, run_id, event_type, payload_json, created_at
-                ) values (?, ?, ?, ?, ?)
+                    event_id, run_id, session_id, event_type, stage, state, seq,
+                    payload_json, visibility, timestamp, created_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (event_id, run_id, event_type, json.dumps(payload), utc_now_iso()),
+                (
+                    event_id,
+                    run_id,
+                    session_id,
+                    event_type,
+                    stage,
+                    state,
+                    seq,
+                    json.dumps(payload),
+                    visibility,
+                    event_time,
+                    event_time,
+                ),
             )
+            return {
+                "event_id": event_id,
+                "run_id": run_id,
+                "session_id": session_id,
+                "event_type": event_type,
+                "stage": stage,
+                "state": state,
+                "seq": seq,
+                "payload": payload,
+                "visibility": visibility,
+                "timestamp": event_time,
+                "created_at": event_time,
+            }
 
     def list_run_events(self, run_id: str) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "select * from run_events where run_id = ? order by created_at asc",
+                "select * from run_events where run_id = ? order by coalesce(seq, 0) asc, created_at asc",
                 (run_id,),
             ).fetchall()
             events = []
@@ -226,12 +344,162 @@ class RunStore:
                     {
                         "event_id": d["event_id"],
                         "run_id": d["run_id"],
+                        "session_id": d.get("session_id"),
                         "event_type": d["event_type"],
+                        "stage": d.get("stage"),
+                        "state": d.get("state"),
+                        "seq": d.get("seq"),
                         "payload": json.loads(d["payload_json"]),
+                        "visibility": d.get("visibility") or "audit",
+                        "timestamp": d.get("timestamp") or d["created_at"],
                         "created_at": d["created_at"],
                     }
                 )
             return events
+
+    def save_plan(self, plan: Plan) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                insert into plans (
+                    plan_id, run_id, version, status, summary, steps_json, risks_json,
+                    confirmation_required, supersedes_plan_id, superseded_by_plan_id,
+                    created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    plan.plan_id,
+                    plan.run_id,
+                    plan.version,
+                    plan.status.value,
+                    plan.summary,
+                    json.dumps([step.model_dump(mode="json") for step in plan.steps]),
+                    json.dumps(plan.risks),
+                    1 if plan.confirmation_required else 0,
+                    plan.supersedes_plan_id,
+                    plan.superseded_by_plan_id,
+                    plan.created_at.isoformat(),
+                    plan.updated_at.isoformat(),
+                ),
+            )
+
+    def update_plan_status(
+        self,
+        plan_id: str,
+        status: PlanStatus,
+        *,
+        superseded_by_plan_id: Optional[str] = None,
+    ) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                update plans set status = ?, superseded_by_plan_id = ?, updated_at = ?
+                where plan_id = ?
+                """,
+                (status.value, superseded_by_plan_id, utc_now_iso(), plan_id),
+            )
+
+    def supersede_plan(self, plan_id: str, superseded_by_plan_id: str) -> None:
+        self.update_plan_status(
+            plan_id,
+            PlanStatus.superseded,
+            superseded_by_plan_id=superseded_by_plan_id,
+        )
+
+    def get_plan(self, plan_id: str) -> Optional[Plan]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "select * from plans where plan_id = ?", (plan_id,)
+            ).fetchone()
+            return self._row_to_plan(row) if row else None
+
+    def get_latest_plan(self, run_id: str) -> Optional[Plan]:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                select * from plans
+                where run_id = ?
+                order by version desc, updated_at desc
+                limit 1
+                """,
+                (run_id,),
+            ).fetchone()
+            return self._row_to_plan(row) if row else None
+
+    def _row_to_plan(self, row: sqlite3.Row) -> Plan:
+        d = dict(row)
+        return Plan(
+            plan_id=d["plan_id"],
+            run_id=d["run_id"],
+            version=d["version"],
+            status=PlanStatus(d["status"]),
+            summary=d["summary"],
+            steps=json.loads(d["steps_json"]),
+            risks=json.loads(d["risks_json"]),
+            confirmation_required=bool(d["confirmation_required"]),
+            supersedes_plan_id=d["supersedes_plan_id"],
+            superseded_by_plan_id=d["superseded_by_plan_id"],
+            created_at=datetime.fromisoformat(d["created_at"].replace("Z", "+00:00")),
+            updated_at=datetime.fromisoformat(d["updated_at"].replace("Z", "+00:00")),
+        )
+
+    def save_artifact_ref(self, artifact_ref: ArtifactRef) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                insert or replace into artifact_refs (
+                    artifact_id, run_id, artifact_json, created_at
+                ) values (?, ?, ?, ?)
+                """,
+                (
+                    artifact_ref.artifact_id,
+                    artifact_ref.run_id,
+                    artifact_ref.model_dump_json(),
+                    artifact_ref.created_at.isoformat(),
+                ),
+            )
+
+    def list_artifact_refs(self, run_id: str) -> List[ArtifactRef]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                select artifact_json from artifact_refs
+                where run_id = ?
+                order by created_at asc
+                """,
+                (run_id,),
+            ).fetchall()
+            return [ArtifactRef.model_validate_json(r["artifact_json"]) for r in rows]
+
+    def save_audit_relation_ref(self, relation_ref: AuditRelationRef) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                insert or replace into audit_relation_refs (
+                    relation_id, run_id, relation_json, created_at
+                ) values (?, ?, ?, ?)
+                """,
+                (
+                    relation_ref.relation_id,
+                    relation_ref.run_id,
+                    relation_ref.model_dump_json(),
+                    relation_ref.created_at.isoformat(),
+                ),
+            )
+
+    def list_audit_relation_refs(self, run_id: str) -> List[AuditRelationRef]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                select relation_json from audit_relation_refs
+                where run_id = ?
+                order by created_at asc
+                """,
+                (run_id,),
+            ).fetchall()
+            return [
+                AuditRelationRef.model_validate_json(r["relation_json"]) for r in rows
+            ]
 
     def create_agent_run(self, agent_run: AgentRun) -> None:
         with self._lock, self._connect() as conn:

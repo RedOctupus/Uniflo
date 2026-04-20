@@ -4,6 +4,8 @@ from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field
 
+from shared.schemas.run import ContractRun, Plan
+
 from shared.schemas.workflow_state import (
     TaskStatus,
     WorkflowStatusResponse,
@@ -31,6 +33,20 @@ class ChatResponse(BaseModel):
     run_id: Optional[str] = None
     requires_followup: bool = False
     error: Optional[str] = None
+
+
+class RunCreateRequest(BaseModel):
+    task: str
+    session_id: Optional[str] = None
+    owner_id: str = "default_user"
+    source: str = "chat"
+    target_type: str = "prompt"
+
+
+class RunCreateResponse(BaseModel):
+    ok: bool = True
+    run: ContractRun
+    plan: Plan
 
 
 class AgentStatusResponse(BaseModel):

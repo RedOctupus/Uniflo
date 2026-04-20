@@ -66,3 +66,278 @@ class RunCheckpoint(BaseModel):
     stage: RunStage
     shared_context_snapshot: SharedContext
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class P1RunState(str, Enum):
+    created = "created"
+    planning = "planning"
+    awaiting_confirmation = "awaiting_confirmation"
+    running = "running"
+    paused = "paused"
+    failed = "failed"
+    completed = "completed"
+    cancelled = "cancelled"
+
+
+class P1RunStage(str, Enum):
+    intake = "intake"
+    plan = "plan"
+    confirm = "confirm"
+    execute = "execute"
+    checkpoint = "checkpoint"
+    audit = "audit"
+    complete = "complete"
+
+
+class PlanStatus(str, Enum):
+    draft = "draft"
+    awaiting_confirmation = "awaiting_confirmation"
+    approved = "approved"
+    rejected = "rejected"
+    replanning = "replanning"
+    superseded = "superseded"
+
+
+class PlanStepStatus(str, Enum):
+    pending = "pending"
+    ready = "ready"
+    running = "running"
+    blocked = "blocked"
+    completed = "completed"
+    failed = "failed"
+    skipped = "skipped"
+
+
+class PlanAction(str, Enum):
+    approve = "approve"
+    reject = "reject"
+    replan = "replan"
+    edit = "edit"
+
+
+class RunEventVisibility(str, Enum):
+    internal = "internal"
+    user = "user"
+    audit = "audit"
+
+
+class RunEventType(str, Enum):
+    run_created = "run.created"
+    run_state_changed = "run.state_changed"
+    run_stage_changed = "run.stage_changed"
+    message_received = "message.received"
+    message_delta = "message.delta"
+    plan_created = "plan.created"
+    plan_action_requested = "plan.action_requested"
+    plan_approved = "plan.approved"
+    plan_rejected = "plan.rejected"
+    plan_replanned = "plan.replanned"
+    checkpoint_created = "checkpoint.created"
+    artifact_created = "artifact.created"
+    audit_relation_recorded = "audit.relation_recorded"
+    run_failed = "run.failed"
+    run_completed = "run.completed"
+
+
+class ReferenceStatus(str, Enum):
+    available = "available"
+    unavailable = "unavailable"
+    deleted = "deleted"
+    deferred = "deferred"
+
+
+class Shareability(str, Enum):
+    private = "private"
+    workspace = "workspace"
+    shareable_summary = "shareable_summary"
+
+
+class ArtifactType(str, Enum):
+    plan = "plan"
+    result = "result"
+    log = "log"
+    skill_candidate = "skill_candidate"
+    dependency_snapshot = "dependency_snapshot"
+
+
+class AuditRelationType(str, Enum):
+    created_by = "created_by"
+    uses_skill = "uses_skill"
+    uses_tool = "uses_tool"
+    produced_artifact = "produced_artifact"
+    has_checkpoint = "has_checkpoint"
+    has_plan = "has_plan"
+    has_subtask = "has_subtask"
+    belongs_to_session = "belongs_to_session"
+
+
+class CheckpointKind(str, Enum):
+    manual = "manual"
+    stage_boundary = "stage_boundary"
+    failure_boundary = "failure_boundary"
+    system = "system"
+
+
+class CheckpointStatus(str, Enum):
+    available = "available"
+    superseded = "superseded"
+    invalidated = "invalidated"
+    deleted = "deleted"
+
+
+class EnvironmentStatus(str, Enum):
+    bound = "bound"
+    ready = "ready"
+    unavailable = "unavailable"
+    deleted = "deleted"
+
+
+class RunEnvironment(BaseModel):
+    environment_id: str
+    run_id: str
+    workspace_ref: Optional[str] = None
+    sandbox_ref: Optional[str] = None
+    permission_scope: str
+    toolset_ref: Optional[str] = None
+    mcp_refs: List[str] = Field(default_factory=list)
+    status: EnvironmentStatus = EnvironmentStatus.unavailable
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ArtifactRef(BaseModel):
+    artifact_id: str
+    run_id: str
+    artifact_type: ArtifactType
+    title: Optional[str] = None
+    content_ref: str
+    shareability: Shareability = Shareability.private
+    status: ReferenceStatus = ReferenceStatus.available
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class AuditRelationRef(BaseModel):
+    relation_id: str
+    run_id: str
+    from_type: str
+    from_id: str
+    to_type: str
+    to_id: str
+    relation_type: AuditRelationType
+    visibility: RunEventVisibility = RunEventVisibility.audit
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class PlanStep(BaseModel):
+    step_id: str
+    title: str
+    description: Optional[str] = None
+    depends_on: List[str] = Field(default_factory=list)
+    status: PlanStepStatus = PlanStepStatus.pending
+    assigned_role: Optional[str] = None
+    expected_output: Optional[str] = None
+
+
+class Plan(BaseModel):
+    plan_id: str
+    run_id: str
+    version: int = 1
+    status: PlanStatus = PlanStatus.draft
+    summary: str
+    steps: List[PlanStep]
+    risks: List[str] = Field(default_factory=list)
+    confirmation_required: bool = True
+    supersedes_plan_id: Optional[str] = None
+    superseded_by_plan_id: Optional[str] = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class PlanActionRequest(BaseModel):
+    run_id: str
+    plan_id: str
+    version: int
+    action: PlanAction
+    reason: Optional[str] = None
+    requested_by: str = "default_user"
+    requested_at: datetime = Field(default_factory=utc_now)
+
+
+class RunEvent(BaseModel):
+    event_id: str
+    run_id: str
+    session_id: Optional[str] = None
+    event_type: str
+    stage: Optional[str] = None
+    state: Optional[str] = None
+    seq: int
+    timestamp: datetime = Field(default_factory=utc_now)
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    visibility: RunEventVisibility = RunEventVisibility.audit
+
+
+class ContractRun(BaseModel):
+    run_id: str
+    session_id: Optional[str] = None
+    owner_id: str
+    source: str
+    target_type: str = "prompt"
+    target_id: Optional[str] = None
+    state: P1RunState
+    stage: P1RunStage
+    environment: Optional[RunEnvironment] = None
+    artifact_refs: List[ArtifactRef] = Field(default_factory=list)
+    relation_refs: List[AuditRelationRef] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    parent_run_id: Optional[str] = None
+
+
+RUN_STATE_TO_CONTRACT = {
+    RunState.queued: P1RunState.created,
+    RunState.planning: P1RunState.planning,
+    RunState.running: P1RunState.running,
+    RunState.waiting_input: P1RunState.awaiting_confirmation,
+    RunState.paused: P1RunState.paused,
+    RunState.completed: P1RunState.completed,
+    RunState.failed: P1RunState.failed,
+    RunState.cancelled: P1RunState.cancelled,
+}
+
+RUN_STAGE_TO_CONTRACT = {
+    RunStage.intent_parse: P1RunStage.intake,
+    RunStage.plan_build: P1RunStage.confirm,
+    RunStage.skill_resolve: P1RunStage.execute,
+    RunStage.subagent_execute: P1RunStage.execute,
+    RunStage.result_compose: P1RunStage.audit,
+    RunStage.persist_asset: P1RunStage.audit,
+    RunStage.done: P1RunStage.complete,
+}
+
+
+def run_to_contract(
+    run: Run,
+    *,
+    session_id: Optional[str] = None,
+    owner_id: Optional[str] = None,
+    source: Optional[str] = None,
+    target_type: str = "prompt",
+    target_id: Optional[str] = None,
+    artifact_refs: Optional[List[ArtifactRef]] = None,
+    relation_refs: Optional[List[AuditRelationRef]] = None,
+    environment: Optional[RunEnvironment] = None,
+) -> ContractRun:
+    return ContractRun(
+        run_id=run.run_id,
+        session_id=session_id,
+        owner_id=owner_id or run.user_id or "default_user",
+        source=source or run.entry_type,
+        target_type=target_type,
+        target_id=target_id,
+        state=RUN_STATE_TO_CONTRACT[run.status],
+        stage=RUN_STAGE_TO_CONTRACT[run.stage],
+        environment=environment,
+        artifact_refs=artifact_refs or [],
+        relation_refs=relation_refs or [],
+        created_at=run.started_at or run.updated_at or utc_now(),
+        updated_at=run.updated_at or run.started_at or utc_now(),
+    )
