@@ -1,25 +1,26 @@
-# 功能矩阵与开发需求文档
+# 功能需求文档入口
 
-本目录集中管理功能矩阵、开发功能需求和配套改造任务清单。
+本目录用于管理 Uniflo 的功能需求、开发任务入口、跨模块契约、测试要求、治理规则和路线图输入。
 
-## 功能矩阵
+第一轮目录重构后，本文档不再以 `implementation_plan/phase_*` 作为主导航。日常开发应优先从前端、后端、共享契约和测试四条并行工作流进入。
 
-- [用户交互核心功能矩阵](user_interaction_core_function_matrix.md)
-- [实现框架核心功能矩阵](implementation_framework_core_function_matrix.md)
+## 当前开发入口
 
-## 开发功能需求
+- [前端需求与任务](./frontend/README.md)
+- [后端需求与任务](./backend/README.md)
+- [共享契约需求与任务](./shared_contracts/README.md)
+- [测试需求与任务](./testing/README.md)
 
-- [实现框架核心功能需求](implementation_framework_core_function_requirements.md)
+## 支撑文档
 
-## 改造任务清单
+- [路线图与能力地图](./roadmap/README.md)：保存 capability map、跨模块需求索引和后续路线图输入。
+- [治理要求](./governance/README.md)：保存文档治理、依赖治理、市场治理等规则入口。
+- [历史归档](./archive/README.md)：保存旧的 phase-based 实施计划，作为 legacy reference。
 
-- [后端改造清单](backend_refactor_task_list.md)
-- [前端改造清单](frontend_refactor_task_list.md)
-- [共享契约改造清单](shared_contract_task_list.md)
-- [测试改造清单](test_task_list.md)
+## 使用原则
 
-## 实施计划
-
-- [实施计划目录](implementation_plan/README.md)
-- [整体实施规划](implementation_plan/overall_implementation_plan.md)
-- [需求覆盖矩阵](implementation_plan/requirements_coverage_matrix.md)
+- 前后端并行开发时，分别以 `frontend/task_list.md` 和 `backend/task_list.md` 为主入口。
+- 共享 schema、API 契约和跨端对象以 `shared_contracts/task_list.md` 为主入口。
+- 验收、回归和端到端覆盖以 `testing/task_list.md` 为主入口。
+- roadmap 下的 matrix 文档用于理解能力目标、缺口和优先级，不再作为主任务入口。
+- archive 下的 implementation plan 是历史参考，不再作为当前主开发结构。
