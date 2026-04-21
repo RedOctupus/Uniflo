@@ -147,3 +147,52 @@ Run the full backend test suite before opening a PR:
 ```bash
 .venv/bin/pytest tests -q
 ```
+
+## 6. Completion Gate Results
+
+Recorded on 2026-04-21 for the `run-plan-event-backend-loop` feature.
+
+Focused backend suite:
+
+```bash
+.venv/bin/pytest tests/service tests/audit_trace tests/business_logic -q
+```
+
+Result:
+
+- `70 passed`
+- One existing Pydantic v2 deprecation warning from `modules/orchestration/planning/base.py`
+
+Backward compatibility check:
+
+```bash
+.venv/bin/pytest \
+  tests/test_run_kernel_phase_1.py::test_api_submit_creates_run \
+  tests/test_run_kernel_phase_1.py::test_api_chat_creates_run \
+  tests/service/test_api_routes.py \
+  tests/service/test_chat_service.py \
+  -q
+```
+
+Result:
+
+- `7 passed`
+- Confirms `/workflow/submit`, `/api/chat`, and `/run/{run_id}/status` remain compatible for the covered legacy paths.
+
+Full backend suite:
+
+```bash
+.venv/bin/pytest tests -q
+```
+
+Result:
+
+- Collection fails in `tests/test_run_kernel_phase_4.py`
+- Failure: `ImportError: cannot import name 'extract_dependencies_from_traces' from 'modules.orchestration.api.api'`
+- This is outside the current P1 run-plan-event feature scope. The failing test targets old phase-4 market/asset behavior, and this feature intentionally does not reintroduce market, publish/install, or full skill lifecycle functionality.
+
+Deferred-scope review:
+
+- No new market, scheduler, memory, feedback, recommendation, self-learning, full skill lifecycle, or full checkpoint restore workflow was added by this feature.
+- Existing market, scheduler, asset, and skill routes in `modules/orchestration/api/api.py` predate this feature and are not expanded by the run-plan-event slice.
+- Checkpoint, artifact, and relation outputs remain query/reference placeholders only; no restore workflow or artifact browser is introduced.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import inspect
 import json
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional
@@ -219,6 +220,43 @@ class ChatAgentRuntime:
                 step_count = 0
                 thinking_log: list[str] = []
                 execution_log: list[dict[str, Any]] = []
+                if self._uses_legacy_step_protocol(agent):
+                    step_count = 1
+                    self._touch_running_session(
+                        resolved_session_id,
+                        agent_name=agent.name,
+                        step_count=step_count,
+                    )
+                    step_result = agent.step()
+                    content = (
+                        await step_result
+                        if inspect.isawaitable(step_result)
+                        else str(step_result)
+                    )
+                    self._record_assistant_message(
+                        resolved_session_id,
+                        content=content,
+                        status="completed",
+                        step_count=step_count,
+                        agent_name=agent.name,
+                    )
+                    self._mark_session_active(
+                        resolved_session_id,
+                        agent_name=agent.name,
+                        step_count=step_count,
+                    )
+                    self.last_error = ""
+                    return {
+                        "content": content,
+                        "status": "success",
+                        "session_id": resolved_session_id,
+                        "run_id": session_id,
+                        "metadata": {
+                            "steps": step_count,
+                            "agent": agent.name,
+                            "timestamp": _utc_now(),
+                        },
+                    }
                 async with agent.state_context(AgentState.RUNNING):
                     while (
                         step_count < agent.max_steps
@@ -354,6 +392,15 @@ class ChatAgentRuntime:
                     "timestamp": _utc_now(),
                 },
             }
+
+    @staticmethod
+    def _uses_legacy_step_protocol(agent: UniFlo) -> bool:
+        instance_attrs = getattr(agent, "__dict__", {})
+        return (
+            "step" in instance_attrs
+            and "think" not in instance_attrs
+            and "act" not in instance_attrs
+        )
 
     async def stream(
         self, prompt: str, session_id: Optional[str] = None
