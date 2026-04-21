@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+import re
 from typing import Any, Dict, List, Optional
 
 from modules.audit_trace.store.run_store import RunStore
@@ -285,6 +286,95 @@ class RunEngine:
 
     def get_latest_plan(self, run_id: str) -> Optional[Plan]:
         return self.store.get_latest_plan(run_id)
+
+    def get_contract_run_status(self, run_id: str) -> ContractRun:
+        run = self.store.get_run(run_id)
+        if not run:
+            raise LookupError(f"Run {run_id} not found")
+        return self.to_contract_run(
+            run,
+            session_id=self._session_id_for_run(run_id),
+            owner_id=run.user_id,
+            source=run.entry_type,
+            target_type="prompt",
+        )
+
+    def get_current_plan(self, run_id: str) -> Plan:
+        if not self.store.get_run(run_id):
+            raise LookupError(f"Run {run_id} not found")
+        plan = self.store.get_latest_plan(run_id)
+        if not plan:
+            raise LookupError(f"Plan for run {run_id} not found")
+        return plan
+
+    def get_event_timeline(self, run_id: str) -> List[Dict[str, Any]]:
+        if not self.store.get_run(run_id):
+            raise LookupError(f"Run {run_id} not found")
+        return [self._safe_event(event) for event in self.store.list_run_events(run_id)]
+
+    def get_audit_summary(self, run_id: str) -> Dict[str, Any]:
+        if not self.store.get_run(run_id):
+            raise LookupError(f"Run {run_id} not found")
+        return {
+            "run_id": run_id,
+            "checkpoints": [
+                {
+                    "checkpoint_id": checkpoint.checkpoint_id,
+                    "run_id": checkpoint.run_id,
+                    "stage": checkpoint.stage.value,
+                    "created_at": checkpoint.created_at,
+                }
+                for checkpoint in self.store.get_run_checkpoints(run_id)
+            ],
+            "artifact_refs": [
+                artifact.model_dump(mode="json")
+                for artifact in self.store.list_artifact_refs(run_id)
+            ],
+            "relation_refs": [
+                relation.model_dump(mode="json")
+                for relation in self.store.list_audit_relation_refs(run_id)
+            ],
+        }
+
+    def _session_id_for_run(self, run_id: str) -> Optional[str]:
+        for event in self.store.list_run_events(run_id):
+            if event.get("session_id"):
+                return event["session_id"]
+        return None
+
+    def _safe_event(self, event: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "event_id": event["event_id"],
+            "run_id": event["run_id"],
+            "session_id": event.get("session_id"),
+            "event_type": event["event_type"],
+            "stage": event.get("stage"),
+            "state": event.get("state"),
+            "seq": event["seq"],
+            "timestamp": event["timestamp"],
+            "payload": self._safe_payload(event.get("payload") or {}),
+            "visibility": event.get("visibility") or RunEventVisibility.audit.value,
+        }
+
+    def _safe_payload(self, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: self._safe_payload(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._safe_payload(item) for item in value]
+        if isinstance(value, str):
+            return self._redact_and_bound(value)
+        return value
+
+    @staticmethod
+    def _redact_and_bound(value: str) -> str:
+        redacted = re.sub(r"/Users/[^\s\"']+", "[redacted_path]", value)
+        redacted = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "[redacted_token]", redacted)
+        redacted = re.sub(
+            r"(?i)(api[_-]?key|token|secret)[=:][^\s\"']+",
+            r"\1=[redacted]",
+            redacted,
+        )
+        return redacted[:240]
 
     def _validate_plan_action(self, request: PlanActionRequest) -> tuple[Run, Plan]:
         run = self.store.get_run(request.run_id)

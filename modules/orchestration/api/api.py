@@ -41,10 +41,14 @@ from modules.orchestration.api.models import (
     AgentStatusResponse,
     ChatRequest,
     ChatResponse,
+    CurrentPlanResponse,
     PlanActionApiRequest,
     PlanActionResponse,
+    RunAuditResponse,
     RunCreateRequest,
     RunCreateResponse,
+    RunEventsResponse,
+    RunStatusResponse,
     WorkflowStatusResponse,
     WorkflowSubmitRequest,
 )
@@ -229,6 +233,42 @@ async def apply_plan_action(run_id: str, request: PlanActionApiRequest):
     return PlanActionResponse(
         ok=True, run=result["run"], plan=result["plan"], event=result["event"]
     )
+
+
+@app.get("/api/runs/{run_id}", response_model=RunStatusResponse)
+async def get_run_status(run_id: str):
+    try:
+        run = run_engine.get_contract_run_status(run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return RunStatusResponse(ok=True, run=run)
+
+
+@app.get("/api/runs/{run_id}/plan", response_model=CurrentPlanResponse)
+async def get_current_plan(run_id: str):
+    try:
+        plan = run_engine.get_current_plan(run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return CurrentPlanResponse(ok=True, plan=plan)
+
+
+@app.get("/api/runs/{run_id}/events", response_model=RunEventsResponse)
+async def get_run_events(run_id: str):
+    try:
+        events = run_engine.get_event_timeline(run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return RunEventsResponse(ok=True, events=events)
+
+
+@app.get("/api/runs/{run_id}/audit", response_model=RunAuditResponse)
+async def get_run_audit(run_id: str):
+    try:
+        summary = run_engine.get_audit_summary(run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return RunAuditResponse(ok=True, **summary)
 
 
 @app.post("/api/chat")

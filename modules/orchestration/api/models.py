@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -70,6 +70,29 @@ class PlanActionResponse(BaseModel):
     run: ContractRun
     plan: Plan
     event: PlanActionEventSummary
+
+
+class RunStatusResponse(BaseModel):
+    ok: bool = True
+    run: ContractRun
+
+
+class CurrentPlanResponse(BaseModel):
+    ok: bool = True
+    plan: Plan
+
+
+class RunEventsResponse(BaseModel):
+    ok: bool = True
+    events: List[Dict[str, Any]]
+
+
+class RunAuditResponse(BaseModel):
+    ok: bool = True
+    run_id: str
+    checkpoints: List[Dict[str, Any]]
+    artifact_refs: List[Dict[str, Any]]
+    relation_refs: List[Dict[str, Any]]
 
 
 class AgentStatusResponse(BaseModel):
