@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from modules.business_logic.models import PlannerOutput
 from modules.orchestration.runtime.llm_impl import LLM
-from shared.config.backend_config import config
+from shared.config.backend_config import LLMSettings, config
 from shared.schemas.run import (
     Plan,
     PlanStatus,
@@ -37,6 +37,10 @@ class PlannerInput(BaseModel):
     missing_info: list[str] = Field(default_factory=list)
     mode: str = "initial_plan"
     version: int = 1
+    replan_reason_summary: Optional[str] = None
+    previous_plan_id: Optional[str] = None
+    previous_plan_version: Optional[int] = None
+    previous_plan_summary: Optional[str] = None
 
 
 class PlanCandidateStep(BaseModel):
@@ -58,6 +62,11 @@ def build_planner_input(
     semantics: PlannerOutput,
     *,
     version: int = 1,
+    mode: str = "initial_plan",
+    replan_reason_summary: Optional[str] = None,
+    previous_plan_id: Optional[str] = None,
+    previous_plan_version: Optional[int] = None,
+    previous_plan_summary: Optional[str] = None,
 ) -> PlannerInput:
     return PlannerInput(
         task=_bound_text(user_request, limit=800),
@@ -66,8 +75,45 @@ def build_planner_input(
         resource_needs=list(semantics.resource_needs or []),
         constraints=dict(semantics.constraints or {}),
         missing_info=list(semantics.missing_info or []),
-        mode="initial_plan",
+        mode=mode,
         version=version,
+        replan_reason_summary=(
+            _validated_optional_text(
+                replan_reason_summary,
+                field_name="replan reason summary",
+                limit=240,
+            )
+            if replan_reason_summary is not None
+            else None
+        ),
+        previous_plan_id=_bound_text(previous_plan_id or "", limit=80) or None,
+        previous_plan_version=previous_plan_version,
+        previous_plan_summary=(
+            _validated_optional_text(
+                previous_plan_summary,
+                field_name="previous plan summary",
+                limit=400,
+            )
+            if previous_plan_summary is not None
+            else None
+        ),
+    )
+
+
+def summarize_plan_for_replan(plan: Plan) -> str:
+    step_titles = [
+        _validated_text(step.title, field_name="previous step title", limit=80)
+        for step in plan.steps[:6]
+    ]
+    summary_parts = [
+        f"summary={_validated_text(plan.summary, field_name='previous plan summary', limit=180)}"
+    ]
+    if step_titles:
+        summary_parts.append(f"steps={'; '.join(step_titles)}")
+    return _validated_text(
+        " | ".join(summary_parts),
+        field_name="previous plan compact summary",
+        limit=400,
     )
 
 
@@ -97,6 +143,14 @@ def extract_plan_candidate(raw_text: str) -> PlanCandidate:
         raise PlannerLLMError(PlannerFallbackReason.invalid_json, "plan root must be object")
 
     try:
+        if isinstance(payload.get("risks"), str):
+            raw_risks = payload["risks"]
+            payload["risks"] = [
+                item.strip()
+                for item in raw_risks.replace("；", ";").replace("，", ",").split(";")
+                for item in [item]
+                if item.strip()
+            ]
         candidate = PlanCandidate.model_validate(payload)
     except ValidationError as exc:
         raise PlannerLLMError(
@@ -258,16 +312,36 @@ def _run_coro_sync(factory: Callable[[], Any]) -> Any:
 
 @dataclass
 class PlannerLLMClient:
-    config_name: str = "default"
+    config_name: str = "planner"
     llm_factory: Callable[[str], Any] = LLM
+    request_timeout_seconds: int = 20
 
-    def _configuration_reason(self) -> Optional[PlannerFallbackReason]:
+    def _resolved_settings(self) -> tuple[str, Optional[LLMSettings]]:
+        if self.llm_factory is not LLM:
+            return self.config_name, None
+
+        llm_config = config.llm.get(self.config_name)
+        resolved_name = self.config_name
+        if not llm_config and self.config_name == "planner":
+            llm_config = config.llm.get("default")
+            resolved_name = "default"
+
+        if not llm_config:
+            return resolved_name, None
+
+        if self.config_name == "planner" and resolved_name == "default":
+            if llm_config.model == "deepseek-reasoner":
+                llm_config = llm_config.model_copy(
+                    update={"model": "deepseek-chat", "temperature": 0.0}
+                )
+                resolved_name = "planner_default"
+
+        return resolved_name, llm_config
+
+    def _configuration_reason(self, llm_config: Optional[LLMSettings]) -> Optional[PlannerFallbackReason]:
         if self.llm_factory is not LLM:
             return None
 
-        llm_config = config.llm.get(self.config_name)
-        if llm_config is None and self.config_name == "default":
-            llm_config = config.llm.get("default")
         if not llm_config:
             return PlannerFallbackReason.missing_config
         if not llm_config.model or not llm_config.base_url:
@@ -280,12 +354,22 @@ class PlannerLLMClient:
         return None
 
     def generate_plan_text(self, planner_input: PlannerInput) -> str:
-        reason = self._configuration_reason()
+        resolved_name, resolved_settings = self._resolved_settings()
+        reason = self._configuration_reason(resolved_settings)
         if reason is not None:
             raise PlannerLLMError(reason, "planner LLM configuration unavailable")
 
         try:
-            llm = self.llm_factory(self.config_name)
+            if self.llm_factory is LLM:
+                llm = self.llm_factory(
+                    resolved_name,
+                    llm_config={
+                        resolved_name: resolved_settings,
+                        "default": resolved_settings,
+                    },
+                )
+            else:
+                llm = self.llm_factory(self.config_name)
         except PlannerLLMError:
             raise
         except Exception as exc:
@@ -332,11 +416,14 @@ class PlannerLLMClient:
 
         try:
             return _run_coro_sync(
-                lambda: llm.ask(
-                    messages=messages,
-                    system_msgs=system_msgs,
-                    stream=False,
-                    temperature=0,
+                lambda: asyncio.wait_for(
+                    llm.ask(
+                        messages=messages,
+                        system_msgs=system_msgs,
+                        stream=False,
+                        temperature=0,
+                    ),
+                    timeout=self.request_timeout_seconds,
                 )
             )
         except TimeoutError as exc:

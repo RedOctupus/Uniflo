@@ -218,9 +218,71 @@ def test_plan_action_api_reject_cancels_run_and_keeps_safe_summary():
 
 def test_plan_action_api_replan_returns_new_awaiting_plan():
     client = TestClient(app)
+
+    def fake_generate_plan_text(self, planner_input):
+        assert planner_input.mode == "replan"
+        assert planner_input.previous_plan_id is not None
+        assert planner_input.previous_plan_version == 1
+        assert planner_input.previous_plan_summary is not None
+        assert planner_input.replan_reason_summary == "Add explicit API validation before execution."
+        return json.dumps(
+            {
+                "summary": "Replanned API verification plan",
+                "steps": [
+                    {"title": "Refine API coverage", "depends_on": []},
+                    {"title": "Add confirm-stage checks", "depends_on": ["1"]},
+                ],
+                "risks": [],
+            }
+        )
+
+    from pytest import MonkeyPatch
+
+    monkeypatch = MonkeyPatch()
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
+
     created = _create_run(client, "Replan this task through the API")
     run_id = created["run"]["run_id"]
     plan = created["plan"]
+
+    try:
+        response = client.post(
+            f"/api/runs/{run_id}/plan/actions",
+            json={
+                "plan_id": plan["plan_id"],
+                "version": plan["version"],
+                "action": "replan",
+                "reason": "Add explicit API validation before execution.",
+            },
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["run"]["state"] == "awaiting_confirmation"
+    assert data["run"]["stage"] == "confirm"
+    assert data["plan"]["plan_id"] != plan["plan_id"]
+    assert data["plan"]["version"] == plan["version"] + 1
+    assert data["plan"]["status"] == "awaiting_confirmation"
+    assert data["plan"]["supersedes_plan_id"] == plan["plan_id"]
+    assert data["plan"]["planner_mode"] == "llm"
+    assert data["event"]["event_type"] == "plan.replanned"
+
+
+def test_plan_action_api_replan_falls_back_with_safe_markers(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Replan this task through the API")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+
+    def fake_generate_plan_text(self, planner_input):
+        raise PlannerLLMError(
+            PlannerFallbackReason.missing_config,
+            "provider config missing /Users/fanyuhang/.env sk-test-secret-token-1234567890",
+        )
+
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
 
     response = client.post(
         f"/api/runs/{run_id}/plan/actions",
@@ -234,13 +296,12 @@ def test_plan_action_api_replan_returns_new_awaiting_plan():
 
     assert response.status_code == 200
     data = response.json()
-    assert data["run"]["state"] == "awaiting_confirmation"
-    assert data["run"]["stage"] == "confirm"
-    assert data["plan"]["plan_id"] != plan["plan_id"]
-    assert data["plan"]["version"] == plan["version"] + 1
-    assert data["plan"]["status"] == "awaiting_confirmation"
+    assert data["plan"]["planner_mode"] == "rule_fallback"
+    assert data["plan"]["planner_fallback_reason"] == "missing_config"
     assert data["plan"]["supersedes_plan_id"] == plan["plan_id"]
     assert data["event"]["event_type"] == "plan.replanned"
+    assert "/Users/" not in response.text
+    assert "sk-test-secret-token" not in response.text
 
 
 def test_plan_action_api_edit_is_deferred():

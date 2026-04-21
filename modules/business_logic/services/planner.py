@@ -9,6 +9,7 @@ from modules.business_logic.services.planner_llm import (
     build_planner_input,
     candidate_to_plan,
     extract_plan_candidate,
+    summarize_plan_for_replan,
 )
 from shared.schemas.run import (
     Plan,
@@ -22,6 +23,9 @@ from shared.schemas.run import (
 
 class PlannerService:
     """Minimal planner role: normalize request into structured planning output."""
+
+    INITIAL_PLAN_TIMEOUT_SECONDS = 20
+    REPLAN_TIMEOUT_SECONDS = 45
 
     @staticmethod
     def plan(user_request: str) -> PlannerOutput:
@@ -94,6 +98,9 @@ class PlannerService:
         user_request: str,
         *,
         version: int = 1,
+        mode: str = "initial_plan",
+        replan_reason: str | None = None,
+        previous_plan: Plan | None = None,
         llm_client: PlannerLLMClient | None = None,
     ) -> Plan:
         semantics = PlannerService.plan(user_request)
@@ -101,8 +108,21 @@ class PlannerService:
             user_request,
             semantics,
             version=version,
+            mode=mode,
+            replan_reason_summary=replan_reason,
+            previous_plan_id=previous_plan.plan_id if previous_plan else None,
+            previous_plan_version=previous_plan.version if previous_plan else None,
+            previous_plan_summary=(
+                summarize_plan_for_replan(previous_plan) if previous_plan else None
+            ),
         )
-        client = llm_client or PlannerLLMClient()
+        client = llm_client or PlannerLLMClient(
+            request_timeout_seconds=(
+                PlannerService.REPLAN_TIMEOUT_SECONDS
+                if mode == "replan"
+                else PlannerService.INITIAL_PLAN_TIMEOUT_SECONDS
+            )
+        )
 
         try:
             raw_text = client.generate_plan_text(planner_input)

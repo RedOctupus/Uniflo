@@ -47,14 +47,24 @@ def _llm_trust_env(base_url: str) -> bool:
     """
     Decide whether OpenAI-compatible clients should inherit ambient proxy envs.
 
-    In the current developer environment the global SOCKS/HTTP proxy is not
-    reachable, while direct access to the configured provider works. Defaulting
-    to `False` keeps chat/runtime requests independent from machine-level proxy
-    state. Local endpoints still trust the environment by default.
+    If a proxy is configured in the process environment, inherit it by default
+    so remote providers can use the same working network path as shell tools
+    such as curl. Local endpoints keep trust_env enabled as well.
     """
     override = os.getenv("OPENUNIFLO_LLM_TRUST_ENV")
     if override is not None:
         return override.strip().lower() in {"1", "true", "yes", "on"}
+
+    proxy_env_keys = (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    )
+    if any(os.getenv(key) for key in proxy_env_keys):
+        return True
 
     lowered = (base_url or "").lower()
     return lowered.startswith("http://127.0.0.1") or lowered.startswith(

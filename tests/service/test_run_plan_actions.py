@@ -1,10 +1,14 @@
+import json
+
 import pytest
 
 from modules.audit_trace.store.run_store import RunStore
+from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.run import (
     PlanAction,
     PlanActionRequest,
+    PlannerFallbackReason,
     PlanStatus,
     RunEventType,
 )
@@ -104,6 +108,106 @@ def test_replan_supersedes_old_plan_and_returns_new_awaiting_plan(tmp_path):
     assert result["run"].state == "awaiting_confirmation"
     assert result["run"].stage == "confirm"
     assert result["event"]["event_type"] == RunEventType.plan_replanned.value
+
+
+def test_replan_uses_llm_planner_and_preserves_supersession_fields(tmp_path, monkeypatch):
+    engine = _engine(tmp_path)
+    run, plan = _create_run_and_plan(engine)
+
+    def fake_generate_plan_text(self, planner_input):
+        assert planner_input.mode == "replan"
+        assert planner_input.previous_plan_id == plan.plan_id
+        assert planner_input.previous_plan_version == plan.version
+        assert planner_input.previous_plan_summary is not None
+        assert "Prepare a backend-first plan action test" in planner_input.task
+        assert planner_input.replan_reason_summary == "Add API verification details"
+        return json.dumps(
+            {
+                "summary": "Replanned task-specific backend verification plan",
+                "steps": [
+                    {"title": "Refine API verification scope", "depends_on": []},
+                    {"title": "Add confirmation checkpoints", "depends_on": ["1"]},
+                ],
+                "risks": ["User-facing API assertions may need updates."],
+            }
+        )
+
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
+
+    result = engine.apply_plan_action(
+        _request(
+            run.run_id,
+            plan.plan_id,
+            plan.version,
+            PlanAction.replan,
+            reason="Add API verification details",
+        )
+    )
+
+    old_plan = engine.store.get_plan(plan.plan_id)
+    assert old_plan is not None
+    assert old_plan.status == PlanStatus.superseded
+    assert result["plan"].version == plan.version + 1
+    assert result["plan"].supersedes_plan_id == plan.plan_id
+    assert result["plan"].planner_mode.value == "llm"
+    assert result["plan"].summary == "Replanned task-specific backend verification plan"
+
+    replanned_event = [
+        event
+        for event in engine.get_run_events(run.run_id)
+        if event["event_type"] == RunEventType.plan_replanned.value
+    ][0]
+    assert replanned_event["payload"]["planner_mode"] == "llm"
+    assert replanned_event["payload"]["planner_fallback_reason"] is None
+
+
+@pytest.mark.parametrize(
+    ("fake_output", "reason"),
+    [
+        ("not-json", PlannerFallbackReason.invalid_json),
+        (PlannerLLMError(PlannerFallbackReason.model_error, "provider error"), PlannerFallbackReason.model_error),
+        (PlannerLLMError(PlannerFallbackReason.missing_config, "missing config"), PlannerFallbackReason.missing_config),
+    ],
+)
+def test_replan_fallback_preserves_supersession_and_safe_markers(
+    tmp_path, monkeypatch, fake_output, reason
+):
+    engine = _engine(tmp_path)
+    run, plan = _create_run_and_plan(engine)
+
+    def fake_generate_plan_text(self, planner_input):
+        assert planner_input.mode == "replan"
+        if isinstance(fake_output, Exception):
+            raise fake_output
+        return fake_output
+
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
+
+    result = engine.apply_plan_action(
+        _request(
+            run.run_id,
+            plan.plan_id,
+            plan.version,
+            PlanAction.replan,
+            reason="Tighten API assertions",
+        )
+    )
+
+    old_plan = engine.store.get_plan(plan.plan_id)
+    assert old_plan is not None
+    assert old_plan.status == PlanStatus.superseded
+    assert result["plan"].version == plan.version + 1
+    assert result["plan"].supersedes_plan_id == plan.plan_id
+    assert result["plan"].planner_mode.value == "rule_fallback"
+    assert result["plan"].planner_fallback_reason == reason
+
+    replanned_event = [
+        event
+        for event in engine.get_run_events(run.run_id)
+        if event["event_type"] == RunEventType.plan_replanned.value
+    ][0]
+    assert replanned_event["payload"]["planner_mode"] == "rule_fallback"
+    assert replanned_event["payload"]["planner_fallback_reason"] == reason.value
 
 
 def test_plan_action_rejects_stale_version_without_mutation(tmp_path):

@@ -497,10 +497,14 @@ class RunEngine:
         if request.action == PlanAction.replan:
             self.store.update_plan_status(plan.plan_id, PlanStatus.replanning)
             run = self._transition_run(run, RunState.planning, RunStage.plan_build)
-            new_plan = PlannerService.build_minimum_plan(
-                run.run_id, request.reason or run.goal or "Replan requested"
+            new_plan = PlannerService.build_plan(
+                run.run_id,
+                run.goal or request.reason or "Replan requested",
+                version=plan.version + 1,
+                mode="replan",
+                replan_reason=reason_summary,
+                previous_plan=plan,
             )
-            new_plan.version = plan.version + 1
             new_plan.supersedes_plan_id = plan.plan_id
             self.store.save_plan(new_plan)
             self.store.supersede_plan(plan.plan_id, new_plan.plan_id)
@@ -529,6 +533,16 @@ class RunEngine:
                     "old_version": plan.version,
                     "new_version": new_plan.version,
                     "reason_summary": reason_summary,
+                    "planner_mode": (
+                        new_plan.planner_mode.value
+                        if new_plan.planner_mode is not None
+                        else None
+                    ),
+                    "planner_fallback_reason": (
+                        new_plan.planner_fallback_reason.value
+                        if new_plan.planner_fallback_reason is not None
+                        else None
+                    ),
                 },
             )
             return {
