@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field
 
-from shared.schemas.run import ContractRun, Plan
+from shared.schemas.run import ContractRun, Plan, PlanAction
 
 from shared.schemas.workflow_state import (
     TaskStatus,
@@ -47,6 +47,29 @@ class RunCreateResponse(BaseModel):
     ok: bool = True
     run: ContractRun
     plan: Plan
+
+
+class PlanActionApiRequest(BaseModel):
+    plan_id: str
+    version: int
+    action: PlanAction
+    reason: Optional[str] = None
+    requested_by: str = "default_user"
+
+
+class PlanActionEventSummary(BaseModel):
+    event_id: str
+    run_id: str
+    event_type: str
+    seq: int
+    visibility: str
+
+
+class PlanActionResponse(BaseModel):
+    ok: bool = True
+    run: ContractRun
+    plan: Plan
+    event: PlanActionEventSummary
 
 
 class AgentStatusResponse(BaseModel):

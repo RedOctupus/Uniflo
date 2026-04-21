@@ -41,6 +41,8 @@ from modules.orchestration.api.models import (
     AgentStatusResponse,
     ChatRequest,
     ChatResponse,
+    PlanActionApiRequest,
+    PlanActionResponse,
     RunCreateRequest,
     RunCreateResponse,
     WorkflowStatusResponse,
@@ -58,7 +60,7 @@ from shared.schemas.assets import (
 )
 from shared.schemas.background_jobs import BackgroundJob
 from shared.schemas.market import MarketItem
-from shared.schemas.run import RunState
+from shared.schemas.run import PlanActionRequest, RunState
 
 run_store = RunStore()
 run_engine = RunEngine(run_store)
@@ -203,6 +205,30 @@ async def create_run_with_plan(request: RunCreateRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return RunCreateResponse(ok=True, run=result["run"], plan=result["plan"])
+
+
+@app.post("/api/runs/{run_id}/plan/actions", response_model=PlanActionResponse)
+async def apply_plan_action(run_id: str, request: PlanActionApiRequest):
+    try:
+        result = run_engine.apply_plan_action(
+            PlanActionRequest(
+                run_id=run_id,
+                plan_id=request.plan_id,
+                version=request.version,
+                action=request.action,
+                reason=request.reason,
+                requested_by=request.requested_by,
+            )
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return PlanActionResponse(
+        ok=True, run=result["run"], plan=result["plan"], event=result["event"]
+    )
 
 
 @app.post("/api/chat")

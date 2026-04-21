@@ -11,6 +11,9 @@ from shared.schemas.run import (
     P1RunStage,
     P1RunState,
     Plan,
+    PlanAction,
+    PlanActionRequest,
+    PlanStatus,
     Run,
     RunCheckpoint,
     RunEventType,
@@ -71,6 +74,7 @@ class RunEngine:
                 (RunState.failed, RunStage.done),
             },
             (RunState.waiting_input, RunStage.plan_build): {
+                (RunState.running, RunStage.subagent_execute),
                 (RunState.cancelled, RunStage.done),
                 (RunState.planning, RunStage.plan_build),
             },
@@ -281,6 +285,158 @@ class RunEngine:
 
     def get_latest_plan(self, run_id: str) -> Optional[Plan]:
         return self.store.get_latest_plan(run_id)
+
+    def _validate_plan_action(self, request: PlanActionRequest) -> tuple[Run, Plan]:
+        run = self.store.get_run(request.run_id)
+        if not run:
+            raise LookupError(f"Run {request.run_id} not found")
+
+        plan = self.store.get_plan(request.plan_id)
+        if not plan:
+            raise LookupError(f"Plan {request.plan_id} not found")
+        if plan.run_id != request.run_id:
+            raise ValueError("plan_id does not belong to run_id")
+        if plan.version != request.version:
+            raise ValueError("stale plan version")
+        if request.action == PlanAction.edit:
+            raise NotImplementedError("plan edit is deferred for this slice")
+        if request.action not in {
+            PlanAction.approve,
+            PlanAction.reject,
+            PlanAction.replan,
+        }:
+            raise ValueError("unsupported plan action")
+        if plan.status != PlanStatus.awaiting_confirmation:
+            raise ValueError(
+                f"plan action {request.action.value} is not valid for status "
+                f"{plan.status.value}"
+            )
+        if run.status != RunState.waiting_input or run.stage != RunStage.plan_build:
+            raise ValueError("run is not awaiting plan confirmation")
+        return run, plan
+
+    @staticmethod
+    def _event_summary(event: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "event_id": event["event_id"],
+            "run_id": event["run_id"],
+            "event_type": event["event_type"],
+            "seq": event["seq"],
+            "visibility": event["visibility"],
+        }
+
+    @staticmethod
+    def _safe_reason_summary(reason: Optional[str]) -> Optional[str]:
+        if not reason:
+            return None
+        normalized = " ".join(reason.strip().split())
+        return normalized[:240] if normalized else None
+
+    def apply_plan_action(self, request: PlanActionRequest) -> Dict[str, Any]:
+        run, plan = self._validate_plan_action(request)
+        reason_summary = self._safe_reason_summary(request.reason)
+        contract_before = self.to_contract_run(run)
+
+        self._append_event(
+            request.run_id,
+            RunEventType.plan_action_requested.value,
+            stage=contract_before.stage.value,
+            state=contract_before.state.value,
+            payload={
+                "plan_id": plan.plan_id,
+                "version": plan.version,
+                "action": request.action.value,
+                "requested_by": request.requested_by,
+                "reason_summary": reason_summary,
+            },
+        )
+
+        if request.action == PlanAction.approve:
+            self.store.update_plan_status(plan.plan_id, PlanStatus.approved)
+            plan = self.store.get_plan(plan.plan_id) or plan
+            run = self._transition_run(
+                run, RunState.running, RunStage.subagent_execute
+            )
+            contract_run = self.to_contract_run(run)
+            action_event = self._append_event(
+                run.run_id,
+                RunEventType.plan_approved.value,
+                stage=contract_run.stage.value,
+                state=contract_run.state.value,
+                payload={"plan_id": plan.plan_id, "version": plan.version},
+            )
+            return {
+                "run": contract_run,
+                "plan": plan,
+                "event": self._event_summary(action_event),
+            }
+
+        if request.action == PlanAction.reject:
+            self.store.update_plan_status(plan.plan_id, PlanStatus.rejected)
+            plan = self.store.get_plan(plan.plan_id) or plan
+            run = self._transition_run(run, RunState.cancelled, RunStage.done)
+            contract_run = self.to_contract_run(run)
+            action_event = self._append_event(
+                run.run_id,
+                RunEventType.plan_rejected.value,
+                stage=contract_run.stage.value,
+                state=contract_run.state.value,
+                payload={
+                    "plan_id": plan.plan_id,
+                    "version": plan.version,
+                    "reason_summary": reason_summary,
+                },
+            )
+            return {
+                "run": contract_run,
+                "plan": plan,
+                "event": self._event_summary(action_event),
+            }
+
+        if request.action == PlanAction.replan:
+            self.store.update_plan_status(plan.plan_id, PlanStatus.replanning)
+            run = self._transition_run(run, RunState.planning, RunStage.plan_build)
+            new_plan = PlannerService.build_minimum_plan(
+                run.run_id, request.reason or run.goal or "Replan requested"
+            )
+            new_plan.version = plan.version + 1
+            new_plan.supersedes_plan_id = plan.plan_id
+            self.store.save_plan(new_plan)
+            self.store.supersede_plan(plan.plan_id, new_plan.plan_id)
+
+            relation = AuditRelationRef(
+                relation_id=f"rel_{uuid.uuid4().hex}",
+                run_id=run.run_id,
+                from_type="plan",
+                from_id=plan.plan_id,
+                to_type="plan",
+                to_id=new_plan.plan_id,
+                relation_type=AuditRelationType.has_plan,
+                visibility=RunEventVisibility.audit,
+            )
+            self.store.save_audit_relation_ref(relation)
+            run = self._transition_run(run, RunState.waiting_input, RunStage.plan_build)
+            contract_run = self.to_contract_run(run)
+            action_event = self._append_event(
+                run.run_id,
+                RunEventType.plan_replanned.value,
+                stage=contract_run.stage.value,
+                state=contract_run.state.value,
+                payload={
+                    "old_plan_id": plan.plan_id,
+                    "new_plan_id": new_plan.plan_id,
+                    "old_version": plan.version,
+                    "new_version": new_plan.version,
+                    "reason_summary": reason_summary,
+                },
+            )
+            return {
+                "run": contract_run,
+                "plan": new_plan,
+                "event": self._event_summary(action_event),
+            }
+
+        raise ValueError("unsupported plan action")
 
     def advance_run(self, run_id: str, payload: Optional[Dict[str, Any]] = None) -> Run:
         run = self.store.get_run(run_id)
