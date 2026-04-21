@@ -1,12 +1,17 @@
 import json
 
+import pytest
+
 from modules.business_logic.services.planner import PlannerService
+from modules.business_logic.services import planner_llm
 from modules.business_logic.services.planner_llm import (
     PlannerInput,
     PlannerLLMClient,
+    PlannerLLMError,
     build_planner_input,
     extract_plan_candidate,
 )
+from shared.config.backend_config import LLMSettings
 from shared.schemas.run import PlannerFallbackReason
 
 
@@ -39,6 +44,50 @@ class _FakeLLM:
                     },
                 ],
                 "risks": ["Travel dates are still implicit."],
+            }
+        )
+
+
+class _TimeoutLLM:
+    def __init__(self, _: str):
+        pass
+
+    async def ask(self, messages, system_msgs=None, stream=False, temperature=None):
+        raise TimeoutError("planner timed out")
+
+
+class _ErrorLLM:
+    def __init__(self, _: str):
+        pass
+
+    async def ask(self, messages, system_msgs=None, stream=False, temperature=None):
+        raise RuntimeError("provider error")
+
+
+class _InvalidJsonLLM:
+    def __init__(self, _: str):
+        pass
+
+    async def ask(self, messages, system_msgs=None, stream=False, temperature=None):
+        return "not-json"
+
+
+class _InvalidPlanLLM:
+    def __init__(self, _: str):
+        pass
+
+    async def ask(self, messages, system_msgs=None, stream=False, temperature=None):
+        return json.dumps(
+            {
+                "summary": "Invalid dependency plan",
+                "steps": [
+                    {
+                        "title": "Start with an impossible dependency",
+                        "description": "This should fail validation.",
+                        "depends_on": ["step_99"],
+                    }
+                ],
+                "risks": [],
             }
         )
 
@@ -103,10 +152,110 @@ def test_build_plan_falls_back_when_llm_config_is_missing():
     assert plan.summary.startswith("Plan for:")
 
 
+def test_build_plan_falls_back_when_api_key_is_missing(monkeypatch):
+    missing_key_config = LLMSettings(
+        model="deepseek-chat",
+        base_url="https://api.deepseek.com/v1",
+        api_key="",
+        max_tokens=4096,
+        temperature=0.0,
+        api_type="openai",
+        api_version="",
+    )
+    monkeypatch.setitem(planner_llm.config._config.llm, "default", missing_key_config)
+
+    plan = PlannerService.build_plan(
+        "run_missing_key",
+        "Plan a travel task safely",
+        llm_client=PlannerLLMClient(),
+    )
+
+    assert plan.planner_mode.value == "rule_fallback"
+    assert plan.planner_fallback_reason == PlannerFallbackReason.missing_api_key
+
+
+def test_build_plan_falls_back_when_provider_config_is_incomplete(monkeypatch):
+    incomplete_config = LLMSettings(
+        model="",
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="",
+        max_tokens=4096,
+        temperature=0.0,
+        api_type="openai",
+        api_version="",
+    )
+    monkeypatch.setitem(planner_llm.config._config.llm, "default", incomplete_config)
+
+    plan = PlannerService.build_plan(
+        "run_missing_provider",
+        "Plan a backend task safely",
+        llm_client=PlannerLLMClient(),
+    )
+
+    assert plan.planner_mode.value == "rule_fallback"
+    assert plan.planner_fallback_reason == PlannerFallbackReason.missing_config
+
+
+def test_build_plan_falls_back_on_invalid_json():
+    plan = PlannerService.build_plan(
+        "run_invalid_json",
+        "Plan a backend task safely",
+        llm_client=PlannerLLMClient(llm_factory=_InvalidJsonLLM),
+    )
+
+    assert plan.planner_mode.value == "rule_fallback"
+    assert plan.planner_fallback_reason == PlannerFallbackReason.invalid_json
+
+
+def test_build_plan_falls_back_on_invalid_plan_shape():
+    plan = PlannerService.build_plan(
+        "run_invalid_plan",
+        "Plan a backend task safely",
+        llm_client=PlannerLLMClient(llm_factory=_InvalidPlanLLM),
+    )
+
+    assert plan.planner_mode.value == "rule_fallback"
+    assert plan.planner_fallback_reason == PlannerFallbackReason.invalid_plan
+
+
+def test_build_plan_falls_back_on_timeout():
+    plan = PlannerService.build_plan(
+        "run_timeout",
+        "Plan a backend task safely",
+        llm_client=PlannerLLMClient(llm_factory=_TimeoutLLM),
+    )
+
+    assert plan.planner_mode.value == "rule_fallback"
+    assert plan.planner_fallback_reason == PlannerFallbackReason.timeout
+
+
+def test_build_plan_falls_back_on_provider_error():
+    plan = PlannerService.build_plan(
+        "run_model_error",
+        "Plan a backend task safely",
+        llm_client=PlannerLLMClient(llm_factory=_ErrorLLM),
+    )
+
+    assert plan.planner_mode.value == "rule_fallback"
+    assert plan.planner_fallback_reason == PlannerFallbackReason.model_error
+
+
 def test_extract_plan_candidate_rejects_invalid_json():
-    try:
+    with pytest.raises(PlannerLLMError) as exc_info:
         extract_plan_candidate("not-json")
-    except Exception as exc:  # noqa: BLE001
-        assert getattr(exc, "reason", None) == PlannerFallbackReason.invalid_json
-    else:  # pragma: no cover
-        raise AssertionError("invalid JSON should raise PlannerLLMError")
+    assert exc_info.value.reason == PlannerFallbackReason.invalid_json
+
+
+def test_extract_plan_candidate_rejects_unsafe_chain_of_thought_payload():
+    with pytest.raises(PlannerLLMError) as exc_info:
+        extract_plan_candidate(
+            json.dumps(
+                {
+                    "summary": "chain-of-thought: private reasoning",
+                    "steps": [{"title": "Unsafe output", "depends_on": []}],
+                    "risks": [],
+                }
+            )
+        )
+
+    assert exc_info.value.reason == PlannerFallbackReason.invalid_plan

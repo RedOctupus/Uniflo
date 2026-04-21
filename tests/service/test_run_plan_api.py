@@ -2,7 +2,8 @@ from fastapi.testclient import TestClient
 import json
 
 from modules.orchestration.api.api import app
-from modules.business_logic.services.planner_llm import PlannerLLMClient
+from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
+from shared.schemas.run import PlannerFallbackReason
 
 
 def _create_run(client: TestClient, task: str = "Create a backend-first plan"):
@@ -96,6 +97,64 @@ def test_create_run_with_plan_api_uses_llm_planner_when_available(monkeypatch):
     assert data["plan"]["planner_mode"] == "llm"
     assert data["plan"]["summary"] == "Task-specific Shanghai family trip plan"
     assert data["plan"]["steps"][1]["depends_on"] == ["step_1"]
+
+
+def test_create_run_with_plan_api_falls_back_when_model_output_is_invalid(monkeypatch):
+    client = TestClient(app)
+
+    def fake_generate_plan_text(self, planner_input):
+        return "not-json"
+
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "task": "帮我规划一个三天上海亲子旅行，包含美食和博物馆",
+            "session_id": "session_api_fallback_invalid_json",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["run"]["run_id"].startswith("run_")
+    assert data["plan"]["planner_mode"] == "rule_fallback"
+    assert data["plan"]["planner_fallback_reason"] == "invalid_json"
+    assert data["plan"]["steps"]
+
+
+def test_create_run_with_plan_api_falls_back_when_provider_errors(monkeypatch):
+    client = TestClient(app)
+
+    def fake_generate_plan_text(self, planner_input):
+        raise PlannerLLMError(
+            PlannerFallbackReason.model_error,
+            "provider failed with sensitive token sk-test-secret-token-1234567890",
+        )
+
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "task": "帮我规划一个三天上海亲子旅行，包含美食和博物馆",
+            "session_id": "session_api_fallback_model_error",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["plan"]["planner_mode"] == "rule_fallback"
+    assert data["plan"]["planner_fallback_reason"] == "model_error"
+    assert "sk-test-secret-token" not in response.text
 
 
 def test_create_run_with_plan_api_rejects_empty_task():

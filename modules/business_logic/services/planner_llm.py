@@ -106,6 +106,20 @@ def extract_plan_candidate(raw_text: str) -> PlanCandidate:
     if not candidate.steps:
         raise PlannerLLMError(PlannerFallbackReason.invalid_plan, "plan candidate must have steps")
 
+    _assert_safe_text(candidate.summary, field_name="plan summary")
+    for index, step in enumerate(candidate.steps, start=1):
+        _assert_safe_text(step.title, field_name=f"step {index} title")
+        if step.description is not None:
+            _assert_safe_text(step.description, field_name=f"step {index} description")
+        if step.assigned_role is not None:
+            _assert_safe_text(step.assigned_role, field_name=f"step {index} assigned role")
+        if step.expected_output is not None:
+            _assert_safe_text(
+                step.expected_output, field_name=f"step {index} expected output"
+            )
+    for index, risk in enumerate(candidate.risks, start=1):
+        _assert_safe_text(risk, field_name=f"risk {index}")
+
     return candidate
 
 
@@ -200,12 +214,21 @@ def _assert_safe_text(value: str, *, field_name: str) -> None:
         "chain of thought",
         "internal reasoning",
         "system prompt",
+        "prompt:",
+        "assistant:",
+        "user:",
         "api_key=",
+        "api key=",
         "api-key=",
         "token=",
         "secret=",
         "traceback",
+        "exception:",
+        "stack trace",
+        "thought:",
+        "reasoning:",
         "/users/",
+        "file \"",
     )
     if any(marker in lowered for marker in suspicious_markers):
         raise PlannerLLMError(
@@ -261,7 +284,15 @@ class PlannerLLMClient:
         if reason is not None:
             raise PlannerLLMError(reason, "planner LLM configuration unavailable")
 
-        llm = self.llm_factory(self.config_name)
+        try:
+            llm = self.llm_factory(self.config_name)
+        except PlannerLLMError:
+            raise
+        except Exception as exc:
+            raise PlannerLLMError(
+                PlannerFallbackReason.missing_config,
+                "planner LLM initialization failed",
+            ) from exc
         system_msgs = [
             {
                 "role": "system",
