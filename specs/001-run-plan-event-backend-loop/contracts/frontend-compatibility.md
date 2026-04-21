@@ -75,3 +75,11 @@ This slice is complete when API and CLI validation can prove:
 - Run, plan, and audit/reference queries.
 
 No browser-based acceptance test is required for this slice.
+
+## Compatibility Assertions
+
+Backend tests assert these response shapes without implementing UI:
+
+- `tests/service/test_run_plan_frontend_compat.py` verifies chat/run response fields, plan-control action result fields, timeline event fields, audit reference arrays, and explicit deferred `edit` behavior.
+- The assertions are limited to JSON field presence, enum-compatible values, and array/object shape.
+- No React component, route, browser test, Vite workflow, or visual acceptance is required in this slice.

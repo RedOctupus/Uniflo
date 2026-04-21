@@ -86,6 +86,9 @@ Expected:
 
 ## 4. CLI Validation
 
+The CLI uses the same backend run service and local SQLite store as the API path.
+It does not require the API server or any frontend dev server to be running.
+
 Create:
 
 ```bash
@@ -109,15 +112,34 @@ Query:
 Expected:
 
 - Commands print JSON.
+- `create` output includes `ok`, `run_id`, `plan_id`, `plan_version`, `run_state`, and `run_stage`.
+- `action` output includes `ok`, `run_id`, `plan_id`, `plan_version`, `plan_status`, `run_state`, `run_stage`, and `event_seq`.
+- `status`, `plan`, and `events` output keep the same contract-shaped objects as the API.
 - Missing ids, stale versions, and illegal actions return non-zero exit codes.
 - No frontend dev server is required.
+
+Error example:
+
+```bash
+.venv/bin/python apps/workflow_cli/main.py run-plan status --run-id run_missing
+```
+
+Expected:
+
+- Command exits non-zero.
+- Output is JSON with `ok: false`, `error`, and `error_type`.
 
 ## 5. Test Commands
 
 Run focused tests:
 
 ```bash
-.venv/bin/pytest tests/service tests/audit_trace tests/business_logic -q
+.venv/bin/pytest \
+  tests/service/test_run_plan_cli.py \
+  tests/service/test_run_plan_frontend_compat.py \
+  tests/service/test_run_timeline_audit_api.py \
+  tests/service/test_run_plan_api.py \
+  -q
 ```
 
 Run the full backend test suite before opening a PR:

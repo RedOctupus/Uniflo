@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import sys
 import time
 from pathlib import Path
 
@@ -20,6 +21,11 @@ for _env in (
 
 
 async def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "run-plan":
+        from modules.orchestration.api.run_service import run_plan_cli
+
+        raise SystemExit(run_plan_cli(sys.argv[2:]))
+
     parser = argparse.ArgumentParser(description="Run workflow planning with a prompt")
     parser.add_argument("--prompt", type=str, required=False, help="Input prompt for the workflow")
     args = parser.parse_args()
