@@ -84,6 +84,8 @@ class RunStore:
                     steps_json text not null,
                     risks_json text not null default '[]',
                     confirmation_required integer not null default 1,
+                    planner_mode text,
+                    planner_fallback_reason text,
                     supersedes_plan_id text,
                     superseded_by_plan_id text,
                     created_at text not null,
@@ -131,6 +133,8 @@ class RunStore:
                 conn, "run_events", "visibility", "text not null default 'audit'"
             )
             self._ensure_column(conn, "run_events", "timestamp", "text")
+            self._ensure_column(conn, "plans", "planner_mode", "text")
+            self._ensure_column(conn, "plans", "planner_fallback_reason", "text")
             conn.execute(
                 """
                 create unique index if not exists idx_run_events_run_seq
@@ -363,9 +367,9 @@ class RunStore:
                 """
                 insert into plans (
                     plan_id, run_id, version, status, summary, steps_json, risks_json,
-                    confirmation_required, supersedes_plan_id, superseded_by_plan_id,
-                    created_at, updated_at
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    confirmation_required, planner_mode, planner_fallback_reason,
+                    supersedes_plan_id, superseded_by_plan_id, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     plan.plan_id,
@@ -376,6 +380,12 @@ class RunStore:
                     json.dumps([step.model_dump(mode="json") for step in plan.steps]),
                     json.dumps(plan.risks),
                     1 if plan.confirmation_required else 0,
+                    plan.planner_mode.value if plan.planner_mode is not None else None,
+                    (
+                        plan.planner_fallback_reason.value
+                        if plan.planner_fallback_reason is not None
+                        else None
+                    ),
                     plan.supersedes_plan_id,
                     plan.superseded_by_plan_id,
                     plan.created_at.isoformat(),
@@ -437,6 +447,8 @@ class RunStore:
             steps=json.loads(d["steps_json"]),
             risks=json.loads(d["risks_json"]),
             confirmation_required=bool(d["confirmation_required"]),
+            planner_mode=d.get("planner_mode"),
+            planner_fallback_reason=d.get("planner_fallback_reason"),
             supersedes_plan_id=d["supersedes_plan_id"],
             superseded_by_plan_id=d["superseded_by_plan_id"],
             created_at=datetime.fromisoformat(d["created_at"].replace("Z", "+00:00")),

@@ -10,6 +10,8 @@ from shared.schemas.run import (
     Plan,
     PlanAction,
     PlanActionRequest,
+    PlannerFallbackReason,
+    PlannerMode,
     PlanStatus,
     PlanStep,
     ReferenceStatus,
@@ -62,6 +64,7 @@ def test_p1_contract_objects_have_required_fields():
     )
 
     assert plan.confirmation_required is True
+    assert plan.planner_mode is None
     assert event.seq == 1
     assert environment.permission_scope == "workspace"
     assert artifact.shareability == Shareability.private
@@ -77,6 +80,21 @@ def test_plan_action_edit_is_explicit_deferred_contract_value():
     )
 
     assert request.action == PlanAction.edit
+
+
+def test_plan_supports_safe_planner_source_metadata():
+    plan = Plan(
+        plan_id="plan_meta",
+        run_id="run_meta",
+        status=PlanStatus.awaiting_confirmation,
+        summary="Plan summary",
+        steps=[PlanStep(step_id="step_1", title="Understand request")],
+        planner_mode=PlannerMode.llm,
+        planner_fallback_reason=PlannerFallbackReason.model_error,
+    )
+
+    assert plan.planner_mode == PlannerMode.llm
+    assert plan.planner_fallback_reason == PlannerFallbackReason.model_error
 
 
 def test_contract_enums_reject_unsupported_deferred_domains():

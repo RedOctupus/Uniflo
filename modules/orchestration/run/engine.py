@@ -220,7 +220,7 @@ class RunEngine:
         run = self._transition_run(
             run, RunState.planning, RunStage.plan_build, session_id=session_id
         )
-        plan = PlannerService.build_minimum_plan(run.run_id, task.strip())
+        plan = PlannerService.build_plan(run.run_id, task.strip())
         self.store.save_plan(plan)
 
         relation = AuditRelationRef(
@@ -248,7 +248,18 @@ class RunEngine:
             session_id=session_id,
             stage=P1RunStage.plan.value,
             state=P1RunState.planning.value,
-            payload={"plan_id": plan.plan_id, "version": plan.version},
+            payload={
+                "plan_id": plan.plan_id,
+                "version": plan.version,
+                "planner_mode": (
+                    plan.planner_mode.value if plan.planner_mode is not None else None
+                ),
+                "planner_fallback_reason": (
+                    plan.planner_fallback_reason.value
+                    if plan.planner_fallback_reason is not None
+                    else None
+                ),
+            },
         )
 
         run = self._transition_run(

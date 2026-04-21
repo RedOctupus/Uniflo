@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
+import json
 
 from modules.orchestration.api.api import app
+from modules.business_logic.services.planner_llm import PlannerLLMClient
 
 
 def _create_run(client: TestClient, task: str = "Create a backend-first plan"):
@@ -44,6 +46,56 @@ def test_create_run_with_plan_api_returns_contract_shapes():
     assert data["plan"]["run_id"] == data["run"]["run_id"]
     assert data["plan"]["status"] == "awaiting_confirmation"
     assert data["plan"]["steps"]
+
+
+def test_create_run_with_plan_api_uses_llm_planner_when_available(monkeypatch):
+    client = TestClient(app)
+
+    def fake_generate_plan_text(self, planner_input):
+        assert planner_input.domain in {"general", "travel", "local_life", "weather", "shopping"}
+        return json.dumps(
+            {
+                "summary": "Task-specific Shanghai family trip plan",
+                "steps": [
+                    {
+                        "title": "Review family travel constraints",
+                        "description": "Check destination, duration, and family-friendly pacing.",
+                        "depends_on": [],
+                        "assigned_role": "planner",
+                        "expected_output": "Confirmed travel constraints",
+                    },
+                    {
+                        "title": "Outline itinerary structure",
+                        "description": "Break the trip into daily museum and food segments.",
+                        "depends_on": ["1"],
+                        "assigned_role": "planner",
+                        "expected_output": "A draft daily itinerary",
+                    },
+                ],
+                "risks": ["Dates are still implicit."],
+            }
+        )
+
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "task": "帮我规划一个三天上海亲子旅行，包含美食和博物馆",
+            "session_id": "session_api_llm",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["run"]["run_id"].startswith("run_")
+    assert data["plan"]["planner_mode"] == "llm"
+    assert data["plan"]["summary"] == "Task-specific Shanghai family trip plan"
+    assert data["plan"]["steps"][1]["depends_on"] == ["step_1"]
 
 
 def test_create_run_with_plan_api_rejects_empty_task():

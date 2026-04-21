@@ -115,6 +115,20 @@ class PlanAction(str, Enum):
     edit = "edit"
 
 
+class PlannerMode(str, Enum):
+    llm = "llm"
+    rule_fallback = "rule_fallback"
+
+
+class PlannerFallbackReason(str, Enum):
+    missing_config = "missing_config"
+    missing_api_key = "missing_api_key"
+    model_error = "model_error"
+    timeout = "timeout"
+    invalid_json = "invalid_json"
+    invalid_plan = "invalid_plan"
+
+
 class RunEventVisibility(str, Enum):
     internal = "internal"
     user = "user"
@@ -246,6 +260,8 @@ class Plan(BaseModel):
     steps: List[PlanStep]
     risks: List[str] = Field(default_factory=list)
     confirmation_required: bool = True
+    planner_mode: Optional[PlannerMode] = None
+    planner_fallback_reason: Optional[PlannerFallbackReason] = None
     supersedes_plan_id: Optional[str] = None
     superseded_by_plan_id: Optional[str] = None
     created_at: datetime = Field(default_factory=utc_now)

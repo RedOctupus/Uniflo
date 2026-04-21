@@ -4,7 +4,20 @@ import uuid
 
 from modules.business_logic.models import PlannerOutput
 from modules.business_logic.services.normalize import NormalizeService
-from shared.schemas.run import Plan, PlanStatus, PlanStep, PlanStepStatus
+from modules.business_logic.services.planner_llm import (
+    PlannerLLMClient,
+    build_planner_input,
+    candidate_to_plan,
+    extract_plan_candidate,
+)
+from shared.schemas.run import (
+    Plan,
+    PlanStatus,
+    PlanStep,
+    PlanStepStatus,
+    PlannerFallbackReason,
+    PlannerMode,
+)
 
 
 class PlannerService:
@@ -16,7 +29,13 @@ class PlannerService:
         return PlannerOutput(**semantics)
 
     @staticmethod
-    def build_minimum_plan(run_id: str, user_request: str) -> Plan:
+    def build_minimum_plan(
+        run_id: str,
+        user_request: str,
+        *,
+        version: int = 1,
+        planner_fallback_reason: PlannerFallbackReason | None = None,
+    ) -> Plan:
         output = PlannerService.plan(user_request)
         risks = []
         if output.missing_info:
@@ -59,10 +78,47 @@ class PlannerService:
         return Plan(
             plan_id=f"plan_{uuid.uuid4().hex}",
             run_id=run_id,
-            version=1,
+            version=version,
             status=PlanStatus.awaiting_confirmation,
             summary=f"Plan for: {output.goal}",
             steps=steps,
             risks=risks,
             confirmation_required=True,
+            planner_mode=PlannerMode.rule_fallback,
+            planner_fallback_reason=planner_fallback_reason,
         )
+
+    @staticmethod
+    def build_plan(
+        run_id: str,
+        user_request: str,
+        *,
+        version: int = 1,
+        llm_client: PlannerLLMClient | None = None,
+    ) -> Plan:
+        semantics = PlannerService.plan(user_request)
+        planner_input = build_planner_input(
+            user_request,
+            semantics,
+            version=version,
+        )
+        client = llm_client or PlannerLLMClient()
+
+        try:
+            raw_text = client.generate_plan_text(planner_input)
+            candidate = extract_plan_candidate(raw_text)
+            return candidate_to_plan(run_id, version, candidate)
+        except Exception as exc:
+            fallback_reason = getattr(
+                exc,
+                "reason",
+                PlannerFallbackReason.model_error,
+            )
+            if not isinstance(fallback_reason, PlannerFallbackReason):
+                fallback_reason = PlannerFallbackReason.model_error
+            return PlannerService.build_minimum_plan(
+                run_id,
+                user_request,
+                version=version,
+                planner_fallback_reason=fallback_reason,
+            )
