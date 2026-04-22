@@ -36,6 +36,13 @@ These tests should cover:
 - approve-path reuse of a previously bound skill through `003`
 - unchanged API and CLI envelopes
 
+Recommended create-path examples:
+
+- success: `上海按摩推荐`
+- selector failure / no local single-skill match: `整理本周内部会议纪要`
+- selector failure / ambiguous: any test fixture that forces two equal local candidates
+- selector failure / unsupported: `帮我做上海周末吃喝玩乐全套攻略`
+
 ## Manual API Check
 
 Start the API:
@@ -49,7 +56,7 @@ Create a run:
 ```bash
 curl -s http://127.0.0.1:8001/api/runs \
   -H 'Content-Type: application/json' \
-  -d '{"task":"Create a travel recommendation run that should bind one reusable skill","owner_id":"default_user","source":"api","target_type":"prompt"}'
+  -d '{"task":"上海按摩推荐","owner_id":"default_user","source":"api","target_type":"prompt"}'
 ```
 
 Inspect the run, plan, events, and audit:
@@ -66,7 +73,23 @@ Expected before approval:
 - response envelopes remain unchanged
 - the run stays in `awaiting_confirmation/confirm`
 - a successful case may already have `run.second_level_skill_id`
-- events show either selector success/binding or one explicit selector failure class
+- audit may already contain `uses_skill`
+- events show either `skill.selection_succeeded` plus `run.skill_bound`, or one explicit `skill.selection_failed` class
+
+Create a selector-failure run:
+
+```bash
+curl -s http://127.0.0.1:8001/api/runs \
+  -H 'Content-Type: application/json' \
+  -d '{"task":"整理本周内部会议纪要","owner_id":"default_user","source":"api","target_type":"prompt"}'
+```
+
+Expected selector-failure behavior:
+
+- HTTP transport still succeeds
+- top-level response envelope does not change
+- run remains in `awaiting_confirmation/confirm`
+- failure classification is visible through events and audit-safe follow-up queries
 
 Approve the plan:
 
@@ -86,7 +109,7 @@ Expected after approval:
 Create:
 
 ```bash
-.venv/bin/python apps/workflow_cli/main.py run-plan create --task "Create a travel recommendation run that should bind one reusable skill"
+.venv/bin/python apps/workflow_cli/main.py run-plan create --task "上海按摩推荐"
 ```
 
 Inspect:
@@ -107,6 +130,7 @@ Expected:
 
 - create and approve output shapes remain unchanged
 - selector visibility appears through compatible status/event follow-up queries
+- selector failures appear as run/event/audit state, not CLI transport failure
 - no new CLI command is required
 
 ## Privacy Checks

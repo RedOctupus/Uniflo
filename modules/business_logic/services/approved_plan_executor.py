@@ -196,6 +196,7 @@ class ApprovedPlanExecutor:
 
     @staticmethod
     def _resolve_skill_id(run: Run) -> str:
+        # `004` keeps the persisted run binding as the authoritative bridge input.
         if run.second_level_skill_id:
             return run.second_level_skill_id
         if len(run.shared_context.used_skills) == 1:

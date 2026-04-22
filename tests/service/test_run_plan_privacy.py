@@ -4,14 +4,16 @@ from fastapi.testclient import TestClient
 
 from modules.audit_trace.store.run_store import RunStore
 from modules.business_logic.models import ExecutionResult
+from modules.business_logic.models.skill_route import SkillSelectionCandidateSummary, SkillSelectionOutcome
 from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
 from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
+from modules.business_logic.services import run_skill_selector as run_skill_selector_module
 from modules.data_ingest.core.models import Category, DataResult, Platform
 from modules.orchestration.api import api as api_module
 from modules.orchestration.api.api import app
 from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 from modules.orchestration.run.engine import RunEngine
-from shared.schemas.run import PlannerFallbackReason
+from shared.schemas.run import PlannerFallbackReason, SkillSelectionFailureCategory
 
 
 def _walk_strings(value):
@@ -78,6 +80,56 @@ def test_event_timeline_query_redacts_paths_tokens_and_bounds_payload_strings():
     for event in response.json()["events"]:
         for text in _walk_strings(event["payload"]):
             assert len(text) <= 260
+
+
+def test_selector_failure_events_redact_paths_tokens_and_internal_context(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr(
+        run_skill_selector_module.RunSkillSelectorService,
+        "select_for_run",
+        classmethod(
+            lambda cls, **kwargs: SkillSelectionOutcome(
+                selected=False,
+                failure_category=SkillSelectionFailureCategory.no_skill_match,
+                reason_summary=(
+                    'Selector saw /Users/fanyuhang/Documents/OpenUniflo/.env '
+                    'token=sk-test-secret-token-1234567890 raw internal context'
+                ),
+                candidate_summaries=[
+                    SkillSelectionCandidateSummary(
+                        skill_id="skills/default/meituan-travel",
+                        score=0.9,
+                        executable=False,
+                        reason_summary=(
+                            "raw context from /Users/private/path with "
+                            "sk-test-secret-token-1234567890"
+                        ),
+                    )
+                ],
+            )
+        ),
+    )
+
+    created = client.post(
+        "/api/runs",
+        json={
+            "task": "Selector privacy boundaries",
+            "session_id": "session_selector_privacy",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+    assert created.status_code == 200
+    run_id = created.json()["run"]["run_id"]
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    assert events.status_code == 200
+    serialized = events.text
+    assert "/Users/" not in serialized
+    assert "sk-test-secret-token" not in serialized
+    assert ".env" not in serialized
+    assert "raw internal context" in serialized
 
 
 def test_audit_query_returns_references_without_private_runtime_snapshots():

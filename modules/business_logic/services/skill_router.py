@@ -15,6 +15,7 @@ class SkillRouterService:
         candidates: list[SkillCandidate] = []
 
         for manifest in manifests:
+            supported_needs = SkillRouterService._supported_needs(manifest)
             score = SkillRouterService._score_manifest(planner=planner, manifest=manifest)
             executable = getattr(manifest, "status", None) is not None and manifest.status.value == "active"
             reason = SkillRouterService._build_reason(planner=planner, manifest=manifest, score=score, executable=executable)
@@ -24,6 +25,7 @@ class SkillRouterService:
                     score=score,
                     reason=reason,
                     executable=executable,
+                    supported_needs=sorted(supported_needs),
                 )
             )
 

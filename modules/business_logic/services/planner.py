@@ -24,7 +24,7 @@ from shared.schemas.run import (
 class PlannerService:
     """Minimal planner role: normalize request into structured planning output."""
 
-    INITIAL_PLAN_TIMEOUT_SECONDS = 20
+    INITIAL_PLAN_TIMEOUT_SECONDS = 60
     REPLAN_TIMEOUT_SECONDS = 45
 
     @staticmethod

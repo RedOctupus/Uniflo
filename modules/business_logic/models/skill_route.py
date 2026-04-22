@@ -17,6 +17,7 @@ class SkillCandidate(BaseModel):
     score: float = 0.0
     reason: str
     executable: bool = True
+    supported_needs: list[str] = Field(default_factory=list)
 
 
 class SkillRoutingDecision(BaseModel):

@@ -80,7 +80,7 @@ class RunSkillSelectorService:
         *,
         manifests: list[SkillManifest] | None = None,
     ) -> SkillSelectionOutcome:
-        if cls._requires_multi_skill_or_more_context(selection_input):
+        if cls._requires_more_context(selection_input):
             return SkillSelectionOutcome(
                 selected=False,
                 failure_category=SkillSelectionFailureCategory.unsupported_for_execution,
@@ -125,9 +125,24 @@ class RunSkillSelectorService:
                 candidate_summaries=cls._build_candidate_summaries(candidates),
             )
 
-        top_candidate = executable[0]
-        if len(executable) > 1 and (
-            executable[0].score - executable[1].score
+        scoped_executable = [
+            candidate
+            for candidate in executable
+            if cls._covers_requested_scope(selection_input, candidate)
+        ]
+        if not scoped_executable:
+            return SkillSelectionOutcome(
+                selected=False,
+                failure_category=SkillSelectionFailureCategory.unsupported_for_execution,
+                reason_summary=(
+                    "No single executable local skill covers the current run needs."
+                ),
+                candidate_summaries=cls._build_candidate_summaries(executable),
+            )
+
+        top_candidate = scoped_executable[0]
+        if len(scoped_executable) > 1 and (
+            scoped_executable[0].score - scoped_executable[1].score
         ) <= cls.AMBIGUITY_DELTA:
             return SkillSelectionOutcome(
                 selected=False,
@@ -135,7 +150,7 @@ class RunSkillSelectorService:
                 reason_summary=(
                     "More than one executable local skill matched with similar confidence."
                 ),
-                candidate_summaries=cls._build_candidate_summaries(executable),
+                candidate_summaries=cls._build_candidate_summaries(scoped_executable),
             )
 
         return SkillSelectionOutcome(
@@ -146,14 +161,26 @@ class RunSkillSelectorService:
         )
 
     @classmethod
-    def _requires_multi_skill_or_more_context(
+    def _requires_more_context(
         cls, selection_input: SkillSelectionInput
     ) -> bool:
-        if len(selection_input.resource_needs) > 1:
+        return len(selection_input.missing_info) > 0
+
+    @classmethod
+    def _covers_requested_scope(
+        cls,
+        selection_input: SkillSelectionInput,
+        candidate: Any,
+    ) -> bool:
+        requested = {need.lower() for need in selection_input.resource_needs if need}
+        if not requested:
             return True
-        if len(selection_input.missing_info) > 0:
-            return True
-        return False
+        supported = {
+            need.lower()
+            for need in getattr(candidate, "supported_needs", [])
+            if need
+        }
+        return requested.issubset(supported)
 
     @classmethod
     def _build_candidate_summaries(

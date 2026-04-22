@@ -19,8 +19,8 @@
 
 **Purpose**: Confirm the `004` design artifacts are the active implementation reference and keep the feature workspace aligned before code changes begin.
 
-- [ ] T001 Verify `specs/004-skill-selection-and-run-binding/spec.md`, `specs/004-skill-selection-and-run-binding/plan.md`, `specs/004-skill-selection-and-run-binding/research.md`, `specs/004-skill-selection-and-run-binding/data-model.md`, `specs/004-skill-selection-and-run-binding/contracts/api.md`, `specs/004-skill-selection-and-run-binding/contracts/cli.md`, and `specs/004-skill-selection-and-run-binding/quickstart.md` remain synchronized with the current repository boundaries
-- [ ] T002 Confirm `AGENTS.md` points at `specs/004-skill-selection-and-run-binding/plan.md` and keep the feature pointer in `.specify/feature.json` aligned with `specs/004-skill-selection-and-run-binding`
+- [X] T001 Verify `specs/004-skill-selection-and-run-binding/spec.md`, `specs/004-skill-selection-and-run-binding/plan.md`, `specs/004-skill-selection-and-run-binding/research.md`, `specs/004-skill-selection-and-run-binding/data-model.md`, `specs/004-skill-selection-and-run-binding/contracts/api.md`, `specs/004-skill-selection-and-run-binding/contracts/cli.md`, and `specs/004-skill-selection-and-run-binding/quickstart.md` remain synchronized with the current repository boundaries
+- [X] T002 Confirm `AGENTS.md` points at `specs/004-skill-selection-and-run-binding/plan.md` and keep the feature pointer in `.specify/feature.json` aligned with `specs/004-skill-selection-and-run-binding`
 
 ---
 
@@ -56,7 +56,7 @@
 - [X] T010 [US1] Refine `modules/business_logic/services/skill_router.py` so ranking remains bounded, deterministic, and reusable by the new run selector without turning it into a multi-skill orchestrator
 - [X] T011 [P] [US1] Add `modules/orchestration/run/skill_selector.py` to own lifecycle timing, bind successful selector results to `run.second_level_skill_id`, and prepare selector outcomes for run-engine integration
 - [X] T012 [US1] Update `modules/orchestration/run/engine.py` to invoke the selector after initial plan creation and replan completion, keep the run in confirmation, and persist per-plan-version binding outcomes before approval
-- [ ] T013 [US1] Update `modules/business_logic/services/approved_plan_executor.py` only as needed to preserve `run.second_level_skill_id` as the authoritative bridge input and to avoid selector-policy drift into execution logic
+- [X] T013 [US1] Update `modules/business_logic/services/approved_plan_executor.py` only as needed to preserve `run.second_level_skill_id` as the authoritative bridge input and to avoid selector-policy drift into execution logic
 
 **Checkpoint**: A run with a clear single-skill match can be created or replanned, stays in confirmation, writes `run.second_level_skill_id`, and `003` can consume that binding on approve without manual setup.
 
@@ -91,16 +91,16 @@
 
 ### Tests for User Story 3
 
-- [ ] T019 [P] [US3] Extend `tests/service/test_run_plan_api.py` to verify additive selector behavior on create, plan, status, approve reuse of `003`, and compatibility for success plus all three bounded selector failure classes
-- [ ] T020 [P] [US3] Extend `tests/service/test_run_plan_cli.py` to verify CLI create/status/plan/events compatibility with additive selector visibility and `003` bridge reuse
-- [ ] T021 [P] [US3] Extend `tests/service/test_run_timeline_audit_api.py` to verify ordered selector events, additive `uses_skill` relation refs, and correct distinction between selector outcomes and later `003` bridge failures
-- [ ] T022 [P] [US3] Extend `tests/service/test_run_plan_privacy.py` to verify selector explanations, candidate summaries, events, and audit payloads remain bounded and do not leak prompts, provider output, secrets, stack traces, or unrestricted paths
+- [X] T019 [P] [US3] Extend `tests/service/test_run_plan_api.py` to verify additive selector behavior on create, plan, status, approve reuse of `003`, and compatibility for success plus all three bounded selector failure classes
+- [X] T020 [P] [US3] Extend `tests/service/test_run_plan_cli.py` to verify CLI create/status/plan/events compatibility with additive selector visibility and `003` bridge reuse
+- [X] T021 [P] [US3] Extend `tests/service/test_run_timeline_audit_api.py` to verify ordered selector events, additive `uses_skill` relation refs, and correct distinction between selector outcomes and later `003` bridge failures
+- [X] T022 [P] [US3] Extend `tests/service/test_run_plan_privacy.py` to verify selector explanations, candidate summaries, events, and audit payloads remain bounded and do not leak prompts, provider output, secrets, stack traces, or unrestricted paths
 
 ### Implementation for User Story 3
 
-- [ ] T023 [US3] Update `modules/orchestration/run/skill_selector.py` and `modules/orchestration/run/engine.py` to emit additive selector success/failure events and run binding lifecycle events in deterministic order
-- [ ] T024 [US3] Update `modules/audit_trace/store/run_store.py` and `modules/orchestration/run/engine.py` to persist additive selector-related `AuditRelationRef` entries, especially `uses_skill`, while keeping audit response shapes unchanged
-- [ ] T025 [US3] Update `modules/orchestration/api/api.py`, `modules/orchestration/api/run_service.py`, and `apps/workflow_cli/main.py` only as needed to serialize additive selector outcomes compatibly without introducing selector policy into API or CLI layers
+- [X] T023 [US3] Update `modules/orchestration/run/skill_selector.py` and `modules/orchestration/run/engine.py` to emit additive selector success/failure events and run binding lifecycle events in deterministic order
+- [X] T024 [US3] Update `modules/audit_trace/store/run_store.py` and `modules/orchestration/run/engine.py` to persist additive selector-related `AuditRelationRef` entries, especially `uses_skill`, while keeping audit response shapes unchanged
+- [X] T025 [US3] Update `modules/orchestration/api/api.py`, `modules/orchestration/api/run_service.py`, and `apps/workflow_cli/main.py` only as needed to serialize additive selector outcomes compatibly without introducing selector policy into API or CLI layers
 
 **Checkpoint**: Existing API/CLI/status/plan/events/audit surfaces remain compatible while exposing additive selector visibility and preserving `003` approve-bridge reuse.
 
@@ -110,9 +110,9 @@
 
 **Purpose**: Close the feature with end-to-end validation guidance, completion gating, and lightweight cleanup that spans all stories.
 
-- [ ] T026 [P] Update `specs/004-skill-selection-and-run-binding/quickstart.md` so the verification flow, minimal validation command, and manual API/CLI checks reflect the implemented selector success path, `no_skill_match`, `ambiguous_skill_match`, `unsupported_for_execution`, and `003` bridge handoff
-- [ ] T027 Run the minimum completion gate from `specs/004-skill-selection-and-run-binding/quickstart.md` and record the exact passing command set for `tests/business_logic/test_run_skill_selector.py`, `tests/service/test_run_plan_actions.py`, `tests/service/test_run_plan_api.py`, `tests/service/test_run_plan_cli.py`, `tests/service/test_run_timeline_audit_api.py`, `tests/service/test_run_plan_privacy.py`, and `tests/audit_trace/test_run_plan_event_store.py`
-- [ ] T028 Perform final cleanup across `shared/schemas/run.py`, `modules/business_logic/services/run_skill_selector.py`, `modules/business_logic/services/skill_router.py`, `modules/orchestration/run/skill_selector.py`, `modules/orchestration/run/engine.py`, and `modules/audit_trace/store/run_store.py` to remove dead paths, confirm reject / replan / approve non-regression, and keep the slice inside `004` scope
+- [X] T026 [P] Update `specs/004-skill-selection-and-run-binding/quickstart.md` so the verification flow, minimal validation command, and manual API/CLI checks reflect the implemented selector success path, `no_skill_match`, `ambiguous_skill_match`, `unsupported_for_execution`, and `003` bridge handoff
+- [X] T027 Run the minimum completion gate from `specs/004-skill-selection-and-run-binding/quickstart.md` and record the exact passing command set for `tests/business_logic/test_run_skill_selector.py`, `tests/service/test_run_plan_actions.py`, `tests/service/test_run_plan_api.py`, `tests/service/test_run_plan_cli.py`, `tests/service/test_run_timeline_audit_api.py`, `tests/service/test_run_plan_privacy.py`, and `tests/audit_trace/test_run_plan_event_store.py`
+- [X] T028 Perform final cleanup across `shared/schemas/run.py`, `modules/business_logic/services/run_skill_selector.py`, `modules/business_logic/services/skill_router.py`, `modules/orchestration/run/skill_selector.py`, `modules/orchestration/run/engine.py`, and `modules/audit_trace/store/run_store.py` to remove dead paths, confirm reject / replan / approve non-regression, and keep the slice inside `004` scope
 
 ---
 

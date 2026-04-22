@@ -1,11 +1,15 @@
 from fastapi.testclient import TestClient
 
 from modules.business_logic.models import ExecutionResult
+from modules.business_logic.models.skill_route import SkillSelectionOutcome
 from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
+from modules.business_logic.services import run_skill_selector as run_skill_selector_module
 from modules.data_ingest.core.models import Category, DataResult, Platform
 from modules.orchestration.api import api as api_module
 from modules.orchestration.api.api import app
 from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
+from shared.schemas.run import SkillSelectionFailureCategory
+from shared.schemas.skill_manifest import SkillManifest, SkillStatus
 
 
 def _data_result(query: str) -> DataResult:
@@ -56,6 +60,29 @@ def _set_run_skill(run_id: str, skill_id: str = "skills/default/meituan-travel")
     assert run is not None
     run.second_level_skill_id = skill_id
     api_module.run_engine.store.update_run(run)
+
+
+def _manifest(
+    *,
+    skill_id: str,
+    platform: str,
+    category: str,
+    status: SkillStatus = SkillStatus.ACTIVE,
+    description: str = "",
+) -> SkillManifest:
+    return SkillManifest(
+        skill_id=skill_id,
+        name=skill_id.split("/")[-1],
+        platform=platform,
+        category=category,
+        created_at="2026-04-22T00:00:00Z",
+        updated_at="2026-04-22T00:00:00Z",
+        status=status,
+        workflow_compatible=True,
+        description=description,
+        source_ref=skill_id,
+        installed_by="test",
+    )
 
 
 def test_get_run_status_returns_contract_fields_and_safe_refs():
@@ -170,6 +197,59 @@ def test_timeline_and_audit_expose_execution_events_and_refs_on_success(monkeypa
         relation["relation_type"] == "uses_skill"
         for relation in audit_data["relation_refs"]
     )
+
+
+def test_timeline_and_audit_expose_selector_success_before_approval(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            )
+        ],
+    )
+    created = _create_run(client, "上海按摩推荐")
+    run_id = created["run"]["run_id"]
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "skill.selection_succeeded" in event_types
+    assert "run.skill_bound" in event_types
+
+    audit = client.get(f"/api/runs/{run_id}/audit").json()
+    assert any(
+        relation["relation_type"] == "uses_skill"
+        for relation in audit["relation_refs"]
+    )
+
+
+def test_timeline_exposes_bounded_selector_failure_before_approval(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr(
+        run_skill_selector_module.RunSkillSelectorService,
+        "select_for_run",
+        classmethod(
+            lambda cls, **kwargs: SkillSelectionOutcome(
+                selected=False,
+                failure_category=SkillSelectionFailureCategory.ambiguous_skill_match,
+                reason_summary="Two local skills matched with similar confidence.",
+                candidate_summaries=[],
+            )
+        ),
+    )
+    created = _create_run(client, "Create selector failure timeline")
+    run_id = created["run"]["run_id"]
+
+    events = client.get(f"/api/runs/{run_id}/events").json()["events"]
+    selector_failed = [
+        event for event in events if event["event_type"] == "skill.selection_failed"
+    ][0]
+    assert selector_failed["payload"]["failure_category"] == "ambiguous_skill_match"
 
 
 def test_timeline_and_audit_distinguish_prestart_and_runtime_failures(monkeypatch):

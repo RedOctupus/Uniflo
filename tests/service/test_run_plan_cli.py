@@ -1,11 +1,15 @@
 import json
 
 from modules.business_logic.models import ExecutionResult
+from modules.business_logic.models.skill_route import SkillSelectionOutcome
 from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
 from modules.business_logic.services.planner_llm import PlannerLLMClient
+from modules.business_logic.services import run_skill_selector as run_skill_selector_module
 from modules.data_ingest.core.models import Category, DataResult, Platform
 from modules.orchestration.api.run_service import RunPlanCliService, run_plan_cli
 from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
+from shared.schemas.run import SkillSelectionFailureCategory
+from shared.schemas.skill_manifest import SkillManifest, SkillStatus
 
 def _json(stdout: str):
     return json.loads(stdout.strip())
@@ -20,6 +24,37 @@ def _set_run_skill(service: RunPlanCliService, run_id: str, skill_id: str = "ski
     assert run is not None
     run.second_level_skill_id = skill_id
     service.engine.store.update_run(run)
+
+
+def _clear_run_skill(service: RunPlanCliService, run_id: str):
+    run = service.engine.get_run(run_id)
+    assert run is not None
+    run.second_level_skill_id = None
+    run.shared_context.used_skills = []
+    service.engine.store.update_run(run)
+
+
+def _manifest(
+    *,
+    skill_id: str,
+    platform: str,
+    category: str,
+    status: SkillStatus = SkillStatus.ACTIVE,
+    description: str = "",
+) -> SkillManifest:
+    return SkillManifest(
+        skill_id=skill_id,
+        name=skill_id.split("/")[-1],
+        platform=platform,
+        category=category,
+        created_at="2026-04-22T00:00:00Z",
+        updated_at="2026-04-22T00:00:00Z",
+        status=status,
+        workflow_compatible=True,
+        description=description,
+        source_ref=skill_id,
+        installed_by="test",
+    )
 
 
 def _data_result(query: str) -> DataResult:
@@ -66,6 +101,8 @@ def test_run_plan_cli_create_action_status_plan_events(tmp_path, monkeypatch, ca
     assert create_data["plan_version"] == 1
     assert create_data["run_state"] == "awaiting_confirmation"
     assert create_data["run_stage"] == "confirm"
+    service = _service(tmp_path)
+    _clear_run_skill(service, create_data["run_id"])
 
     approve_code, approve_data = _run_cli(
         monkeypatch,
@@ -124,6 +161,86 @@ def test_run_plan_cli_create_action_status_plan_events(tmp_path, monkeypatch, ca
     assert "plan.approved" in [event["event_type"] for event in event_data]
     failed = [event for event in event_data if event["event_type"] == "run.failed"][0]
     assert failed["payload"]["failure_category"] == "unsupported_plan"
+
+
+def test_run_plan_cli_create_and_events_expose_selector_success_compatibly(
+    tmp_path, monkeypatch, capsys
+):
+    _use_rule_fallback(monkeypatch)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            )
+        ],
+    )
+    service = _service(tmp_path)
+    created = service.create(
+        task="上海按摩推荐",
+        session_id="session_cli_selector_success",
+        source="chat",
+    )
+
+    assert set(created) == {
+        "ok",
+        "plan_id",
+        "plan_version",
+        "run_id",
+        "run_stage",
+        "run_state",
+    }
+    assert created["run_state"] == "awaiting_confirmation"
+    assert created["run_stage"] == "confirm"
+
+    status = service.status(run_id=created["run_id"])
+    assert status["run"].state == "awaiting_confirmation"
+
+    events = service.events(run_id=created["run_id"])
+    event_types = [event["event_type"] for event in events["events"]]
+    assert "skill.selection_succeeded" in event_types
+    assert "run.skill_bound" in event_types
+
+
+def test_run_plan_cli_selector_failures_surface_in_events_not_transport(
+    tmp_path, monkeypatch
+):
+    _use_rule_fallback(monkeypatch)
+    service = _service(tmp_path)
+    monkeypatch.setattr(
+        run_skill_selector_module.RunSkillSelectorService,
+        "select_for_run",
+        classmethod(
+            lambda cls, **kwargs: SkillSelectionOutcome(
+                selected=False,
+                failure_category=SkillSelectionFailureCategory.unsupported_for_execution,
+                reason_summary="Current plan needs more than one skill.",
+                candidate_summaries=[],
+            )
+        ),
+    )
+
+    created = service.create(
+        task="Create a CLI selector failure case",
+        session_id="session_cli_selector_failure",
+        source="chat",
+    )
+
+    assert created["ok"] is True
+    status = service.status(run_id=created["run_id"])
+    assert status["run"].state == "awaiting_confirmation"
+
+    events = service.events(run_id=created["run_id"])
+    failed = [
+        event
+        for event in events["events"]
+        if event["event_type"] == "skill.selection_failed"
+    ][0]
+    assert failed["payload"]["failure_category"] == "unsupported_for_execution"
 
 
 def test_run_plan_cli_service_approve_success_keeps_existing_surface(monkeypatch, tmp_path):
@@ -189,6 +306,57 @@ def test_run_plan_cli_service_approve_success_keeps_existing_surface(monkeypatch
     assert "run.completed" in event_types
 
 
+def test_run_plan_cli_service_approve_reuses_auto_bound_skill(monkeypatch, tmp_path):
+    _use_rule_fallback(monkeypatch)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            )
+        ],
+    )
+    service = _service(tmp_path)
+    created = service.create(
+        task="上海按摩推荐",
+        session_id="session_cli_auto_bound",
+        source="chat",
+    )
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(service.engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    approved = service.action(
+        run_id=created["run_id"],
+        plan_id=created["plan_id"],
+        version=created["plan_version"],
+        action="approve",
+    )
+
+    assert approved["ok"] is True
+    assert approved["run_state"] == "completed"
+    assert approved["event_type"] == "plan.approved"
+
+
 def test_run_plan_cli_service_unsupported_plan_surfaces_as_run_failure(monkeypatch, tmp_path):
     _use_rule_fallback(monkeypatch)
     service = _service(tmp_path)
@@ -197,6 +365,7 @@ def test_run_plan_cli_service_unsupported_plan_surfaces_as_run_failure(monkeypat
         session_id="session_cli_unsupported",
         source="chat",
     )
+    _clear_run_skill(service, created["run_id"])
 
     async def should_not_run(**kwargs):
         raise AssertionError("unsupported plan must not reach execution")

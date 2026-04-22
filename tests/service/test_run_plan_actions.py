@@ -172,6 +172,45 @@ def test_create_run_auto_binds_skill_and_records_selector_audit(tmp_path, monkey
     assert any(relation.relation_type == AuditRelationType.uses_skill for relation in relations)
 
 
+def test_create_run_auto_binds_meituan_for_multi_need_local_life_query(tmp_path):
+    engine = _engine(tmp_path)
+
+    created = engine.create_run_for_task(
+        "请直接使用美团真实数据查询上海静安寺附近适合约会的餐厅团购，返回名称、价格、评分和套餐信息",
+        session_id="session_selector_real_shape",
+    )
+    run_id = created["run"].run_id
+    stored_run = engine.get_run(run_id)
+    assert stored_run is not None
+    assert stored_run.second_level_skill_id == "skills/default/meituan-travel"
+
+    async def fake_execute(
+        *, skill_candidate: SkillCandidate, task_id: str, request: str
+    ):
+        assert skill_candidate.skill_id == "skills/default/meituan-travel"
+        assert task_id == run_id
+        assert "餐厅团购" in request
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": skill_candidate.skill_id},
+            ),
+            _data_result(request),
+        )
+
+    engine._build_execution_bridge = lambda: ApprovedPlanExecutionBridge(  # type: ignore[method-assign]
+        ApprovedPlanExecutor(candidate_executor=fake_execute)
+    )
+
+    approved = engine.apply_plan_action(
+        _request(run_id, created["plan"].plan_id, created["plan"].version, PlanAction.approve)
+    )
+
+    assert approved["run"].state == "completed"
+    assert approved["run"].stage == "complete"
+
+
 @pytest.mark.parametrize(
     "failure_category",
     [

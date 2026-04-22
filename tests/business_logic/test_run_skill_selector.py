@@ -105,6 +105,39 @@ def test_select_skill_returns_single_clear_match_for_meituan_travel():
     assert outcome.candidate_summaries[0].skill_id == "skills/default/meituan-travel"
 
 
+def test_select_skill_allows_one_meituan_skill_to_cover_multiple_local_life_needs():
+    outcome = RunSkillSelectorService.select_for_run(
+        run_goal="上海适合约会的餐厅团购",
+        plan_summary="Use one executable Meituan skill for real local-life lookup",
+        plan_steps=["Query restaurant deals with price, rating, and package details"],
+        normalized_semantics={
+            "goal": "上海适合约会的餐厅团购",
+            "domain": "local_life",
+            "resource_needs": ["food", "product"],
+            "constraints": {"city": "上海"},
+            "missing_info": [],
+        },
+        manifests=[
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Restaurant deals, products, and local leisure skill.",
+            ),
+            _manifest(
+                skill_id="skills/user/weather_forecast_test-skill",
+                platform="weather",
+                category="forecast",
+                description="Weather only.",
+            ),
+        ],
+    )
+
+    assert outcome.selected is True
+    assert outcome.selected_skill_id == "skills/default/meituan-travel"
+    assert outcome.failure_category is None
+
+
 def test_select_skill_returns_no_skill_match_when_no_candidate_scores():
     outcome = RunSkillSelectorService.select_for_run(
         run_goal="整理这份会议纪要并写成周报",
@@ -160,15 +193,15 @@ def test_select_skill_returns_ambiguous_for_tied_executable_candidates():
     assert len(outcome.candidate_summaries) == 2
 
 
-def test_select_skill_returns_unsupported_for_multi_resource_scope():
+def test_select_skill_returns_unsupported_when_no_single_skill_covers_scope():
     outcome = RunSkillSelectorService.select_for_run(
-        run_goal="帮我做上海周末吃喝玩乐全套攻略",
-        plan_summary="Needs dining and leisure together",
+        run_goal="帮我同时查上海天气和附近餐厅团购",
+        plan_summary="Needs forecast and local dining together",
         plan_steps=["Select one skill if possible"],
         normalized_semantics={
-            "goal": "帮我做上海周末吃喝玩乐全套攻略",
-            "domain": "local_life",
-            "resource_needs": ["food", "leisure"],
+            "goal": "帮我同时查上海天气和附近餐厅团购",
+            "domain": "general",
+            "resource_needs": ["food", "forecast"],
             "constraints": {"city": "上海"},
             "missing_info": [],
         },
@@ -178,6 +211,12 @@ def test_select_skill_returns_unsupported_for_multi_resource_scope():
                 platform="meituan",
                 category="food",
                 description="Restaurant and local leisure skill.",
+            ),
+            _manifest(
+                skill_id="skills/user/weather_forecast_test-skill",
+                platform="weather",
+                category="forecast",
+                description="Forecast only.",
             )
         ],
     )
@@ -186,7 +225,7 @@ def test_select_skill_returns_unsupported_for_multi_resource_scope():
     assert outcome.failure_category == (
         SkillSelectionFailureCategory.unsupported_for_execution
     )
-    assert "single executable skill" in outcome.reason_summary
+    assert "covers the current run needs" in outcome.reason_summary
 
 
 def test_select_skill_rejects_inactive_manifest_as_non_executable_match():

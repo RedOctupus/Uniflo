@@ -3,13 +3,16 @@ import json
 from fastapi.testclient import TestClient
 
 from modules.business_logic.models import ExecutionResult
+from modules.business_logic.models.skill_route import SkillSelectionOutcome
 from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
 from modules.orchestration.api.api import app
 from modules.orchestration.api import api as api_module
+from modules.business_logic.services import run_skill_selector as run_skill_selector_module
 from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
 from modules.data_ingest.core.models import Category, DataResult, Platform
-from shared.schemas.run import PlannerFallbackReason
+from shared.schemas.run import PlannerFallbackReason, SkillSelectionFailureCategory
+from shared.schemas.skill_manifest import SkillManifest, SkillStatus
 
 
 def _create_run(client: TestClient, task: str = "Create a backend-first plan"):
@@ -32,6 +35,37 @@ def _set_run_skill(run_id: str, skill_id: str = "skills/default/meituan-travel")
     assert run is not None
     run.second_level_skill_id = skill_id
     api_module.run_engine.store.update_run(run)
+
+
+def _clear_run_skill(run_id: str):
+    run = api_module.run_engine.get_run(run_id)
+    assert run is not None
+    run.second_level_skill_id = None
+    run.shared_context.used_skills = []
+    api_module.run_engine.store.update_run(run)
+
+
+def _manifest(
+    *,
+    skill_id: str,
+    platform: str,
+    category: str,
+    status: SkillStatus = SkillStatus.ACTIVE,
+    description: str = "",
+) -> SkillManifest:
+    return SkillManifest(
+        skill_id=skill_id,
+        name=skill_id.split("/")[-1],
+        platform=platform,
+        category=category,
+        created_at="2026-04-22T00:00:00Z",
+        updated_at="2026-04-22T00:00:00Z",
+        status=status,
+        workflow_compatible=True,
+        description=description,
+        source_ref=skill_id,
+        installed_by="test",
+    )
 
 
 def _data_result(query: str) -> DataResult:
@@ -75,6 +109,90 @@ def test_create_run_with_plan_api_returns_contract_shapes():
     assert data["plan"]["run_id"] == data["run"]["run_id"]
     assert data["plan"]["status"] == "awaiting_confirmation"
     assert data["plan"]["steps"]
+
+
+def test_create_run_api_exposes_selector_success_without_envelope_change(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            )
+        ],
+    )
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "task": "上海按摩推荐",
+            "session_id": "session_api_selector_success",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"ok", "run", "plan"}
+    assert data["run"]["state"] == "awaiting_confirmation"
+    assert data["run"]["stage"] == "confirm"
+    assert any(
+        relation["relation_type"] == "uses_skill"
+        for relation in data["run"]["relation_refs"]
+    )
+
+    events = client.get(f"/api/runs/{data['run']['run_id']}/events")
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "skill.selection_succeeded" in event_types
+    assert "run.skill_bound" in event_types
+
+
+def test_create_run_api_exposes_selector_failure_without_transport_failure(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr(
+        run_skill_selector_module.RunSkillSelectorService,
+        "select_for_run",
+        classmethod(
+            lambda cls, **kwargs: SkillSelectionOutcome(
+                selected=False,
+                failure_category=SkillSelectionFailureCategory.no_skill_match,
+                reason_summary="No local skill matched this request safely.",
+                candidate_summaries=[],
+            )
+        ),
+    )
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "task": "整理本周内部会议纪要",
+            "session_id": "session_api_selector_failure",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"ok", "run", "plan"}
+    assert data["ok"] is True
+    assert data["run"]["state"] == "awaiting_confirmation"
+    assert data["run"]["stage"] == "confirm"
+
+    events = client.get(f"/api/runs/{data['run']['run_id']}/events")
+    failed = [
+        event
+        for event in events.json()["events"]
+        if event["event_type"] == "skill.selection_failed"
+    ][0]
+    assert failed["payload"]["failure_category"] == "no_skill_match"
 
 
 def test_create_run_with_plan_api_uses_llm_planner_when_available(monkeypatch):
@@ -341,6 +459,7 @@ def test_plan_action_api_approve_unsupported_plan_is_additive_failure(monkeypatc
     created = _create_run(client, "Approve unsupported API plan")
     run_id = created["run"]["run_id"]
     plan = created["plan"]
+    _clear_run_skill(run_id)
 
     async def should_not_run(**kwargs):
         raise AssertionError("unsupported plan must not reach execution")
@@ -508,6 +627,105 @@ def test_plan_action_api_replan_returns_new_awaiting_plan():
     assert data["plan"]["supersedes_plan_id"] == plan["plan_id"]
     assert data["plan"]["planner_mode"] == "llm"
     assert data["event"]["event_type"] == "plan.replanned"
+
+
+def test_plan_action_api_replan_keeps_envelope_and_surfaces_selector_failure(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Replan this task through the API")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+
+    monkeypatch.setattr(
+        run_skill_selector_module.RunSkillSelectorService,
+        "select_for_run",
+        classmethod(
+            lambda cls, **kwargs: SkillSelectionOutcome(
+                selected=False,
+                failure_category=SkillSelectionFailureCategory.ambiguous_skill_match,
+                reason_summary="Two local skills matched with similar confidence.",
+                candidate_summaries=[],
+            )
+        ),
+    )
+
+    response = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": plan["plan_id"],
+            "version": plan["version"],
+            "action": "replan",
+            "reason": "Tighten selector behavior",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
+    assert data["run"]["state"] == "awaiting_confirmation"
+    assert data["run"]["stage"] == "confirm"
+    assert data["event"]["event_type"] == "plan.replanned"
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    failed = [
+        event
+        for event in events.json()["events"]
+        if event["event_type"] == "skill.selection_failed"
+    ][-1]
+    assert failed["payload"]["failure_category"] == "ambiguous_skill_match"
+
+
+def test_plan_action_api_approve_reuses_auto_bound_skill_without_manual_mutation(
+    monkeypatch,
+):
+    client = TestClient(app)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            )
+        ],
+    )
+    created = _create_run(client, "上海按摩推荐")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    response = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": plan["plan_id"],
+            "version": plan["version"],
+            "action": "approve",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
+    assert data["run"]["state"] == "completed"
+    assert data["event"]["event_type"] == "plan.approved"
 
 
 def test_plan_action_api_replan_falls_back_with_safe_markers(monkeypatch):
