@@ -46,14 +46,14 @@
 
 ### Tests for User Story 1
 
-- [ ] T006 [P] [US1] Add unit coverage in `tests/business_logic/test_run_skill_selector.py` for selector input shaping, one clear active executable match, and deterministic success-path binding decisions
+- [X] T006 [P] [US1] Add unit coverage in `tests/business_logic/test_run_skill_selector.py` for selector input shaping, one clear active executable match, and deterministic success-path binding decisions
 - [ ] T007 [P] [US1] Extend `tests/service/test_run_plan_actions.py` to verify create-path and replan-path selection hook behavior, `run.second_level_skill_id` writeback, and approve-path reuse by the `003` execution bridge
 
 ### Implementation for User Story 1
 
-- [ ] T008 [P] [US1] Add selector-specific models and result structures in `modules/business_logic/models/skill_route.py` for single-skill selection outcome, candidate summaries, and plan-version-scoped binding results
-- [ ] T009 [P] [US1] Add `modules/business_logic/services/run_skill_selector.py` to build minimum selector input from run goal, plan summary/steps, normalized semantics, and bounded run context, and to query local manifests through `modules/data_ingest/public_api.py`
-- [ ] T010 [US1] Refine `modules/business_logic/services/skill_router.py` so ranking remains bounded, deterministic, and reusable by the new run selector without turning it into a multi-skill orchestrator
+- [X] T008 [P] [US1] Add selector-specific models and result structures in `modules/business_logic/models/skill_route.py` for single-skill selection outcome, candidate summaries, and plan-version-scoped binding results
+- [X] T009 [P] [US1] Add `modules/business_logic/services/run_skill_selector.py` to build minimum selector input from run goal, plan summary/steps, normalized semantics, and bounded run context, and to query local manifests through `modules/data_ingest/public_api.py`
+- [X] T010 [US1] Refine `modules/business_logic/services/skill_router.py` so ranking remains bounded, deterministic, and reusable by the new run selector without turning it into a multi-skill orchestrator
 - [ ] T011 [P] [US1] Add `modules/orchestration/run/skill_selector.py` to own lifecycle timing, bind successful selector results to `run.second_level_skill_id`, and prepare selector outcomes for run-engine integration
 - [ ] T012 [US1] Update `modules/orchestration/run/engine.py` to invoke the selector after initial plan creation and replan completion, keep the run in confirmation, and persist per-plan-version binding outcomes before approval
 - [ ] T013 [US1] Update `modules/business_logic/services/approved_plan_executor.py` only as needed to preserve `run.second_level_skill_id` as the authoritative bridge input and to avoid selector-policy drift into execution logic
@@ -70,12 +70,12 @@
 
 ### Tests for User Story 2
 
-- [ ] T014 [P] [US2] Extend `tests/business_logic/test_run_skill_selector.py` to cover `no_skill_match`, `ambiguous_skill_match`, `unsupported_for_execution`, inactive manifest rejection, and bounded explanation sanitization
+- [X] T014 [P] [US2] Extend `tests/business_logic/test_run_skill_selector.py` to cover `no_skill_match`, `ambiguous_skill_match`, `unsupported_for_execution`, inactive manifest rejection, and bounded explanation sanitization
 - [ ] T015 [P] [US2] Extend `tests/service/test_run_plan_actions.py` to verify unbound selector outcomes on create/replan remain explicit, do not start execution, and do not require manual run mutation on approve
 
 ### Implementation for User Story 2
 
-- [ ] T016 [US2] Extend `modules/business_logic/services/run_skill_selector.py` to classify `no_skill_match`, `ambiguous_skill_match`, and `unsupported_for_execution` as bounded selector outcomes with safe candidate summaries and deterministic tie handling
+- [X] T016 [US2] Extend `modules/business_logic/services/run_skill_selector.py` to classify `no_skill_match`, `ambiguous_skill_match`, and `unsupported_for_execution` as bounded selector outcomes with safe candidate summaries and deterministic tie handling
 - [ ] T017 [US2] Update `modules/orchestration/run/skill_selector.py` to clear or leave unset `run.second_level_skill_id` on unbound outcomes and to emit run-owned selector failure results without changing confirmation semantics
 - [ ] T018 [US2] Update `modules/orchestration/run/engine.py` to persist plan-version-aware failure outcomes across initial plan and replan paths and to keep reject / replan / approve control flow compatible with `001` and `003`
 

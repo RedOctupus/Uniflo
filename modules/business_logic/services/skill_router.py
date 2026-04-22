@@ -35,19 +35,27 @@ class SkillRouterService:
         score = 0.0
         manifest_platform = (manifest.platform or "").lower()
         manifest_category = (manifest.category or "").lower()
+        manifest_text = SkillRouterService._manifest_text(manifest)
+        supported_needs = SkillRouterService._supported_needs(manifest)
 
         domain = planner.domain.lower()
         needs = {n.lower() for n in planner.resource_needs}
 
         if domain == "weather" and manifest_platform == "weather":
             score += 1.0
-        if domain == "travel" and manifest_platform in {"ctrip", "xiaohongshu"}:
+        if domain == "travel" and manifest_platform in {"ctrip", "xiaohongshu", "meituan"}:
             score += 1.0
         if domain == "shopping" and manifest_platform == "taobao":
+            score += 1.0
+        if domain == "local_life" and manifest_platform == "meituan":
             score += 1.0
 
         if manifest_category in needs:
             score += 1.0
+        if supported_needs.intersection(needs):
+            score += 1.0
+        if domain in manifest_text:
+            score += 0.25
         if getattr(manifest, "workflow_compatible", False):
             score += 0.5
         if getattr(manifest, "status", None) is not None and manifest.status.value == "active":
@@ -70,3 +78,41 @@ class SkillRouterService:
             f"candidate={platform}/{category}, status={status}, score={score:.2f}, "
             f"executable={str(executable).lower()}"
         )
+
+    @staticmethod
+    def _manifest_text(manifest: SkillManifest) -> str:
+        return " ".join(
+            part.strip().lower()
+            for part in [
+                manifest.skill_id,
+                manifest.name,
+                manifest.platform,
+                manifest.category,
+                manifest.description,
+            ]
+            if isinstance(part, str) and part.strip()
+        )
+
+    @staticmethod
+    def _supported_needs(manifest: SkillManifest) -> set[str]:
+        supported = {str(manifest.category or "").lower()}
+        manifest_platform = (manifest.platform or "").lower()
+        manifest_text = SkillRouterService._manifest_text(manifest)
+
+        if manifest_platform == "weather":
+            supported.add("forecast")
+        if manifest_platform == "taobao":
+            supported.add("product")
+        if manifest_platform == "xiaohongshu":
+            supported.add("content")
+        if manifest_platform == "ctrip":
+            supported.update({"hotel", "attraction"})
+        if manifest_platform == "meituan" or "meituan-travel" in manifest_text:
+            supported.update(
+                {"hotel", "attraction", "food", "leisure", "shop", "product"}
+            )
+        if "travel" in manifest_text:
+            supported.update({"hotel", "attraction", "content"})
+
+        supported.discard("")
+        return supported
