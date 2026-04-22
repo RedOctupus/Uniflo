@@ -49,6 +49,25 @@ class _FakeLLM:
         )
 
 
+class _CapturingLLM:
+    captured_messages = None
+    captured_system_msgs = None
+
+    def __init__(self, _: str):
+        pass
+
+    async def ask(self, messages, system_msgs=None, stream=False, temperature=None):
+        _CapturingLLM.captured_messages = messages
+        _CapturingLLM.captured_system_msgs = system_msgs
+        return json.dumps(
+            {
+                "summary": "Captured replan payload.",
+                "steps": [{"title": "Inspect payload", "depends_on": []}],
+                "risks": [],
+            }
+        )
+
+
 class _TimeoutLLM:
     def __init__(self, _: str):
         pass
@@ -126,6 +145,37 @@ def test_planner_llm_adapter_returns_raw_json_text():
 
     assert '"summary"' in text
     assert '"steps"' in text
+
+
+def test_planner_llm_adapter_includes_bounded_replan_fields_in_model_payload():
+    planner_input = PlannerInput(
+        task="Plan a three-day Shanghai family trip",
+        normalized_goal="Plan a three-day Shanghai family trip",
+        domain="travel",
+        resource_needs=["content"],
+        constraints={"to_city": "上海", "days": 3},
+        missing_info=[],
+        mode="replan",
+        version=2,
+        replan_reason_summary="Reduce walking and add explicit booking checks.",
+        previous_plan_id="plan_prev",
+        previous_plan_version=1,
+        previous_plan_summary="summary=Initial trip draft | steps=Review requirements; Draft itinerary",
+    )
+    client = PlannerLLMClient(llm_factory=_CapturingLLM)
+
+    client.generate_plan_text(planner_input)
+
+    assert _CapturingLLM.captured_messages is not None
+    payload = json.loads(_CapturingLLM.captured_messages[0]["content"])
+    assert payload["mode"] == "replan"
+    assert payload["replan_reason_summary"] == (
+        "Reduce walking and add explicit booking checks."
+    )
+    assert payload["previous_plan_id"] == "plan_prev"
+    assert payload["previous_plan_version"] == 1
+    assert payload["previous_plan_summary"].startswith("summary=Initial trip draft")
+    assert _CapturingLLM.captured_system_msgs is not None
 
 
 def test_planner_client_prefers_deepseek_chat_when_default_is_reasoner(monkeypatch):

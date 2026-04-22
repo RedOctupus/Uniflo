@@ -3,6 +3,20 @@ from fastapi.testclient import TestClient
 from modules.orchestration.api.api import app
 
 
+def _assert_safe_planner_marker(plan: dict) -> None:
+    if "planner_mode" in plan and plan["planner_mode"] is not None:
+        assert plan["planner_mode"] in {"llm", "rule_fallback"}
+    if "planner_fallback_reason" in plan and plan["planner_fallback_reason"] is not None:
+        assert plan["planner_fallback_reason"] in {
+            "missing_config",
+            "missing_api_key",
+            "model_error",
+            "timeout",
+            "invalid_json",
+            "invalid_plan",
+        }
+
+
 def _create_run(client: TestClient):
     response = client.post(
         "/api/runs",
@@ -47,6 +61,7 @@ def test_chat_run_and_plan_control_shapes_for_future_frontend():
         "confirmation_required",
     ):
         assert field in plan
+    _assert_safe_planner_marker(plan)
 
     action = client.post(
         f"/api/runs/{run['run_id']}/plan/actions",
@@ -84,6 +99,24 @@ def test_timeline_and_audit_shapes_for_future_frontend():
         "payload",
     ):
         assert field in event_items[0]
+
+    plan_event = next(
+        event
+        for event in event_items
+        if event["event_type"] in {"plan.created", "plan.replanned"}
+    )
+    if "planner_mode" in plan_event["payload"]:
+        assert plan_event["payload"]["planner_mode"] in {"llm", "rule_fallback", None}
+    if "planner_fallback_reason" in plan_event["payload"]:
+        assert plan_event["payload"]["planner_fallback_reason"] in {
+            "missing_config",
+            "missing_api_key",
+            "model_error",
+            "timeout",
+            "invalid_json",
+            "invalid_plan",
+            None,
+        }
 
     audit = client.get(f"/api/runs/{run_id}/audit")
     assert audit.status_code == 200

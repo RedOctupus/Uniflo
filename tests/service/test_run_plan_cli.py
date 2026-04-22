@@ -73,7 +73,21 @@ def test_run_plan_cli_create_action_status_plan_events(tmp_path):
 
     plan = _run_cli(tmp_path, "plan", "--run-id", create_data["run_id"])
     assert plan.returncode == 0
-    assert _json(plan.stdout)["plan"]["status"] == "approved"
+    plan_data = _json(plan.stdout)["plan"]
+    assert plan_data["status"] == "approved"
+    assert plan_data["summary"]
+    if "planner_mode" in plan_data:
+        assert plan_data["planner_mode"] in {"llm", "rule_fallback", None}
+    if "planner_fallback_reason" in plan_data:
+        assert plan_data["planner_fallback_reason"] in {
+            "missing_config",
+            "missing_api_key",
+            "model_error",
+            "timeout",
+            "invalid_json",
+            "invalid_plan",
+            None,
+        }
 
     events = _run_cli(tmp_path, "events", "--run-id", create_data["run_id"])
     assert events.returncode == 0
@@ -109,3 +123,23 @@ def test_run_plan_cli_returns_nonzero_json_errors(tmp_path):
     assert stale_data["ok"] is False
     assert stale_data["error_type"] == "ValueError"
     assert "stale plan version" in stale_data["error"]
+
+
+def test_run_plan_cli_create_output_shape_remains_stable_if_plan_has_source_metadata(tmp_path):
+    created = _run_cli(
+        tmp_path,
+        "create",
+        "--task",
+        "Create a CLI compatibility verification plan",
+    )
+
+    assert created.returncode == 0
+    data = _json(created.stdout)
+    assert set(data) == {
+        "ok",
+        "plan_id",
+        "plan_version",
+        "run_id",
+        "run_stage",
+        "run_state",
+    }

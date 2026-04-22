@@ -401,6 +401,10 @@ class PlannerLLMClient:
                         "missing_info": planner_input.missing_info,
                         "mode": planner_input.mode,
                         "version": planner_input.version,
+                        "replan_reason_summary": planner_input.replan_reason_summary,
+                        "previous_plan_id": planner_input.previous_plan_id,
+                        "previous_plan_version": planner_input.previous_plan_version,
+                        "previous_plan_summary": planner_input.previous_plan_summary,
                         "limits": {
                             "max_steps": 6,
                             "max_summary_chars": 240,
