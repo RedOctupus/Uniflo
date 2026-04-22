@@ -4,15 +4,18 @@ import pytest
 
 from modules.audit_trace.store.run_store import RunStore
 from modules.business_logic.models import ExecutionResult, SkillCandidate
+from modules.business_logic.models.skill_route import SkillSelectionOutcome
 from modules.business_logic.services.approved_plan_executor import (
     ApprovedPlanExecutionResult,
     ApprovedPlanExecutor,
 )
+from modules.business_logic.services import run_skill_selector as run_skill_selector_module
 from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
 from modules.data_ingest.core.models import Category, DataResult, Platform
 from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.run import (
+    AuditRelationType,
     ExecutionBridgeFailureCategory,
     PlanAction,
     PlanActionRequest,
@@ -20,7 +23,9 @@ from shared.schemas.run import (
     PlanStep,
     PlanStatus,
     RunEventType,
+    SkillSelectionFailureCategory,
 )
+from shared.schemas.skill_manifest import SkillManifest, SkillStatus
 
 
 def _engine(tmp_path):
@@ -68,6 +73,29 @@ def _data_result(query: str) -> DataResult:
     )
 
 
+def _manifest(
+    *,
+    skill_id: str,
+    platform: str,
+    category: str,
+    status: SkillStatus = SkillStatus.ACTIVE,
+    description: str = "",
+) -> SkillManifest:
+    return SkillManifest(
+        skill_id=skill_id,
+        name=skill_id.split("/")[-1],
+        platform=platform,
+        category=category,
+        created_at="2026-04-22T00:00:00Z",
+        updated_at="2026-04-22T00:00:00Z",
+        status=status,
+        workflow_compatible=True,
+        description=description,
+        source_ref=skill_id,
+        installed_by="test",
+    )
+
+
 def test_approve_marks_plan_and_hands_run_to_execution(tmp_path):
     engine = _engine(tmp_path)
     run, plan = _create_run_and_plan(engine)
@@ -91,6 +119,106 @@ def test_approve_marks_plan_and_hands_run_to_execution(tmp_path):
     event_types = [event["event_type"] for event in events]
     assert RunEventType.plan_action_requested.value in event_types
     assert RunEventType.plan_approved.value in event_types
+
+
+def test_create_run_auto_binds_skill_and_records_selector_audit(tmp_path, monkeypatch):
+    engine = _engine(tmp_path)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            ),
+            _manifest(
+                skill_id="skills/user/weather_forecast_test-skill",
+                platform="weather",
+                category="forecast",
+                description="Weather only.",
+            ),
+        ],
+    )
+
+    result = engine.create_run_for_task(
+        "上海按摩推荐",
+        session_id="session_selector_success",
+    )
+
+    stored_run = engine.get_run(result["run"].run_id)
+    assert stored_run is not None
+    assert stored_run.second_level_skill_id == "skills/default/meituan-travel"
+    assert result["run"].state == "awaiting_confirmation"
+    assert result["run"].stage == "confirm"
+    assert result["plan"].status == PlanStatus.awaiting_confirmation
+
+    events = engine.get_run_events(stored_run.run_id)
+    event_types = [event["event_type"] for event in events]
+    assert RunEventType.skill_selection_succeeded.value in event_types
+    assert RunEventType.run_skill_bound.value in event_types
+
+    selection_event = [
+        event
+        for event in events
+        if event["event_type"] == RunEventType.skill_selection_succeeded.value
+    ][0]
+    assert selection_event["payload"]["selected_skill_id"] == (
+        "skills/default/meituan-travel"
+    )
+
+    relations = engine.store.list_audit_relation_refs(stored_run.run_id)
+    assert any(relation.relation_type == AuditRelationType.uses_skill for relation in relations)
+
+
+@pytest.mark.parametrize(
+    "failure_category",
+    [
+        SkillSelectionFailureCategory.no_skill_match,
+        SkillSelectionFailureCategory.ambiguous_skill_match,
+        SkillSelectionFailureCategory.unsupported_for_execution,
+    ],
+)
+def test_create_run_records_selector_failure_categories_auditably(
+    tmp_path, monkeypatch, failure_category
+):
+    engine = _engine(tmp_path)
+
+    monkeypatch.setattr(
+        run_skill_selector_module.RunSkillSelectorService,
+        "select_for_run",
+        classmethod(
+            lambda cls, **kwargs: SkillSelectionOutcome(
+                selected=False,
+                failure_category=failure_category,
+                reason_summary=f"{failure_category.value} recorded safely.",
+                candidate_summaries=[],
+            )
+        ),
+    )
+
+    result = engine.create_run_for_task(
+        "Prepare a backend-first plan action test",
+        session_id="session_selector_failure",
+    )
+
+    stored_run = engine.get_run(result["run"].run_id)
+    assert stored_run is not None
+    assert stored_run.second_level_skill_id is None
+    assert result["run"].state == "awaiting_confirmation"
+    assert result["run"].stage == "confirm"
+
+    failed_events = [
+        event
+        for event in engine.get_run_events(stored_run.run_id)
+        if event["event_type"] == RunEventType.skill_selection_failed.value
+    ]
+    assert len(failed_events) == 1
+    assert failed_events[0]["payload"]["failure_category"] == failure_category.value
+    assert engine.store.list_audit_relation_refs(stored_run.run_id)[0].relation_type == (
+        AuditRelationType.has_plan
+    )
 
 
 @pytest.mark.parametrize(
@@ -170,6 +298,126 @@ def test_approved_bridge_supports_minimal_execution_start(tmp_path):
         "platform": "meituan",
         "category": "hotel",
     }
+
+
+def test_approve_reuses_auto_bound_skill_without_manual_run_mutation(
+    tmp_path, monkeypatch
+):
+    engine = _engine(tmp_path)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            )
+        ],
+    )
+    created = engine.create_run_for_task(
+        "上海按摩推荐",
+        session_id="session_auto_binding",
+    )
+    run_id = created["run"].run_id
+    stored_run = engine.get_run(run_id)
+    assert stored_run is not None
+    assert stored_run.second_level_skill_id == "skills/default/meituan-travel"
+
+    async def fake_execute(*, skill_candidate: SkillCandidate, task_id: str, request: str):
+        assert skill_candidate.skill_id == "skills/default/meituan-travel"
+        assert task_id == run_id
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": skill_candidate.skill_id},
+            ),
+            _data_result(request),
+        )
+
+    engine._build_execution_bridge = lambda: ApprovedPlanExecutionBridge(  # type: ignore[method-assign]
+        ApprovedPlanExecutor(candidate_executor=fake_execute)
+    )
+
+    result = engine.apply_plan_action(
+        _request(run_id, created["plan"].plan_id, created["plan"].version, PlanAction.approve)
+    )
+
+    assert result["run"].state == "completed"
+    assert result["run"].stage == "complete"
+
+
+def test_replan_clears_previous_binding_when_new_selection_fails(tmp_path, monkeypatch):
+    engine = _engine(tmp_path)
+    monkeypatch.setattr(
+        run_skill_selector_module,
+        "list_skill_manifests",
+        lambda **filters: [
+            _manifest(
+                skill_id="skills/default/meituan-travel",
+                platform="meituan",
+                category="food",
+                description="Local travel and leisure skill.",
+            )
+        ],
+    )
+    created = engine.create_run_for_task(
+        "上海按摩推荐",
+        session_id="session_replan_binding",
+    )
+    run_id = created["run"].run_id
+    stored_run = engine.get_run(run_id)
+    assert stored_run is not None
+    assert stored_run.second_level_skill_id == "skills/default/meituan-travel"
+
+    monkeypatch.setattr(
+        run_skill_selector_module.RunSkillSelectorService,
+        "select_for_run",
+        classmethod(
+            lambda cls, **kwargs: SkillSelectionOutcome(
+                selected=False,
+                failure_category=SkillSelectionFailureCategory.unsupported_for_execution,
+                reason_summary="Current plan now needs more than one skill.",
+                candidate_summaries=[],
+            )
+        ),
+    )
+
+    result = engine.apply_plan_action(
+        _request(
+            run_id,
+            created["plan"].plan_id,
+            created["plan"].version,
+            PlanAction.replan,
+            reason="Expand into a larger multi-part request",
+        )
+    )
+
+    latest_run = engine.get_run(run_id)
+    assert latest_run is not None
+    assert latest_run.second_level_skill_id is None
+    assert result["run"].state == "awaiting_confirmation"
+    assert result["run"].stage == "confirm"
+
+    events = engine.get_run_events(run_id)
+    failed_events = [
+        event
+        for event in events
+        if event["event_type"] == RunEventType.skill_selection_failed.value
+    ]
+    cleared_events = [
+        event
+        for event in events
+        if event["event_type"] == RunEventType.run_skill_binding_cleared.value
+    ]
+    assert failed_events[-1]["payload"]["failure_category"] == (
+        SkillSelectionFailureCategory.unsupported_for_execution.value
+    )
+    assert cleared_events[-1]["payload"]["previous_skill_id"] == (
+        "skills/default/meituan-travel"
+    )
 
 
 def test_approved_bridge_returns_bridge_unavailable_without_adapter(tmp_path):

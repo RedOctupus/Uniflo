@@ -11,6 +11,7 @@ from modules.business_logic.services.approved_plan_executor import (
 from modules.business_logic.services.executor import ExecutorService
 from modules.business_logic.services.planner import PlannerService
 from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
+from modules.orchestration.run.skill_selector import RunLifecycleSkillSelector
 from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
@@ -279,6 +280,11 @@ class RunEngine:
 
         run = self._transition_run(
             run, RunState.waiting_input, RunStage.plan_build, session_id=session_id
+        )
+        run = self._apply_selection_hook(
+            run=run,
+            plan=plan,
+            session_id=session_id,
         )
         return {
             "run": self.to_contract_run(
@@ -559,6 +565,8 @@ class RunEngine:
                     ),
                 },
             )
+            run = self._apply_selection_hook(run=run, plan=new_plan)
+            contract_run = self.to_contract_run(run)
             return {
                 "run": contract_run,
                 "plan": new_plan,
@@ -574,6 +582,26 @@ class RunEngine:
         return ApprovedPlanExecutionBridge(
             ApprovedPlanExecutor(executor_service=executor_service)
         )
+
+    def _build_run_skill_selector(self) -> RunLifecycleSkillSelector:
+        return RunLifecycleSkillSelector(
+            store=self.store,
+            event_emitter=self._append_event,
+        )
+
+    def _apply_selection_hook(
+        self,
+        *,
+        run: Run,
+        plan: Plan,
+        session_id: Optional[str] = None,
+    ) -> Run:
+        self._build_run_skill_selector().apply(
+            run=run,
+            plan=plan,
+            session_id=session_id,
+        )
+        return self.store.get_run(run.run_id) or run
 
     def _emit_execution_lifecycle_events(
         self, *, run: Run, bridge_result: ApprovedPlanExecutionResult
