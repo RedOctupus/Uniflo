@@ -3,12 +3,21 @@ import json
 import pytest
 
 from modules.audit_trace.store.run_store import RunStore
+from modules.business_logic.models import ExecutionResult, SkillCandidate
+from modules.business_logic.services.approved_plan_executor import (
+    ApprovedPlanExecutionResult,
+    ApprovedPlanExecutor,
+)
 from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
+from modules.data_ingest.core.models import Category, DataResult, Platform
+from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.run import (
+    ExecutionBridgeFailureCategory,
     PlanAction,
     PlanActionRequest,
     PlannerFallbackReason,
+    PlanStep,
     PlanStatus,
     RunEventType,
 )
@@ -36,9 +45,38 @@ def _request(run_id: str, plan_id: str, version: int, action: PlanAction, reason
     )
 
 
+def _approved_context(engine: RunEngine):
+    run, plan = _create_run_and_plan(engine)
+    engine.store.update_plan_status(plan.plan_id, PlanStatus.approved)
+    approved_plan = engine.store.get_plan(plan.plan_id)
+    assert approved_plan is not None
+    return engine.get_run(run.run_id), approved_plan
+
+
+def _data_result(query: str) -> DataResult:
+    return DataResult(
+        batch_id="batch_1",
+        query=query,
+        platform=Platform.MEITUAN,
+        category=Category.HOTEL,
+        fetched_at="2026-04-22T00:00:00Z",
+        ttl_seconds=1800,
+        is_cached=False,
+        total=0,
+        records=[],
+        errors=[],
+    )
+
+
 def test_approve_marks_plan_and_hands_run_to_execution(tmp_path):
     engine = _engine(tmp_path)
     run, plan = _create_run_and_plan(engine)
+
+    class SuccessBridge:
+        def start(self, *, run, plan):
+            return ApprovedPlanExecutionResult(started=True, completed=False)
+
+    engine._build_execution_bridge = lambda: SuccessBridge()  # type: ignore[method-assign]
 
     result = engine.apply_plan_action(
         _request(run.run_id, plan.plan_id, plan.version, PlanAction.approve)
@@ -53,6 +91,151 @@ def test_approve_marks_plan_and_hands_run_to_execution(tmp_path):
     event_types = [event["event_type"] for event in events]
     assert RunEventType.plan_action_requested.value in event_types
     assert RunEventType.plan_approved.value in event_types
+
+
+@pytest.mark.parametrize(
+    ("failure_category", "started"),
+    [
+        (ExecutionBridgeFailureCategory.bridge_unavailable, False),
+        (ExecutionBridgeFailureCategory.unsupported_plan, False),
+        (ExecutionBridgeFailureCategory.runtime_failure, True),
+    ],
+)
+def test_approve_routes_bridge_failures_to_explicit_failed_terminal_state(
+    tmp_path, failure_category, started
+):
+    engine = _engine(tmp_path)
+    run, plan = _create_run_and_plan(engine)
+
+    class FailingBridge:
+        def start(self, *, run, plan):
+            return ApprovedPlanExecutionResult(
+                started=started,
+                completed=False,
+                failure_category=failure_category,
+                failure_summary="Bridge failed safely.",
+            )
+
+    engine._build_execution_bridge = lambda: FailingBridge()  # type: ignore[method-assign]
+
+    result = engine.apply_plan_action(
+        _request(run.run_id, plan.plan_id, plan.version, PlanAction.approve)
+    )
+
+    assert result["plan"].status == PlanStatus.approved
+    assert result["run"].state == "failed"
+    assert result["run"].stage == "complete"
+    failed_events = [
+        event
+        for event in engine.get_run_events(run.run_id)
+        if event["event_type"] == RunEventType.run_failed.value
+    ]
+    assert len(failed_events) == 1
+    assert failed_events[0]["payload"]["failure_category"] == failure_category.value
+
+
+def test_approved_bridge_supports_minimal_execution_start(tmp_path):
+    engine = _engine(tmp_path)
+    run, approved_plan = _approved_context(engine)
+
+    async def fake_execute(*, skill_candidate: SkillCandidate, task_id: str, request: str):
+        assert skill_candidate.skill_id == "skills/default/meituan-travel"
+        assert task_id == run.run_id
+        assert run.goal in request
+        assert approved_plan.summary in request
+        assert approved_plan.steps[0].title in request
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": skill_candidate.skill_id},
+            ),
+            _data_result(request),
+        )
+
+    run.second_level_skill_id = "skills/default/meituan-travel"
+    bridge = ApprovedPlanExecutionBridge(
+        ApprovedPlanExecutor(candidate_executor=fake_execute)
+    )
+
+    result = bridge.start(run=run, plan=approved_plan)
+
+    assert result.started is True
+    assert result.completed is True
+    assert result.failure_category is None
+    assert result.step_results[0].plan_step_id == approved_plan.steps[0].step_id
+    assert result.result_summary == {
+        "skill_id": "skills/default/meituan-travel",
+        "record_count": 0,
+        "platform": "meituan",
+        "category": "hotel",
+    }
+
+
+def test_approved_bridge_returns_bridge_unavailable_without_adapter(tmp_path):
+    engine = _engine(tmp_path)
+    run, approved_plan = _approved_context(engine)
+    run.second_level_skill_id = "skills/default/meituan-travel"
+
+    result = ApprovedPlanExecutionBridge().start(run=run, plan=approved_plan)
+
+    assert result.started is False
+    assert result.completed is False
+    assert (
+        result.failure_category
+        == ExecutionBridgeFailureCategory.bridge_unavailable
+    )
+
+
+def test_approved_bridge_returns_unsupported_plan_for_unmapped_context(tmp_path):
+    engine = _engine(tmp_path)
+    run, approved_plan = _approved_context(engine)
+    run.second_level_skill_id = None
+    run.shared_context.used_skills = []
+    approved_plan.steps.append(PlanStep(step_id="step_2", title="Another step"))
+
+    async def should_not_run(**kwargs):
+        raise AssertionError("unsupported plans must not reach execution")
+
+    bridge = ApprovedPlanExecutionBridge(
+        ApprovedPlanExecutor(candidate_executor=should_not_run)
+    )
+
+    result = bridge.start(run=run, plan=approved_plan)
+
+    assert result.started is False
+    assert result.completed is False
+    assert result.failure_category == ExecutionBridgeFailureCategory.unsupported_plan
+
+
+def test_approved_bridge_returns_runtime_failure_for_executor_error(tmp_path):
+    engine = _engine(tmp_path)
+    run, approved_plan = _approved_context(engine)
+    run.second_level_skill_id = "skills/default/meituan-travel"
+
+    async def failing_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=False,
+                error_code="SKILL_EXECUTION_FAILED",
+                summary="internal runtime blew up with /Users/secret/sk-123456789",
+                payload={"exception": "private runtime detail"},
+            ),
+            None,
+        )
+
+    bridge = ApprovedPlanExecutionBridge(
+        ApprovedPlanExecutor(candidate_executor=failing_execute)
+    )
+
+    result = bridge.start(run=run, plan=approved_plan)
+
+    assert result.started is True
+    assert result.completed is False
+    assert result.failure_category == ExecutionBridgeFailureCategory.runtime_failure
+    assert "/Users/" not in (result.failure_summary or "")
+    assert "sk-123456789" not in (result.failure_summary or "")
+    assert result.failure_summary is not None
 
 
 def test_reject_marks_plan_cancelled_run_and_records_reason_summary(tmp_path):

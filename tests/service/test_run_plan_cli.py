@@ -1,36 +1,57 @@
 import json
-import subprocess
-import sys
-from pathlib import Path
 
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CLI = REPO_ROOT / "apps" / "workflow_cli" / "main.py"
-
-
-def _run_cli(tmp_path, *args):
-    return subprocess.run(
-        [
-            sys.executable,
-            str(CLI),
-            "run-plan",
-            "--db-path",
-            str(tmp_path / "run_plan_cli.db"),
-            *args,
-        ],
-        cwd=REPO_ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-
+from modules.business_logic.models import ExecutionResult
+from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
+from modules.business_logic.services.planner_llm import PlannerLLMClient
+from modules.data_ingest.core.models import Category, DataResult, Platform
+from modules.orchestration.api.run_service import RunPlanCliService, run_plan_cli
+from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 
 def _json(stdout: str):
     return json.loads(stdout.strip())
 
 
-def test_run_plan_cli_create_action_status_plan_events(tmp_path):
-    created = _run_cli(
+def _service(tmp_path) -> RunPlanCliService:
+    return RunPlanCliService(db_path=str(tmp_path / "run_plan_cli.db"))
+
+
+def _set_run_skill(service: RunPlanCliService, run_id: str, skill_id: str = "skills/default/meituan-travel"):
+    run = service.engine.get_run(run_id)
+    assert run is not None
+    run.second_level_skill_id = skill_id
+    service.engine.store.update_run(run)
+
+
+def _data_result(query: str) -> DataResult:
+    return DataResult(
+        batch_id="batch_cli",
+        query=query,
+        platform=Platform.MEITUAN,
+        category=Category.HOTEL,
+        fetched_at="2026-04-22T00:00:00Z",
+        ttl_seconds=1800,
+        is_cached=False,
+        total=0,
+        records=[],
+        errors=[],
+    )
+
+
+def _use_rule_fallback(monkeypatch):
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", lambda self, planner_input: "not-json")
+
+
+def _run_cli(monkeypatch, capsys, tmp_path, *args):
+    _use_rule_fallback(monkeypatch)
+    code = run_plan_cli(["--db-path", str(tmp_path / "run_plan_cli.db"), *args])
+    captured = capsys.readouterr()
+    return code, _json(captured.out)
+
+
+def test_run_plan_cli_create_action_status_plan_events(tmp_path, monkeypatch, capsys):
+    create_code, create_data = _run_cli(
+        monkeypatch,
+        capsys,
         tmp_path,
         "create",
         "--task",
@@ -38,8 +59,7 @@ def test_run_plan_cli_create_action_status_plan_events(tmp_path):
         "--session-id",
         "session_cli",
     )
-    assert created.returncode == 0
-    create_data = _json(created.stdout)
+    assert create_code == 0
     assert create_data["ok"] is True
     assert create_data["run_id"].startswith("run_")
     assert create_data["plan_id"].startswith("plan_")
@@ -47,7 +67,9 @@ def test_run_plan_cli_create_action_status_plan_events(tmp_path):
     assert create_data["run_state"] == "awaiting_confirmation"
     assert create_data["run_stage"] == "confirm"
 
-    approved = _run_cli(
+    approve_code, approve_data = _run_cli(
+        monkeypatch,
+        capsys,
         tmp_path,
         "action",
         "--run-id",
@@ -59,21 +81,24 @@ def test_run_plan_cli_create_action_status_plan_events(tmp_path):
         "--action",
         "approve",
     )
-    assert approved.returncode == 0
-    approve_data = _json(approved.stdout)
+    assert approve_code == 0
     assert approve_data["ok"] is True
     assert approve_data["plan_status"] == "approved"
-    assert approve_data["run_state"] == "running"
-    assert approve_data["run_stage"] == "execute"
+    assert approve_data["run_state"] == "failed"
+    assert approve_data["run_stage"] == "complete"
     assert approve_data["event_seq"] > 0
 
-    status = _run_cli(tmp_path, "status", "--run-id", create_data["run_id"])
-    assert status.returncode == 0
-    assert _json(status.stdout)["run"]["state"] == "running"
+    status_code, status_data = _run_cli(
+        monkeypatch, capsys, tmp_path, "status", "--run-id", create_data["run_id"]
+    )
+    assert status_code == 0
+    assert status_data["run"]["state"] == "failed"
 
-    plan = _run_cli(tmp_path, "plan", "--run-id", create_data["run_id"])
-    assert plan.returncode == 0
-    plan_data = _json(plan.stdout)["plan"]
+    plan_code, plan_payload = _run_cli(
+        monkeypatch, capsys, tmp_path, "plan", "--run-id", create_data["run_id"]
+    )
+    assert plan_code == 0
+    plan_data = plan_payload["plan"]
     assert plan_data["status"] == "approved"
     assert plan_data["summary"]
     if "planner_mode" in plan_data:
@@ -89,24 +114,185 @@ def test_run_plan_cli_create_action_status_plan_events(tmp_path):
             None,
         }
 
-    events = _run_cli(tmp_path, "events", "--run-id", create_data["run_id"])
-    assert events.returncode == 0
-    event_data = _json(events.stdout)["events"]
+    events_code, events_payload = _run_cli(
+        monkeypatch, capsys, tmp_path, "events", "--run-id", create_data["run_id"]
+    )
+    assert events_code == 0
+    event_data = events_payload["events"]
     seqs = [event["seq"] for event in event_data]
     assert seqs == sorted(seqs)
     assert "plan.approved" in [event["event_type"] for event in event_data]
+    failed = [event for event in event_data if event["event_type"] == "run.failed"][0]
+    assert failed["payload"]["failure_category"] == "unsupported_plan"
 
 
-def test_run_plan_cli_returns_nonzero_json_errors(tmp_path):
-    missing = _run_cli(tmp_path, "status", "--run-id", "run_missing")
-    assert missing.returncode != 0
-    missing_data = _json(missing.stdout)
+def test_run_plan_cli_service_approve_success_keeps_existing_surface(monkeypatch, tmp_path):
+    _use_rule_fallback(monkeypatch)
+    service = _service(tmp_path)
+    created = service.create(
+        task="Create a CLI success bridge case",
+        session_id="session_cli_success",
+        source="chat",
+    )
+    _set_run_skill(service, created["run_id"])
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(service.engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    approved = service.action(
+        run_id=created["run_id"],
+        plan_id=created["plan_id"],
+        version=created["plan_version"],
+        action="approve",
+    )
+
+    assert set(approved) == {
+        "ok",
+        "run_id",
+        "plan_id",
+        "plan_version",
+        "plan_status",
+        "run_state",
+        "run_stage",
+        "event_seq",
+        "event_type",
+    }
+    assert approved["ok"] is True
+    assert approved["plan_status"] == "approved"
+    assert approved["run_state"] == "completed"
+    assert approved["run_stage"] == "complete"
+    assert approved["event_type"] == "plan.approved"
+
+    status = service.status(run_id=created["run_id"])
+    assert status["ok"] is True
+    assert status["run"].state == "completed"
+
+    events = service.events(run_id=created["run_id"])
+    event_types = [event["event_type"] for event in events["events"]]
+    assert "execution.started" in event_types
+    assert "execution.step_completed" in event_types
+    assert "run.completed" in event_types
+
+
+def test_run_plan_cli_service_unsupported_plan_surfaces_as_run_failure(monkeypatch, tmp_path):
+    _use_rule_fallback(monkeypatch)
+    service = _service(tmp_path)
+    created = service.create(
+        task="Create a CLI unsupported bridge case",
+        session_id="session_cli_unsupported",
+        source="chat",
+    )
+
+    async def should_not_run(**kwargs):
+        raise AssertionError("unsupported plan must not reach execution")
+
+    monkeypatch.setattr(
+        type(service.engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=should_not_run)
+        ),
+    )
+
+    approved = service.action(
+        run_id=created["run_id"],
+        plan_id=created["plan_id"],
+        version=created["plan_version"],
+        action="approve",
+    )
+
+    assert approved["ok"] is True
+    assert approved["run_state"] == "failed"
+    assert approved["run_stage"] == "complete"
+
+    status = service.status(run_id=created["run_id"])
+    assert status["run"].state == "failed"
+
+    events = service.events(run_id=created["run_id"])
+    failed = [event for event in events["events"] if event["event_type"] == "run.failed"][0]
+    assert failed["payload"]["failure_category"] == "unsupported_plan"
+    assert "execution.started" not in [event["event_type"] for event in events["events"]]
+
+
+def test_run_plan_cli_service_runtime_failure_stays_in_existing_transport(monkeypatch, tmp_path):
+    _use_rule_fallback(monkeypatch)
+    service = _service(tmp_path)
+    created = service.create(
+        task="Create a CLI runtime failure case",
+        session_id="session_cli_runtime_failure",
+        source="chat",
+    )
+    _set_run_skill(service, created["run_id"])
+
+    async def fake_runtime_failure(**kwargs):
+        return (
+            ExecutionResult(
+                success=False,
+                error_code="SKILL_EXECUTION_FAILED",
+                summary="runtime failed with /Users/private/sk-secret-token",
+                payload={"secret": "hidden"},
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        type(service.engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_runtime_failure)
+        ),
+    )
+
+    approved = service.action(
+        run_id=created["run_id"],
+        plan_id=created["plan_id"],
+        version=created["plan_version"],
+        action="approve",
+    )
+
+    assert approved["ok"] is True
+    assert approved["run_state"] == "failed"
+    assert approved["run_stage"] == "complete"
+    assert approved["event_type"] == "plan.approved"
+
+    events = service.events(run_id=created["run_id"])
+    event_types = [event["event_type"] for event in events["events"]]
+    assert "execution.started" in event_types
+    assert "execution.step_failed" in event_types
+    failed = [event for event in events["events"] if event["event_type"] == "run.failed"][0]
+    assert failed["payload"]["failure_category"] == "runtime_failure"
+
+
+def test_run_plan_cli_returns_nonzero_json_errors(tmp_path, monkeypatch, capsys):
+    missing_code, missing_data = _run_cli(
+        monkeypatch, capsys, tmp_path, "status", "--run-id", "run_missing"
+    )
+    assert missing_code != 0
     assert missing_data["ok"] is False
     assert missing_data["error_type"] == "LookupError"
 
-    created = _run_cli(tmp_path, "create", "--task", "Create stale plan case")
-    create_data = _json(created.stdout)
-    stale = _run_cli(
+    create_code, create_data = _run_cli(
+        monkeypatch, capsys, tmp_path, "create", "--task", "Create stale plan case"
+    )
+    assert create_code == 0
+    stale_code, stale_data = _run_cli(
+        monkeypatch,
+        capsys,
         tmp_path,
         "action",
         "--run-id",
@@ -118,23 +304,25 @@ def test_run_plan_cli_returns_nonzero_json_errors(tmp_path):
         "--action",
         "approve",
     )
-    assert stale.returncode != 0
-    stale_data = _json(stale.stdout)
+    assert stale_code != 0
     assert stale_data["ok"] is False
     assert stale_data["error_type"] == "ValueError"
     assert "stale plan version" in stale_data["error"]
 
 
-def test_run_plan_cli_create_output_shape_remains_stable_if_plan_has_source_metadata(tmp_path):
-    created = _run_cli(
+def test_run_plan_cli_create_output_shape_remains_stable_if_plan_has_source_metadata(
+    tmp_path, monkeypatch, capsys
+):
+    create_code, data = _run_cli(
+        monkeypatch,
+        capsys,
         tmp_path,
         "create",
         "--task",
         "Create a CLI compatibility verification plan",
     )
 
-    assert created.returncode == 0
-    data = _json(created.stdout)
+    assert create_code == 0
     assert set(data) == {
         "ok",
         "plan_id",

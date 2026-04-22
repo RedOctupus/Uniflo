@@ -1,8 +1,14 @@
-from fastapi.testclient import TestClient
 import json
 
+from fastapi.testclient import TestClient
+
+from modules.business_logic.models import ExecutionResult
+from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
 from modules.orchestration.api.api import app
+from modules.orchestration.api import api as api_module
+from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
+from modules.data_ingest.core.models import Category, DataResult, Platform
 from shared.schemas.run import PlannerFallbackReason
 
 
@@ -19,6 +25,28 @@ def _create_run(client: TestClient, task: str = "Create a backend-first plan"):
     )
     assert response.status_code == 200
     return response.json()
+
+
+def _set_run_skill(run_id: str, skill_id: str = "skills/default/meituan-travel"):
+    run = api_module.run_engine.get_run(run_id)
+    assert run is not None
+    run.second_level_skill_id = skill_id
+    api_module.run_engine.store.update_run(run)
+
+
+def _data_result(query: str) -> DataResult:
+    return DataResult(
+        batch_id="batch_api",
+        query=query,
+        platform=Platform.MEITUAN,
+        category=Category.HOTEL,
+        fetched_at="2026-04-22T00:00:00Z",
+        ttl_seconds=1800,
+        is_cached=False,
+        total=0,
+        records=[],
+        errors=[],
+    )
 
 
 def test_create_run_with_plan_api_returns_contract_shapes():
@@ -99,6 +127,55 @@ def test_create_run_with_plan_api_uses_llm_planner_when_available(monkeypatch):
     assert data["plan"]["steps"][1]["depends_on"] == ["step_1"]
 
 
+def test_create_run_with_plan_api_accepts_risk_objects_without_fallback(monkeypatch):
+    client = TestClient(app)
+
+    def fake_generate_plan_text(self, planner_input):
+        return json.dumps(
+            {
+                "summary": "Task-specific date-night dining plan",
+                "steps": [
+                    {
+                        "title": "Clarify dining intent",
+                        "description": "Pin down the city area and date-night style.",
+                        "depends_on": [],
+                    },
+                    {
+                        "title": "Collect meituan restaurant deals",
+                        "description": "Gather recent dinner group-buy options.",
+                        "depends_on": ["1"],
+                    },
+                ],
+                "risks": [
+                    {
+                        "risk": "套餐库存变化较快",
+                        "mitigation": "下单前再次核对",
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(PlannerLLMClient, "generate_plan_text", fake_generate_plan_text)
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "task": "帮我查上海适合约会的餐厅团购",
+            "session_id": "session_api_risk_object",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["plan"]["planner_mode"] == "llm"
+    assert data["plan"]["planner_fallback_reason"] is None
+    assert data["plan"]["risks"] == ["套餐库存变化较快"]
+
+
 def test_create_run_with_plan_api_falls_back_when_model_output_is_invalid(monkeypatch):
     client = TestClient(app)
 
@@ -165,11 +242,30 @@ def test_create_run_with_plan_api_rejects_empty_task():
     assert response.status_code == 400
 
 
-def test_plan_action_api_approve_returns_action_event_summary():
+def test_plan_action_api_approve_success_keeps_response_envelope(monkeypatch):
     client = TestClient(app)
     created = _create_run(client, "Approve this plan through the API")
     run_id = created["run"]["run_id"]
     plan = created["plan"]
+    _set_run_skill(run_id)
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
 
     response = client.post(
         f"/api/runs/{run_id}/plan/actions",
@@ -182,14 +278,156 @@ def test_plan_action_api_approve_returns_action_event_summary():
 
     assert response.status_code == 200
     data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
     assert data["ok"] is True
-    assert data["run"]["state"] == "running"
-    assert data["run"]["stage"] == "execute"
+    assert data["run"]["state"] == "completed"
+    assert data["run"]["stage"] == "complete"
     assert data["plan"]["status"] == "approved"
     assert data["event"]["event_id"].startswith("evt_")
     assert data["event"]["event_type"] == "plan.approved"
     assert data["event"]["seq"] > 0
     assert data["event"]["visibility"] == "audit"
+
+    status = client.get(f"/api/runs/{run_id}")
+    assert status.status_code == 200
+    assert status.json()["run"]["state"] == "completed"
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    assert events.status_code == 200
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "execution.started" in event_types
+    assert "execution.step_completed" in event_types
+    assert "run.completed" in event_types
+
+
+def test_plan_action_api_approve_bridge_unavailable_is_additive_failure(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Approve this plan through the API without bridge")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(),
+    )
+
+    response = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": plan["plan_id"],
+            "version": plan["version"],
+            "action": "approve",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
+    assert data["ok"] is True
+    assert data["plan"]["status"] == "approved"
+    assert data["run"]["state"] == "failed"
+    assert data["run"]["stage"] == "complete"
+    assert data["event"]["event_type"] == "plan.approved"
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    assert events.status_code == 200
+    failed = [event for event in events.json()["events"] if event["event_type"] == "run.failed"][0]
+    assert failed["payload"]["failure_category"] == "bridge_unavailable"
+
+
+def test_plan_action_api_approve_unsupported_plan_is_additive_failure(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Approve unsupported API plan")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+
+    async def should_not_run(**kwargs):
+        raise AssertionError("unsupported plan must not reach execution")
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=should_not_run)
+        ),
+    )
+
+    response = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": plan["plan_id"],
+            "version": plan["version"],
+            "action": "approve",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
+    assert data["run"]["state"] == "failed"
+    assert data["run"]["stage"] == "complete"
+    assert data["event"]["event_type"] == "plan.approved"
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    assert events.status_code == 200
+    failed = [event for event in events.json()["events"] if event["event_type"] == "run.failed"][0]
+    assert failed["payload"]["failure_category"] == "unsupported_plan"
+
+
+def test_plan_action_api_approve_runtime_failure_is_additive_failure(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Approve API plan with runtime failure")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+    _set_run_skill(run_id)
+
+    async def fake_runtime_failure(**kwargs):
+        return (
+            ExecutionResult(
+                success=False,
+                error_code="SKILL_EXECUTION_FAILED",
+                summary="runtime failed with /Users/private/sk-secret-token",
+                payload={"secret": "hidden"},
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_runtime_failure)
+        ),
+    )
+
+    response = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": plan["plan_id"],
+            "version": plan["version"],
+            "action": "approve",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
+    assert data["run"]["state"] == "failed"
+    assert data["run"]["stage"] == "complete"
+    assert data["event"]["event_type"] == "plan.approved"
+
+    status = client.get(f"/api/runs/{run_id}")
+    assert status.status_code == 200
+    assert status.json()["run"]["state"] == "failed"
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    assert events.status_code == 200
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "execution.started" in event_types
+    assert "execution.step_failed" in event_types
+    failed = [event for event in events.json()["events"] if event["event_type"] == "run.failed"][0]
+    assert failed["payload"]["failure_category"] == "runtime_failure"
 
 
 def test_plan_action_api_reject_cancels_run_and_keeps_safe_summary():
@@ -210,6 +448,7 @@ def test_plan_action_api_reject_cancels_run_and_keeps_safe_summary():
 
     assert response.status_code == 200
     data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
     assert data["run"]["state"] == "cancelled"
     assert data["run"]["stage"] == "complete"
     assert data["plan"]["status"] == "rejected"
@@ -260,6 +499,7 @@ def test_plan_action_api_replan_returns_new_awaiting_plan():
 
     assert response.status_code == 200
     data = response.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
     assert data["run"]["state"] == "awaiting_confirmation"
     assert data["run"]["stage"] == "confirm"
     assert data["plan"]["plan_id"] != plan["plan_id"]

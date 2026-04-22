@@ -146,11 +146,21 @@ class RunEventType(str, Enum):
     plan_approved = "plan.approved"
     plan_rejected = "plan.rejected"
     plan_replanned = "plan.replanned"
+    execution_started = "execution.started"
+    execution_step_started = "execution.step_started"
+    execution_step_completed = "execution.step_completed"
+    execution_step_failed = "execution.step_failed"
     checkpoint_created = "checkpoint.created"
     artifact_created = "artifact.created"
     audit_relation_recorded = "audit.relation_recorded"
     run_failed = "run.failed"
     run_completed = "run.completed"
+
+
+class ExecutionBridgeFailureCategory(str, Enum):
+    bridge_unavailable = "bridge_unavailable"
+    unsupported_plan = "unsupported_plan"
+    runtime_failure = "runtime_failure"
 
 
 class ReferenceStatus(str, Enum):
@@ -289,6 +299,18 @@ class RunEvent(BaseModel):
     timestamp: datetime = Field(default_factory=utc_now)
     payload: Dict[str, Any] = Field(default_factory=dict)
     visibility: RunEventVisibility = RunEventVisibility.audit
+
+
+class ExecutionEventPayload(BaseModel):
+    plan_id: Optional[str] = None
+    plan_version: Optional[int] = None
+    step_id: Optional[str] = None
+    plan_step_id: Optional[str] = None
+    step_title: Optional[str] = None
+    failure_category: Optional[ExecutionBridgeFailureCategory] = None
+    reason_summary: Optional[str] = None
+    artifact_ids: List[str] = Field(default_factory=list)
+    result_summary: Optional[Dict[str, Any]] = None
 
 
 class ContractRun(BaseModel):

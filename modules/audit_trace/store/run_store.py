@@ -30,6 +30,12 @@ def utc_now_iso() -> str:
     )
 
 
+def _load_json(raw: Optional[str], *, default: Any) -> Any:
+    if raw is None or raw == "":
+        return default
+    return json.loads(raw)
+
+
 class RunStore:
     def __init__(self, db_path: Optional[Path] = None) -> None:
         self.db_path = db_path or PROJECT_ROOT / "workspace" / "openuniflo.db"
@@ -189,6 +195,7 @@ class RunStore:
             conn.execute(
                 """
                 update runs set
+                    second_level_skill_id = ?,
                     status = ?,
                     stage = ?,
                     shared_context_json = ?,
@@ -199,6 +206,7 @@ class RunStore:
                 where run_id = ?
                 """,
                 (
+                    run.second_level_skill_id,
                     run.status.value,
                     run.stage.value,
                     run.shared_context.model_dump_json(),
@@ -261,11 +269,11 @@ class RunStore:
             stage=RunStage(d["stage"]),
             shared_context=shared_context,
             result_summary=(
-                json.loads(d["result_summary_json"])
+                _load_json(d["result_summary_json"], default=None)
                 if d["result_summary_json"]
                 else None
             ),
-            artifact_refs=json.loads(d["artifact_refs_json"]),
+            artifact_refs=_load_json(d["artifact_refs_json"], default=[]),
             started_at=parse_dt(d["started_at"]),
             updated_at=parse_dt(d["updated_at"]),
             finished_at=parse_dt(d["finished_at"]),
@@ -300,6 +308,7 @@ class RunStore:
                 if existing:
                     raise ValueError(f"RunEvent sequence conflict for {run_id} seq {seq}")
             event_time = timestamp or utc_now_iso()
+            stored_payload = payload or {}
             conn.execute(
                 """
                 insert into run_events (
@@ -315,7 +324,7 @@ class RunStore:
                     stage,
                     state,
                     seq,
-                    json.dumps(payload),
+                    json.dumps(stored_payload),
                     visibility,
                     event_time,
                     event_time,
@@ -329,7 +338,7 @@ class RunStore:
                 "stage": stage,
                 "state": state,
                 "seq": seq,
-                "payload": payload,
+                "payload": stored_payload,
                 "visibility": visibility,
                 "timestamp": event_time,
                 "created_at": event_time,
@@ -353,7 +362,7 @@ class RunStore:
                         "stage": d.get("stage"),
                         "state": d.get("state"),
                         "seq": d.get("seq"),
-                        "payload": json.loads(d["payload_json"]),
+                        "payload": _load_json(d["payload_json"], default={}),
                         "visibility": d.get("visibility") or "audit",
                         "timestamp": d.get("timestamp") or d["created_at"],
                         "created_at": d["created_at"],
@@ -444,8 +453,8 @@ class RunStore:
             version=d["version"],
             status=PlanStatus(d["status"]),
             summary=d["summary"],
-            steps=json.loads(d["steps_json"]),
-            risks=json.loads(d["risks_json"]),
+            steps=_load_json(d["steps_json"], default=[]),
+            risks=_load_json(d["risks_json"], default=[]),
             confirmation_required=bool(d["confirmation_required"]),
             planner_mode=d.get("planner_mode"),
             planner_fallback_reason=d.get("planner_fallback_reason"),
@@ -471,6 +480,10 @@ class RunStore:
                 ),
             )
 
+    def save_artifact_refs(self, artifact_refs: List[ArtifactRef]) -> None:
+        for artifact_ref in artifact_refs:
+            self.save_artifact_ref(artifact_ref)
+
     def list_artifact_refs(self, run_id: str) -> List[ArtifactRef]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -481,7 +494,10 @@ class RunStore:
                 """,
                 (run_id,),
             ).fetchall()
-            return [ArtifactRef.model_validate_json(r["artifact_json"]) for r in rows]
+            return [
+                ArtifactRef.model_validate(_load_json(r["artifact_json"], default={}))
+                for r in rows
+            ]
 
     def save_audit_relation_ref(self, relation_ref: AuditRelationRef) -> None:
         with self._lock, self._connect() as conn:
@@ -499,6 +515,12 @@ class RunStore:
                 ),
             )
 
+    def save_audit_relation_refs(
+        self, relation_refs: List[AuditRelationRef]
+    ) -> None:
+        for relation_ref in relation_refs:
+            self.save_audit_relation_ref(relation_ref)
+
     def list_audit_relation_refs(self, run_id: str) -> List[AuditRelationRef]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -510,7 +532,10 @@ class RunStore:
                 (run_id,),
             ).fetchall()
             return [
-                AuditRelationRef.model_validate_json(r["relation_json"]) for r in rows
+                AuditRelationRef.model_validate(
+                    _load_json(r["relation_json"], default={})
+                )
+                for r in rows
             ]
 
     def create_agent_run(self, agent_run: AgentRun) -> None:

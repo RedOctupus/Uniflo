@@ -3,8 +3,13 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 from modules.audit_trace.store.run_store import RunStore
+from modules.business_logic.models import ExecutionResult
+from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
 from modules.business_logic.services.planner_llm import PlannerLLMClient, PlannerLLMError
+from modules.data_ingest.core.models import Category, DataResult, Platform
+from modules.orchestration.api import api as api_module
 from modules.orchestration.api.api import app
+from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.run import PlannerFallbackReason
 
@@ -18,6 +23,28 @@ def _walk_strings(value):
     elif isinstance(value, list):
         for item in value:
             yield from _walk_strings(item)
+
+
+def _data_result(query: str) -> DataResult:
+    return DataResult(
+        batch_id="batch_privacy",
+        query=query,
+        platform=Platform.MEITUAN,
+        category=Category.HOTEL,
+        fetched_at="2026-04-22T00:00:00Z",
+        ttl_seconds=1800,
+        is_cached=False,
+        total=0,
+        records=[],
+        errors=[],
+    )
+
+
+def _set_run_skill(run_id: str, skill_id: str = "skills/default/meituan-travel"):
+    run = api_module.run_engine.get_run(run_id)
+    assert run is not None
+    run.second_level_skill_id = skill_id
+    api_module.run_engine.store.update_run(run)
 
 
 def test_event_timeline_query_redacts_paths_tokens_and_bounds_payload_strings():
@@ -151,3 +178,112 @@ def test_fallback_does_not_persist_raw_model_output_or_exception_details(tmp_pat
     assert "Traceback" not in serialized
     assert "sk-test-secret-token" not in serialized
     assert "/Users/" not in serialized
+
+
+def test_execution_bridge_runtime_failure_surfaces_only_safe_payloads(monkeypatch):
+    client = TestClient(app)
+    created = client.post(
+        "/api/runs",
+        json={
+            "task": "Execution bridge runtime privacy",
+            "session_id": "session_runtime_privacy",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+    assert created.status_code == 200
+    run_id = created.json()["run"]["run_id"]
+    _set_run_skill(run_id)
+
+    async def fake_runtime_failure(**kwargs):
+        return (
+            ExecutionResult(
+                success=False,
+                error_code="SKILL_EXECUTION_FAILED",
+                summary='Traceback /Users/fanyuhang/.env token=sk-test-secret-token-1234567890 raw stdout/stderr',
+                payload={"private": "raw provider response"},
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_runtime_failure)
+        ),
+    )
+
+    response = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": created.json()["plan"]["plan_id"],
+            "version": created.json()["plan"]["version"],
+            "action": "approve",
+        },
+    )
+    assert response.status_code == 200
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    audit = client.get(f"/api/runs/{run_id}/audit")
+    serialized = events.text + audit.text + response.text
+    assert "Traceback" not in serialized
+    assert "sk-test-secret-token" not in serialized
+    assert "/Users/" not in serialized
+    assert "raw provider response" not in serialized
+
+
+def test_execution_bridge_success_audit_refs_remain_reference_only(monkeypatch):
+    client = TestClient(app)
+    created = client.post(
+        "/api/runs",
+        json={
+            "task": "Execution bridge success privacy",
+            "session_id": "session_success_privacy",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+    assert created.status_code == 200
+    run_id = created.json()["run"]["run_id"]
+    _set_run_skill(run_id)
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={
+                    "skill_id": "skills/default/meituan-travel",
+                    "result_path": "/Users/fanyuhang/private/result.json",
+                },
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    response = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": created.json()["plan"]["plan_id"],
+            "version": created.json()["plan"]["version"],
+            "action": "approve",
+        },
+    )
+    assert response.status_code == 200
+
+    audit = client.get(f"/api/runs/{run_id}/audit")
+    assert audit.status_code == 200
+    serialized = audit.text
+    assert "/Users/" not in serialized
+    assert "result.json" not in serialized
+    assert "artifact://" in serialized

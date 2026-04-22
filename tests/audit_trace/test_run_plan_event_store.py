@@ -2,12 +2,17 @@ import pytest
 
 from modules.audit_trace.store.run_store import RunStore
 from shared.schemas.run import (
+    ArtifactRef,
+    ArtifactType,
     AuditRelationRef,
     AuditRelationType,
+    ExecutionBridgeFailureCategory,
     Plan,
     PlanStatus,
     PlanStep,
+    ReferenceStatus,
     RunEventType,
+    Shareability,
 )
 
 
@@ -105,3 +110,88 @@ def test_minimal_relation_refs_are_queryable(run_store):
     refs = run_store.list_audit_relation_refs("run_1")
     assert len(refs) == 1
     assert refs[0].relation_type == AuditRelationType.has_plan
+
+
+def test_execution_event_payload_round_trips_with_additive_fields(run_store):
+    event = run_store.append_run_event(
+        "evt_exec_1",
+        "run_1",
+        RunEventType.execution_step_failed.value,
+        {
+            "plan_id": "plan_1",
+            "plan_version": 2,
+            "step_id": "exec_step_1",
+            "plan_step_id": "step_1",
+            "step_title": "Execute approved step",
+            "failure_category": ExecutionBridgeFailureCategory.runtime_failure.value,
+            "reason_summary": "Skill execution failed safely.",
+            "artifact_ids": ["art_result_1"],
+            "result_summary": {"status": "failed"},
+        },
+    )
+
+    events = run_store.list_run_events("run_1")
+
+    assert event["seq"] == 1
+    assert len(events) == 1
+    assert events[0]["event_type"] == RunEventType.execution_step_failed.value
+    assert events[0]["payload"] == {
+        "plan_id": "plan_1",
+        "plan_version": 2,
+        "step_id": "exec_step_1",
+        "plan_step_id": "step_1",
+        "step_title": "Execute approved step",
+        "failure_category": ExecutionBridgeFailureCategory.runtime_failure.value,
+        "reason_summary": "Skill execution failed safely.",
+        "artifact_ids": ["art_result_1"],
+        "result_summary": {"status": "failed"},
+    }
+
+
+def test_legacy_event_decoding_remains_compatible(run_store):
+    run_store.append_run_event(
+        "evt_legacy",
+        "run_legacy",
+        RunEventType.plan_created.value,
+        {"plan_id": "plan_legacy"},
+    )
+
+    events = run_store.list_run_events("run_legacy")
+
+    assert len(events) == 1
+    assert events[0]["event_type"] == RunEventType.plan_created.value
+    assert events[0]["payload"] == {"plan_id": "plan_legacy"}
+    assert events[0]["visibility"] == "audit"
+
+
+def test_artifact_and_relation_refs_support_execution_bridge_metadata(run_store):
+    artifact = ArtifactRef(
+        artifact_id="art_result_1",
+        run_id="run_1",
+        artifact_type=ArtifactType.result,
+        title="Execution result summary",
+        content_ref="artifact://run_1/result_summary",
+        shareability=Shareability.shareable_summary,
+        status=ReferenceStatus.available,
+    )
+    relation = AuditRelationRef(
+        relation_id="rel_exec_1",
+        run_id="run_1",
+        from_type="run",
+        from_id="run_1",
+        to_type="artifact",
+        to_id="art_result_1",
+        relation_type=AuditRelationType.produced_artifact,
+    )
+
+    run_store.save_artifact_ref(artifact)
+    run_store.save_audit_relation_ref(relation)
+
+    artifact_refs = run_store.list_artifact_refs("run_1")
+    relation_refs = run_store.list_audit_relation_refs("run_1")
+
+    assert len(artifact_refs) == 1
+    assert artifact_refs[0].artifact_type == ArtifactType.result
+    assert artifact_refs[0].shareability == Shareability.shareable_summary
+    assert len(relation_refs) == 1
+    assert relation_refs[0].relation_type == AuditRelationType.produced_artifact

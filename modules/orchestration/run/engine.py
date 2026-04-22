@@ -4,11 +4,21 @@ import re
 from typing import Any, Dict, List, Optional
 
 from modules.audit_trace.store.run_store import RunStore
+from modules.business_logic.services.approved_plan_executor import (
+    ApprovedPlanExecutionResult,
+    ApprovedPlanExecutor,
+)
+from modules.business_logic.services.executor import ExecutorService
 from modules.business_logic.services.planner import PlannerService
+from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
+from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
+from modules.orchestration.runtime.tools.tool_collection import ToolCollection
+from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
 from shared.schemas.run import (
     AuditRelationRef,
     AuditRelationType,
     ContractRun,
+    ExecutionBridgeFailureCategory,
     P1RunStage,
     P1RunState,
     Plan,
@@ -76,6 +86,7 @@ class RunEngine:
             },
             (RunState.waiting_input, RunStage.plan_build): {
                 (RunState.running, RunStage.subagent_execute),
+                (RunState.failed, RunStage.done),
                 (RunState.cancelled, RunStage.done),
                 (RunState.planning, RunStage.plan_build),
             },
@@ -88,6 +99,10 @@ class RunEngine:
                 (RunState.running, RunStage.subagent_execute),
                 (RunState.paused, RunStage.plan_build),
                 (RunState.cancelled, RunStage.done),
+            },
+            (RunState.running, RunStage.subagent_execute): {
+                (RunState.completed, RunStage.done),
+                (RunState.failed, RunStage.done),
             },
         }
         if (next_state, next_stage) not in allowed.get(
@@ -455,17 +470,16 @@ class RunEngine:
         if request.action == PlanAction.approve:
             self.store.update_plan_status(plan.plan_id, PlanStatus.approved)
             plan = self.store.get_plan(plan.plan_id) or plan
-            run = self._transition_run(
-                run, RunState.running, RunStage.subagent_execute
-            )
-            contract_run = self.to_contract_run(run)
             action_event = self._append_event(
                 run.run_id,
                 RunEventType.plan_approved.value,
-                stage=contract_run.stage.value,
-                state=contract_run.state.value,
+                stage=contract_before.stage.value,
+                state=contract_before.state.value,
                 payload={"plan_id": plan.plan_id, "version": plan.version},
             )
+            bridge_result = self._build_execution_bridge().start(run=run, plan=plan)
+            run = self._apply_approved_bridge_result(run=run, bridge_result=bridge_result)
+            contract_run = self.to_contract_run(run)
             return {
                 "run": contract_run,
                 "plan": plan,
@@ -552,6 +566,118 @@ class RunEngine:
             }
 
         raise ValueError("unsupported plan action")
+
+    def _build_execution_bridge(self) -> ApprovedPlanExecutionBridge:
+        skill_engine = SkillEngineExecuteTool()
+        skill_engine.bind_tool_collection(ToolCollection(DataIngestFetchTool()))
+        executor_service = ExecutorService(skill_engine)
+        return ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(executor_service=executor_service)
+        )
+
+    def _emit_execution_lifecycle_events(
+        self, *, run: Run, bridge_result: ApprovedPlanExecutionResult
+    ) -> None:
+        contract_run = run_to_contract(run)
+        for lifecycle_event in bridge_result.lifecycle_events:
+            self._append_event(
+                run.run_id,
+                lifecycle_event["event_type"],
+                stage=contract_run.stage.value,
+                state=contract_run.state.value,
+                payload=lifecycle_event.get("payload") or {},
+            )
+
+    def _persist_bridge_refs(
+        self, *, run: Run, bridge_result: ApprovedPlanExecutionResult
+    ) -> None:
+        if bridge_result.artifact_refs:
+            self.store.save_artifact_refs(bridge_result.artifact_refs)
+            for artifact_ref in bridge_result.artifact_refs:
+                self._append_event(
+                    run.run_id,
+                    RunEventType.artifact_created.value,
+                    stage=run_to_contract(run).stage.value,
+                    state=run_to_contract(run).state.value,
+                    payload={
+                        "artifact_id": artifact_ref.artifact_id,
+                        "artifact_type": artifact_ref.artifact_type.value,
+                        "title": artifact_ref.title,
+                    },
+                )
+        if bridge_result.relation_refs:
+            self.store.save_audit_relation_refs(bridge_result.relation_refs)
+            for relation_ref in bridge_result.relation_refs:
+                self._append_event(
+                    run.run_id,
+                    RunEventType.audit_relation_recorded.value,
+                    stage=run_to_contract(run).stage.value,
+                    state=run_to_contract(run).state.value,
+                    payload={
+                        "relation_id": relation_ref.relation_id,
+                        "relation_type": relation_ref.relation_type.value,
+                        "to_type": relation_ref.to_type,
+                        "to_id": relation_ref.to_id,
+                    },
+                )
+
+    def _apply_approved_bridge_result(
+        self,
+        *,
+        run: Run,
+        bridge_result: ApprovedPlanExecutionResult,
+    ) -> Run:
+        if bridge_result.started:
+            run = self._transition_run(run, RunState.running, RunStage.subagent_execute)
+            self._emit_execution_lifecycle_events(run=run, bridge_result=bridge_result)
+            self._persist_bridge_refs(run=run, bridge_result=bridge_result)
+            if bridge_result.completed:
+                run = self._transition_run(run, RunState.completed, RunStage.done)
+                self._append_event(
+                    run.run_id,
+                    RunEventType.run_completed.value,
+                    stage=run_to_contract(run).stage.value,
+                    state=run_to_contract(run).state.value,
+                    payload={"result_summary": bridge_result.result_summary},
+                )
+                return run
+
+            if bridge_result.failure_category is None:
+                return run
+
+            run = self._transition_run(run, RunState.failed, RunStage.done)
+            self._append_event(
+                run.run_id,
+                RunEventType.run_failed.value,
+                stage=run_to_contract(run).stage.value,
+                state=run_to_contract(run).state.value,
+                payload={
+                    "failure_category": (
+                        bridge_result.failure_category.value
+                        if bridge_result.failure_category is not None
+                        else ExecutionBridgeFailureCategory.runtime_failure.value
+                    ),
+                    "reason_summary": bridge_result.failure_summary,
+                },
+            )
+            return run
+
+        run = self._transition_run(run, RunState.failed, RunStage.done)
+        self._append_event(
+            run.run_id,
+            RunEventType.run_failed.value,
+            stage=run_to_contract(run).stage.value,
+            state=run_to_contract(run).state.value,
+            payload={
+                "failure_category": (
+                    bridge_result.failure_category.value
+                    if bridge_result.failure_category is not None
+                    else ExecutionBridgeFailureCategory.bridge_unavailable.value
+                ),
+                "reason_summary": bridge_result.failure_summary,
+            },
+        )
+        return run
 
     def advance_run(self, run_id: str, payload: Optional[Dict[str, Any]] = None) -> Run:
         run = self.store.get_run(run_id)

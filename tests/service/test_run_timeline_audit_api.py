@@ -1,6 +1,26 @@
 from fastapi.testclient import TestClient
 
+from modules.business_logic.models import ExecutionResult
+from modules.business_logic.services.approved_plan_executor import ApprovedPlanExecutor
+from modules.data_ingest.core.models import Category, DataResult, Platform
+from modules.orchestration.api import api as api_module
 from modules.orchestration.api.api import app
+from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
+
+
+def _data_result(query: str) -> DataResult:
+    return DataResult(
+        batch_id="batch_timeline",
+        query=query,
+        platform=Platform.MEITUAN,
+        category=Category.HOTEL,
+        fetched_at="2026-04-22T00:00:00Z",
+        ttl_seconds=1800,
+        is_cached=False,
+        total=0,
+        records=[],
+        errors=[],
+    )
 
 
 def _create_run(client: TestClient, task: str = "Create a queryable run"):
@@ -29,6 +49,13 @@ def _apply_action(client: TestClient, run_id: str, plan: dict, action: str, reas
     response = client.post(f"/api/runs/{run_id}/plan/actions", json=payload)
     assert response.status_code == 200
     return response.json()
+
+
+def _set_run_skill(run_id: str, skill_id: str = "skills/default/meituan-travel"):
+    run = api_module.run_engine.get_run(run_id)
+    assert run is not None
+    run.second_level_skill_id = skill_id
+    api_module.run_engine.store.update_run(run)
 
 
 def test_get_run_status_returns_contract_fields_and_safe_refs():
@@ -93,6 +120,109 @@ def test_get_event_timeline_returns_strictly_ordered_safe_events():
     assert "plan.approved" in [event["event_type"] for event in data["events"]]
     assert all(isinstance(event["payload"], dict) for event in data["events"])
     assert all("visibility" in event for event in data["events"])
+
+
+def test_timeline_and_audit_expose_execution_events_and_refs_on_success(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Query execution success timeline")
+    run_id = created["run"]["run_id"]
+    _set_run_skill(run_id)
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    _apply_action(client, run_id, created["plan"], "approve")
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    assert events.status_code == 200
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "execution.started" in event_types
+    assert "execution.step_started" in event_types
+    assert "execution.step_completed" in event_types
+    assert "artifact.created" in event_types
+    assert "audit.relation_recorded" in event_types
+    assert "run.completed" in event_types
+
+    audit = client.get(f"/api/runs/{run_id}/audit")
+    assert audit.status_code == 200
+    audit_data = audit.json()
+    assert len(audit_data["artifact_refs"]) >= 1
+    assert any(
+        relation["relation_type"] == "produced_artifact"
+        for relation in audit_data["relation_refs"]
+    )
+    assert any(
+        relation["relation_type"] == "uses_skill"
+        for relation in audit_data["relation_refs"]
+    )
+
+
+def test_timeline_and_audit_distinguish_prestart_and_runtime_failures(monkeypatch):
+    client = TestClient(app)
+
+    created_prestart = _create_run(client, "Query bridge unavailable timeline")
+    run_id_prestart = created_prestart["run"]["run_id"]
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(),
+    )
+    _apply_action(client, run_id_prestart, created_prestart["plan"], "approve")
+
+    prestart_events = client.get(f"/api/runs/{run_id_prestart}/events").json()["events"]
+    prestart_types = [event["event_type"] for event in prestart_events]
+    assert "execution.started" not in prestart_types
+    failed_event = [event for event in prestart_events if event["event_type"] == "run.failed"][0]
+    assert failed_event["payload"]["failure_category"] == "bridge_unavailable"
+
+    created_runtime = _create_run(client, "Query runtime failure timeline")
+    run_id_runtime = created_runtime["run"]["run_id"]
+    _set_run_skill(run_id_runtime)
+
+    async def fake_runtime_failure(**kwargs):
+        return (
+            ExecutionResult(
+                success=False,
+                error_code="SKILL_EXECUTION_FAILED",
+                summary="runtime failed with /Users/private/sk-secret-token",
+                payload={"secret": "hidden"},
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_runtime_failure)
+        ),
+    )
+    _apply_action(client, run_id_runtime, created_runtime["plan"], "approve")
+
+    runtime_events = client.get(f"/api/runs/{run_id_runtime}/events").json()["events"]
+    runtime_types = [event["event_type"] for event in runtime_events]
+    assert "execution.started" in runtime_types
+    assert "execution.step_failed" in runtime_types
+    runtime_failed = [event for event in runtime_events if event["event_type"] == "run.failed"][0]
+    assert runtime_failed["payload"]["failure_category"] == "runtime_failure"
+
+    runtime_audit = client.get(f"/api/runs/{run_id_runtime}/audit").json()
+    assert runtime_audit["artifact_refs"] == []
 
 
 def test_get_audit_summary_returns_explicit_reference_arrays():
