@@ -9,6 +9,36 @@ metadata:
   skillhub.source: "clawhub"
 ---
 
+```json
+{
+  "steps": [
+    {
+      "id": "fetch_meituan_food",
+      "tool": "data_ingest_fetch",
+      "args": {
+        "platform": "meituan",
+        "category": "food",
+        "query": "{{query}}",
+        "ttl_seconds": 0,
+        "force_refresh": true,
+        "adapter_name": "skill",
+        "adapter_config": {
+          "city": "北京",
+          "timeout": 120.0
+        }
+      },
+      "description": "Call the Meituan connector through the real mttravel CLI."
+    }
+  ],
+  "parameters": {
+    "query": {
+      "type": "string",
+      "description": "User request or search query"
+    }
+  }
+}
+```
+
 # 美团数据源 Skill
 
 为系统提供美团数据源访问能力，用于查询酒店、景点门票、美食餐厅、休闲娱乐、商铺与团购商品等具体信息。Uniflo 的典型链路是先从小红书搜索种草笔记，再到携程和美团查询商铺、商品、酒店、门票、套餐等具体信息。

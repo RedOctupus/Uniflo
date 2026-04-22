@@ -1,0 +1,26 @@
+{
+  "skill_id": "skills/default/meituan-travel",
+  "name": "meituan-travel",
+  "platform": "meituan",
+  "category": "food",
+  "version": "1.0.0",
+  "created_at": "2026-04-22T00:00:00Z",
+  "updated_at": "2026-04-22T00:00:00Z",
+  "status": "active",
+  "entrypoint": "skill.json",
+  "output_schema": "DataResult@v1",
+  "input_schema": {
+    "query": {
+      "type": "string",
+      "description": "User request or search query"
+    }
+  },
+  "workflow_compatible": true,
+  "description": "Execute the repository default Meituan travel skill through the unified data-ingest layer.",
+  "adapter_name": "skill",
+  "source_type": "local_default",
+  "source_ref": "skills/default/meituan-travel",
+  "installed_at": "2026-04-22T00:00:00Z",
+  "installed_by": "repository",
+  "skill_dir": "/Users/fanyuhang/Documents/OpenUniflo/Uniflo/skills/default/meituan-travel"
+}

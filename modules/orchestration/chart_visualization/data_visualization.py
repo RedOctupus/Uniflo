@@ -12,6 +12,7 @@ from modules.orchestration.runtime.llm import LLM
 from modules.orchestration.runtime.tools.base import BaseTool
 from shared.config.backend_config import config
 from shared.utils.logger import logger
+from shared.utils.structured_output import StructuredOutputError, parse_json_object_text
 
 
 class DataVisualization(BaseTool):
@@ -260,7 +261,10 @@ Outputs:
             stdout_str = stdout.decode("utf-8")
             stderr_str = stderr.decode("utf-8")
             if process.returncode == 0:
-                return json.loads(stdout_str)
+                try:
+                    return parse_json_object_text(stdout_str)
+                except StructuredOutputError as exc:
+                    return {"error": f"Subprocess Error: invalid vmind JSON output ({exc.code})"}
             else:
                 return {"error": f"Node.js Error: {stderr_str}"}
         except Exception as e:

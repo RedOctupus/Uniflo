@@ -20,6 +20,7 @@ from shared.schemas.run import (
     PlannerFallbackReason,
     PlannerMode,
 )
+from shared.utils.structured_output import StructuredOutputError, parse_json_object_text
 
 
 class PlannerLLMError(RuntimeError):
@@ -118,39 +119,17 @@ def summarize_plan_for_replan(plan: Plan) -> str:
 
 
 def extract_plan_candidate(raw_text: str) -> PlanCandidate:
-    if not raw_text or not raw_text.strip():
-        raise PlannerLLMError(PlannerFallbackReason.invalid_json, "empty model output")
-
-    text = raw_text.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if len(lines) >= 3:
-            text = "\n".join(lines[1:-1]).strip()
-
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        raise PlannerLLMError(PlannerFallbackReason.invalid_json, "no JSON object")
+    try:
+        payload = parse_json_object_text(raw_text, normalizer=_normalize_plan_payload)
+    except StructuredOutputError as exc:
+        reason = (
+            PlannerFallbackReason.invalid_json
+            if exc.code == "invalid_json"
+            else PlannerFallbackReason.invalid_plan
+        )
+        raise PlannerLLMError(reason, str(exc)) from exc
 
     try:
-        payload = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as exc:
-        raise PlannerLLMError(
-            PlannerFallbackReason.invalid_json, "invalid JSON plan output"
-        ) from exc
-
-    if not isinstance(payload, dict):
-        raise PlannerLLMError(PlannerFallbackReason.invalid_json, "plan root must be object")
-
-    try:
-        if isinstance(payload.get("risks"), str):
-            raw_risks = payload["risks"]
-            payload["risks"] = [
-                item.strip()
-                for item in raw_risks.replace("；", ";").replace("，", ",").split(";")
-                for item in [item]
-                if item.strip()
-            ]
         candidate = PlanCandidate.model_validate(payload)
     except ValidationError as exc:
         raise PlannerLLMError(
@@ -177,13 +156,61 @@ def extract_plan_candidate(raw_text: str) -> PlanCandidate:
     return candidate
 
 
+def _normalize_plan_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(payload)
+    raw_risks = normalized.get("risks")
+    if isinstance(raw_risks, str):
+        normalized["risks"] = _split_risk_text(raw_risks)
+    elif isinstance(raw_risks, list):
+        normalized["risks"] = _normalize_risk_items(raw_risks)
+    return normalized
+
+
+def _split_risk_text(raw_risks: str) -> list[str]:
+    text = raw_risks.replace("；", ";").replace("，", ",").replace("\n", ";")
+    return [
+        item.strip()
+        for chunk in text.split(";")
+        for item in chunk.split(",")
+        if item.strip()
+    ]
+
+
+def _normalize_risk_items(raw_risks: list[Any]) -> list[Any]:
+    normalized: list[str] = []
+    for item in raw_risks:
+        if isinstance(item, str):
+            normalized.append(item)
+            continue
+        if not isinstance(item, dict):
+            return raw_risks
+        if set(item) - {"risk", "mitigation"}:
+            raise StructuredOutputError(
+                "invalid_shape",
+                "risk objects may only include risk and mitigation fields",
+            )
+        risk = item.get("risk")
+        if not isinstance(risk, str) or not risk.strip():
+            raise StructuredOutputError(
+                "invalid_shape",
+                "risk objects must include a non-empty string risk field",
+            )
+        normalized.append(risk.strip())
+    return normalized
+
+
 def candidate_to_plan(run_id: str, version: int, candidate: PlanCandidate) -> Plan:
     steps: list[PlanStep] = []
     known_step_ids: set[str] = set()
+    known_step_titles: dict[str, str] = {}
 
     for index, candidate_step in enumerate(candidate.steps, start=1):
         step_id = f"step_{index}"
-        depends_on = _normalize_dependencies(candidate_step.depends_on, known_step_ids)
+        depends_on = _normalize_dependencies(
+            candidate_step.depends_on,
+            known_step_ids=known_step_ids,
+            known_step_titles=known_step_titles,
+        )
         step = PlanStep(
             step_id=step_id,
             title=_validated_text(candidate_step.title, field_name="step title", limit=120),
@@ -200,6 +227,7 @@ def candidate_to_plan(run_id: str, version: int, candidate: PlanCandidate) -> Pl
             ),
         )
         known_step_ids.add(step_id)
+        known_step_titles[_dependency_key(candidate_step.title)] = step_id
         steps.append(step)
 
     return Plan(
@@ -218,7 +246,12 @@ def candidate_to_plan(run_id: str, version: int, candidate: PlanCandidate) -> Pl
     )
 
 
-def _normalize_dependencies(raw_dependencies: list[str], known_step_ids: set[str]) -> list[str]:
+def _normalize_dependencies(
+    raw_dependencies: list[str],
+    *,
+    known_step_ids: set[str],
+    known_step_titles: dict[str, str],
+) -> list[str]:
     normalized: list[str] = []
     for dependency in raw_dependencies:
         dep = (dependency or "").strip()
@@ -226,6 +259,8 @@ def _normalize_dependencies(raw_dependencies: list[str], known_step_ids: set[str
             continue
         if dep.isdigit():
             dep = f"step_{dep}"
+        elif dep not in known_step_ids:
+            dep = known_step_titles.get(_dependency_key(dep), dep)
         if dep not in known_step_ids:
             raise PlannerLLMError(
                 PlannerFallbackReason.invalid_plan,
@@ -233,6 +268,10 @@ def _normalize_dependencies(raw_dependencies: list[str], known_step_ids: set[str
             )
         normalized.append(dep)
     return normalized
+
+
+def _dependency_key(value: str) -> str:
+    return " ".join((value or "").strip().split()).casefold()
 
 
 def _validated_text(value: str, *, field_name: str, limit: int) -> str:
@@ -314,7 +353,7 @@ def _run_coro_sync(factory: Callable[[], Any]) -> Any:
 class PlannerLLMClient:
     config_name: str = "planner"
     llm_factory: Callable[[str], Any] = LLM
-    request_timeout_seconds: int = 20
+    request_timeout_seconds: int = 100
 
     def _resolved_settings(self) -> tuple[str, Optional[LLMSettings]]:
         if self.llm_factory is not LLM:
@@ -382,7 +421,13 @@ class PlannerLLMClient:
                 "role": "system",
                 "content": (
                     "You generate structured plans for OpenUniflo. "
-                    "Return JSON only with keys: summary, steps, risks. "
+                    "Return exactly one JSON object with keys summary, steps, and risks. "
+                    "summary must be a string. "
+                    "steps must be an array of objects. "
+                    "risks must be an array of strings. "
+                    "Do not return nested objects inside risks. "
+                    "Do not include mitigation, description, or extra fields inside risks. "
+                    'Example: {"summary":"Plan summary","steps":[{"title":"Step 1","description":"Do the first task","depends_on":[],"assigned_role":"planner","expected_output":"Structured output"}],"risks":["Dates are still implicit."]}. '
                     "Do not include markdown fences, extra prose, hidden reasoning, "
                     "prompts, credentials, or provider details."
                 ),

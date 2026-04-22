@@ -1,0 +1,29 @@
+{
+  "name": "meituan-travel",
+  "description": "Fetch Meituan local-life results through the real mttravel CLI.",
+  "steps": [
+    {
+      "id": "fetch_meituan_food",
+      "tool": "data_ingest_fetch",
+      "args": {
+        "platform": "meituan",
+        "category": "food",
+        "query": "{{query}}",
+        "ttl_seconds": 0,
+        "force_refresh": true,
+        "adapter_name": "skill",
+        "adapter_config": {
+          "city": "北京",
+          "timeout": 120.0
+        }
+      },
+      "description": "Call the Meituan connector, which invokes the real mttravel CLI."
+    }
+  ],
+  "parameters": {
+    "query": {
+      "type": "string",
+      "description": "User request or search query"
+    }
+  }
+}

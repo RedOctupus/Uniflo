@@ -176,6 +176,12 @@ def test_planner_llm_adapter_includes_bounded_replan_fields_in_model_payload():
     assert payload["previous_plan_version"] == 1
     assert payload["previous_plan_summary"].startswith("summary=Initial trip draft")
     assert _CapturingLLM.captured_system_msgs is not None
+    system_prompt = _CapturingLLM.captured_system_msgs[0]["content"]
+    assert "summary must be a string" in system_prompt
+    assert "steps must be an array of objects" in system_prompt
+    assert "risks must be an array of strings" in system_prompt
+    assert "Do not return nested objects inside risks" in system_prompt
+    assert '"risks":["Dates are still implicit."]' in system_prompt
 
 
 def test_planner_client_prefers_deepseek_chat_when_default_is_reasoner(monkeypatch):
@@ -270,6 +276,33 @@ def test_extract_candidate_and_build_plan_success():
     assert plan.steps[0].step_id == "step_1"
     assert plan.steps[1].depends_on == ["step_1"]
     assert "Shanghai" in plan.summary
+
+
+def test_candidate_to_plan_accepts_dependencies_by_prior_step_title():
+    candidate = extract_plan_candidate(
+        json.dumps(
+            {
+                "summary": "A valid plan summary",
+                "steps": [
+                    {
+                        "title": "确定搜索关键词和筛选条件",
+                        "description": "先明确搜索条件",
+                        "depends_on": [],
+                    },
+                    {
+                        "title": "调用本地生活服务API搜索团购信息",
+                        "description": "再调用服务获取结果",
+                        "depends_on": ["确定搜索关键词和筛选条件"],
+                    },
+                ],
+                "risks": ["API数据可能不完整或过时"],
+            }
+        )
+    )
+
+    plan = planner_llm.candidate_to_plan("run_test", 1, candidate)
+
+    assert plan.steps[1].depends_on == ["step_1"]
 
 
 def test_build_plan_uses_replan_mode_with_bounded_previous_plan_context():
@@ -499,6 +532,49 @@ def test_extract_plan_candidate_accepts_string_risks_from_model_output():
         "博物馆需预约",
         "注意孩子体力",
     ]
+
+
+def test_extract_plan_candidate_accepts_risk_objects_with_mitigation():
+    candidate = extract_plan_candidate(
+        json.dumps(
+            {
+                "summary": "A valid plan summary",
+                "steps": [{"title": "Step one", "depends_on": []}],
+                "risks": [
+                    {
+                        "risk": "信息可能过时",
+                        "mitigation": "优先参考近期更新",
+                    },
+                    {
+                        "risk": "团购库存变化较快",
+                        "mitigation": "下单前再次确认",
+                    },
+                ],
+            }
+        )
+    )
+
+    assert candidate.risks == ["信息可能过时", "团购库存变化较快"]
+
+
+def test_extract_plan_candidate_rejects_unknown_risk_object_shape():
+    with pytest.raises(PlannerLLMError) as exc_info:
+        extract_plan_candidate(
+            json.dumps(
+                {
+                    "summary": "A valid plan summary",
+                    "steps": [{"title": "Step one", "depends_on": []}],
+                    "risks": [
+                        {
+                            "risk": "信息可能过时",
+                            "severity": "high",
+                        }
+                    ],
+                }
+            )
+        )
+
+    assert exc_info.value.reason == PlannerFallbackReason.invalid_plan
 
 
 def test_extract_plan_candidate_rejects_unsafe_chain_of_thought_payload():

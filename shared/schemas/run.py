@@ -146,6 +146,10 @@ class RunEventType(str, Enum):
     plan_approved = "plan.approved"
     plan_rejected = "plan.rejected"
     plan_replanned = "plan.replanned"
+    skill_selection_succeeded = "skill.selection_succeeded"
+    skill_selection_failed = "skill.selection_failed"
+    run_skill_bound = "run.skill_bound"
+    run_skill_binding_cleared = "run.skill_binding_cleared"
     execution_started = "execution.started"
     execution_step_started = "execution.step_started"
     execution_step_completed = "execution.step_completed"
@@ -161,6 +165,12 @@ class ExecutionBridgeFailureCategory(str, Enum):
     bridge_unavailable = "bridge_unavailable"
     unsupported_plan = "unsupported_plan"
     runtime_failure = "runtime_failure"
+
+
+class SkillSelectionFailureCategory(str, Enum):
+    no_skill_match = "no_skill_match"
+    ambiguous_skill_match = "ambiguous_skill_match"
+    unsupported_for_execution = "unsupported_for_execution"
 
 
 class ReferenceStatus(str, Enum):
@@ -311,6 +321,25 @@ class ExecutionEventPayload(BaseModel):
     reason_summary: Optional[str] = None
     artifact_ids: List[str] = Field(default_factory=list)
     result_summary: Optional[Dict[str, Any]] = None
+
+
+class SkillSelectionCandidateSummary(BaseModel):
+    skill_id: str
+    score: Optional[float] = None
+    executable: Optional[bool] = None
+    reason_summary: Optional[str] = None
+
+
+class SkillSelectionEventPayload(BaseModel):
+    plan_id: Optional[str] = None
+    plan_version: Optional[int] = None
+    selected_skill_id: Optional[str] = None
+    failure_category: Optional[SkillSelectionFailureCategory] = None
+    reason_summary: Optional[str] = None
+    candidate_summaries: List[SkillSelectionCandidateSummary] = Field(
+        default_factory=list
+    )
+    relation_ref_ids: List[str] = Field(default_factory=list)
 
 
 class ContractRun(BaseModel):

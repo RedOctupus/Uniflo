@@ -20,6 +20,9 @@ from shared.schemas.run import (
     RunEventType,
     RunEventVisibility,
     Shareability,
+    SkillSelectionCandidateSummary,
+    SkillSelectionEventPayload,
+    SkillSelectionFailureCategory,
 )
 
 
@@ -119,3 +122,39 @@ def test_event_payload_uses_small_safe_reference_shape():
     assert "content_summary" in event.payload
     assert "token" not in event.model_dump_json()
     assert "/Users/" not in event.model_dump_json()
+
+
+def test_selector_contracts_are_additive_and_bounded():
+    payload = SkillSelectionEventPayload(
+        plan_id="plan_1",
+        plan_version=2,
+        failure_category=SkillSelectionFailureCategory.unsupported_for_execution,
+        reason_summary="Local skills cannot satisfy the current execution boundary.",
+        candidate_summaries=[
+            SkillSelectionCandidateSummary(
+                skill_id="skill.travel_reader",
+                score=0.67,
+                executable=False,
+                reason_summary="Requires unsupported browser automation.",
+            )
+        ],
+    )
+    event = RunEvent(
+        event_id="evt_selector",
+        run_id="run_1",
+        event_type=RunEventType.skill_selection_failed.value,
+        seq=2,
+        payload=payload.model_dump(mode="json"),
+        visibility=RunEventVisibility.audit,
+    )
+
+    assert payload.failure_category == (
+        SkillSelectionFailureCategory.unsupported_for_execution
+    )
+    assert event.payload["candidate_summaries"][0]["skill_id"] == "skill.travel_reader"
+    assert event.event_type == RunEventType.skill_selection_failed.value
+
+
+def test_selector_failure_categories_reject_out_of_scope_values():
+    with pytest.raises(ValueError):
+        SkillSelectionFailureCategory("bridge_unavailable")

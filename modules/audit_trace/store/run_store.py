@@ -139,6 +139,7 @@ class RunStore:
                 conn, "run_events", "visibility", "text not null default 'audit'"
             )
             self._ensure_column(conn, "run_events", "timestamp", "text")
+            self._ensure_column(conn, "runs", "second_level_skill_id", "text")
             self._ensure_column(conn, "plans", "planner_mode", "text")
             self._ensure_column(conn, "plans", "planner_fallback_reason", "text")
             conn.execute(
