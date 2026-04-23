@@ -141,9 +141,9 @@ class RunSkillSelectorService:
             )
 
         top_candidate = scoped_executable[0]
-        if len(scoped_executable) > 1 and (
-            scoped_executable[0].score - scoped_executable[1].score
-        ) <= cls.AMBIGUITY_DELTA:
+        if len(scoped_executable) > 1 and cls._is_material_tie(
+            scoped_executable[0], scoped_executable[1]
+        ):
             return SkillSelectionOutcome(
                 selected=False,
                 failure_category=SkillSelectionFailureCategory.ambiguous_skill_match,
@@ -158,6 +158,18 @@ class RunSkillSelectorService:
             selected_skill_id=top_candidate.skill_id,
             reason_summary="Selected one active executable local skill for this run.",
             candidate_summaries=cls._build_candidate_summaries([top_candidate]),
+        )
+
+    @classmethod
+    def _is_material_tie(cls, first: Any, second: Any) -> bool:
+        if (first.score - second.score) > cls.AMBIGUITY_DELTA:
+            return False
+        return (
+            getattr(first, "coverage_count", 0) == getattr(second, "coverage_count", 0)
+            and bool(getattr(first, "capabilities_declared", False))
+            == bool(getattr(second, "capabilities_declared", False))
+            and str(getattr(first, "source_type", ""))
+            == str(getattr(second, "source_type", ""))
         )
 
     @classmethod

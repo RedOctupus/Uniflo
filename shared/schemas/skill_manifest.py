@@ -1,3 +1,7 @@
-from modules.data_ingest.skill_registry import SkillManifest, SkillStatus
+from modules.data_ingest.skill_registry import (
+    SkillCapabilityManifest,
+    SkillManifest,
+    SkillStatus,
+)
 
-__all__ = ["SkillManifest", "SkillStatus"]
+__all__ = ["SkillCapabilityManifest", "SkillManifest", "SkillStatus"]

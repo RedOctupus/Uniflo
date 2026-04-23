@@ -18,6 +18,27 @@
   "workflow_compatible": true,
   "description": "Execute the repository default Meituan travel skill through the unified data-ingest layer.",
   "adapter_name": "skill",
+  "capabilities": {
+    "domains": [
+      "local_life",
+      "travel"
+    ],
+    "resources": [
+      "hotel",
+      "attraction",
+      "food",
+      "leisure",
+      "shop",
+      "product"
+    ],
+    "intents": [
+      "search",
+      "recommend"
+    ],
+    "executable_modes": [
+      "single_skill_run"
+    ]
+  },
   "source_type": "local_default",
   "source_ref": "skills/default/meituan-travel",
   "installed_at": "2026-04-22T00:00:00Z",

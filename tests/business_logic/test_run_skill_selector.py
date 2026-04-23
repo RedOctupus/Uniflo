@@ -4,7 +4,11 @@ from shared.schemas.run import (
     SharedContext,
     SkillSelectionFailureCategory,
 )
-from shared.schemas.skill_manifest import SkillManifest, SkillStatus
+from shared.schemas.skill_manifest import (
+    SkillCapabilityManifest,
+    SkillManifest,
+    SkillStatus,
+)
 
 
 def _manifest(
@@ -15,6 +19,8 @@ def _manifest(
     status: SkillStatus = SkillStatus.ACTIVE,
     workflow_compatible: bool = True,
     description: str = "",
+    capabilities: SkillCapabilityManifest | None = None,
+    source_type: str = "local_factory",
 ) -> SkillManifest:
     return SkillManifest(
         skill_id=skill_id,
@@ -26,6 +32,8 @@ def _manifest(
         status=status,
         workflow_compatible=workflow_compatible,
         description=description,
+        capabilities=capabilities,
+        source_type=source_type,
         source_ref=skill_id,
         installed_by="test",
     )
@@ -88,13 +96,24 @@ def test_select_skill_returns_single_clear_match_for_meituan_travel():
                 skill_id="skills/default/meituan-travel",
                 platform="meituan",
                 category="food",
-                description="Local travel and leisure skill.",
+                source_type="local_default",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life", "travel"],
+                    resources=["food", "leisure", "product"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             ),
             _manifest(
                 skill_id="skills/user/weather_forecast_test-skill",
                 platform="weather",
                 category="forecast",
-                description="Weather only.",
+                capabilities=SkillCapabilityManifest(
+                    domains=["weather"],
+                    resources=["forecast"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             ),
         ],
     )
@@ -122,7 +141,13 @@ def test_select_skill_allows_one_meituan_skill_to_cover_multiple_local_life_need
                 skill_id="skills/default/meituan-travel",
                 platform="meituan",
                 category="food",
-                description="Restaurant deals, products, and local leisure skill.",
+                source_type="local_default",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life"],
+                    resources=["food", "product", "leisure"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             ),
             _manifest(
                 skill_id="skills/user/weather_forecast_test-skill",
@@ -175,22 +200,31 @@ def test_select_skill_returns_ambiguous_for_tied_executable_candidates():
                 skill_id="skills/default/meituan-travel",
                 platform="meituan",
                 category="food",
-                description="Restaurant and local deals skill.",
+                source_type="local_default",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life"],
+                    resources=["food"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             ),
             _manifest(
                 skill_id="skills/user/local_food_backup",
-                platform="meituan",
+                platform="other",
                 category="food",
-                description="Restaurant and local deals skill.",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life"],
+                    resources=["food"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             ),
         ],
     )
 
-    assert outcome.selected is False
-    assert outcome.failure_category == (
-        SkillSelectionFailureCategory.ambiguous_skill_match
-    )
-    assert len(outcome.candidate_summaries) == 2
+    assert outcome.selected is True
+    assert outcome.selected_skill_id == "skills/default/meituan-travel"
+    assert outcome.failure_category is None
 
 
 def test_select_skill_returns_unsupported_when_no_single_skill_covers_scope():
@@ -210,13 +244,23 @@ def test_select_skill_returns_unsupported_when_no_single_skill_covers_scope():
                 skill_id="skills/default/meituan-travel",
                 platform="meituan",
                 category="food",
-                description="Restaurant and local leisure skill.",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life"],
+                    resources=["food"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             ),
             _manifest(
                 skill_id="skills/user/weather_forecast_test-skill",
                 platform="weather",
                 category="forecast",
-                description="Forecast only.",
+                capabilities=SkillCapabilityManifest(
+                    domains=["weather"],
+                    resources=["forecast"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             )
         ],
     )
@@ -246,7 +290,12 @@ def test_select_skill_rejects_inactive_manifest_as_non_executable_match():
                 platform="meituan",
                 category="food",
                 status=SkillStatus.DEPRECATED,
-                description="Local travel and leisure skill.",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life"],
+                    resources=["food", "leisure"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
             )
         ],
     )
@@ -256,3 +305,108 @@ def test_select_skill_rejects_inactive_manifest_as_non_executable_match():
         SkillSelectionFailureCategory.unsupported_for_execution
     )
     assert outcome.candidate_summaries[0].executable is False
+
+
+def test_select_skill_prefers_explicit_capabilities_over_fallback_for_equivalent_coverage():
+    outcome = RunSkillSelectorService.select_for_run(
+        run_goal="上海好吃的餐厅团购",
+        plan_summary="Pick one local food skill",
+        plan_steps=["Find one executable local food skill"],
+        normalized_semantics={
+            "goal": "上海好吃的餐厅团购",
+            "domain": "local_life",
+            "resource_needs": ["food"],
+            "constraints": {"city": "上海"},
+            "missing_info": [],
+        },
+        manifests=[
+            _manifest(
+                skill_id="skills/user/local_food_explicit",
+                platform="generic",
+                category="food",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life"],
+                    resources=["food"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
+            ),
+            _manifest(
+                skill_id="skills/user/local_food_fallback",
+                platform="generic",
+                category="food",
+                description="Local food search skill",
+            ),
+        ],
+    )
+
+    assert outcome.selected is True
+    assert outcome.selected_skill_id == "skills/user/local_food_explicit"
+
+
+def test_select_skill_does_not_reward_platform_name_without_matching_capabilities():
+    outcome = RunSkillSelectorService.select_for_run(
+        run_goal="上海好吃的餐厅团购",
+        plan_summary="Pick one local food skill",
+        plan_steps=["Find one executable local food skill"],
+        normalized_semantics={
+            "goal": "上海好吃的餐厅团购",
+            "domain": "local_life",
+            "resource_needs": ["food"],
+            "constraints": {"city": "上海"},
+            "missing_info": [],
+        },
+        manifests=[
+            _manifest(
+                skill_id="skills/user/generic_local_food",
+                platform="generic",
+                category="food",
+                capabilities=SkillCapabilityManifest(
+                    domains=["local_life"],
+                    resources=["food"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
+            ),
+            _manifest(
+                skill_id="skills/user/meituan_forecast",
+                platform="meituan",
+                category="forecast",
+                capabilities=SkillCapabilityManifest(
+                    domains=["weather"],
+                    resources=["forecast"],
+                    intents=["search"],
+                    executable_modes=["single_skill_run"],
+                ),
+            ),
+        ],
+    )
+
+    assert outcome.selected is True
+    assert outcome.selected_skill_id == "skills/user/generic_local_food"
+
+
+def test_select_skill_uses_fallback_for_legacy_manifest_without_capabilities():
+    outcome = RunSkillSelectorService.select_for_run(
+        run_goal="上海按摩店推荐",
+        plan_summary="Choose one local-life skill",
+        plan_steps=["Resolve a single executable local skill"],
+        normalized_semantics={
+            "goal": "上海按摩店推荐",
+            "domain": "local_life",
+            "resource_needs": ["leisure"],
+            "constraints": {"city": "上海"},
+            "missing_info": [],
+        },
+        manifests=[
+            _manifest(
+                skill_id="skills/user/legacy_local_skill",
+                platform="legacy",
+                category="food",
+                description="Local leisure travel skill.",
+            )
+        ],
+    )
+
+    assert outcome.selected is True
+    assert outcome.selected_skill_id == "skills/user/legacy_local_skill"

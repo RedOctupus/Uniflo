@@ -4,7 +4,7 @@ from modules.data_ingest.skill_registry import LocalSkillLibrary, SkillFactory
 
 
 def test_skill_factory_persists_bundle(tmp_path):
-    library = LocalSkillLibrary(tmp_path)
+    library = LocalSkillLibrary(tmp_path / "user", default_root=tmp_path / "default")
     factory = SkillFactory(library)
 
     bundle = factory.create_skill(
@@ -25,6 +25,7 @@ def test_skill_factory_persists_bundle(tmp_path):
 
     loaded = library.load_bundle(bundle.manifest.skill_id)
     assert loaded.manifest.output_schema == "DataResult@v1"
+    assert loaded.manifest.capabilities is None
 
 
 def test_library_can_import_skill_from_path(tmp_path):
@@ -106,6 +107,12 @@ def test_library_scans_user_and_default_roots(tmp_path):
                     "entrypoint": "skill.json",
                     "output_schema": "DataResult@v1",
                     "workflow_compatible": True,
+                    "capabilities": {
+                        "domains": ["weather"],
+                        "resources": ["forecast"],
+                        "intents": ["search"],
+                        "executable_modes": ["single_skill_run"],
+                    },
                 }
             ),
             encoding="utf-8",
@@ -117,3 +124,54 @@ def test_library_scans_user_and_default_roots(tmp_path):
         "user_weather",
         "default_weather",
     }
+    assert all(manifest.capabilities is not None for manifest in manifests)
+
+
+def test_library_parses_additive_capability_manifest_without_breaking_legacy_skill(tmp_path):
+    library = LocalSkillLibrary(tmp_path / "skills", default_root=tmp_path / "default")
+    skill_dir = library.root / "local_food"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "skill_id": "local_food",
+                "name": "local_food",
+                "platform": "meituan",
+                "category": "food",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "status": "active",
+                "workflow_compatible": True,
+                "capabilities": {
+                    "domains": ["local_life"],
+                    "resources": ["food", "product"],
+                    "intents": ["search"],
+                    "executable_modes": ["single_skill_run"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    legacy_dir = library.default_root / "legacy_weather"
+    legacy_dir.mkdir(parents=True)
+    (legacy_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "skill_id": "legacy_weather",
+                "name": "legacy_weather",
+                "platform": "weather",
+                "category": "forecast",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "status": "active",
+                "workflow_compatible": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifests = {manifest.skill_id: manifest for manifest in library.list_manifests()}
+
+    assert manifests["local_food"].capabilities is not None
+    assert manifests["local_food"].capabilities.resources == ["food", "product"]
+    assert manifests["legacy_weather"].capabilities is None

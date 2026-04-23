@@ -18,6 +18,10 @@ class SkillCandidate(BaseModel):
     reason: str
     executable: bool = True
     supported_needs: list[str] = Field(default_factory=list)
+    capabilities_declared: bool = False
+    coverage_count: int = 0
+    requested_needs_count: int = 0
+    source_type: str = ""
 
 
 class SkillRoutingDecision(BaseModel):
