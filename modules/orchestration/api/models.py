@@ -57,6 +57,10 @@ class PlanActionApiRequest(BaseModel):
     requested_by: str = "default_user"
 
 
+class CheckpointRecoveryApiRequest(BaseModel):
+    requested_by: str = "default_user"
+
+
 class PlanActionEventSummary(BaseModel):
     event_id: str
     run_id: str

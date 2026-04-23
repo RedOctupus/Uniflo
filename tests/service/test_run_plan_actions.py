@@ -15,6 +15,9 @@ from modules.data_ingest.core.models import Category, DataResult, Platform
 from modules.orchestration.run.execution_bridge import ApprovedPlanExecutionBridge
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.run import (
+    CheckpointKind,
+    CheckpointRecoveryRequest,
+    CheckpointStatus,
     AuditRelationType,
     ExecutionBridgeFailureCategory,
     PlanAction,
@@ -22,6 +25,7 @@ from shared.schemas.run import (
     PlannerFallbackReason,
     PlanStep,
     PlanStatus,
+    RunState,
     RunEventType,
     SkillSelectionFailureCategory,
 )
@@ -119,6 +123,11 @@ def test_approve_marks_plan_and_hands_run_to_execution(tmp_path):
     event_types = [event["event_type"] for event in events]
     assert RunEventType.plan_action_requested.value in event_types
     assert RunEventType.plan_approved.value in event_types
+
+    checkpoints = engine.get_run_checkpoints(run.run_id)
+    assert checkpoints[0].checkpoint_kind == CheckpointKind.execution_boundary
+    assert checkpoints[1].checkpoint_kind == CheckpointKind.approval_boundary
+    assert checkpoints[1].recovery_eligible is True
 
 
 def test_create_run_auto_binds_skill_and_records_selector_audit(tmp_path, monkeypatch):
@@ -299,6 +308,15 @@ def test_approve_routes_bridge_failures_to_explicit_failed_terminal_state(
     ]
     assert len(failed_events) == 1
     assert failed_events[0]["payload"]["failure_category"] == failure_category.value
+    checkpoints = engine.get_run_checkpoints(run.run_id)
+    assert checkpoints[0].checkpoint_kind == CheckpointKind.failure_boundary
+    if started:
+        assert checkpoints[1].checkpoint_kind == CheckpointKind.execution_boundary
+        assert checkpoints[2].checkpoint_kind == CheckpointKind.approval_boundary
+        assert checkpoints[2].recovery_eligible is True
+    else:
+        assert checkpoints[1].checkpoint_kind == CheckpointKind.approval_boundary
+        assert checkpoints[1].recovery_eligible is True
 
 
 def test_approved_bridge_supports_minimal_execution_start(tmp_path):
@@ -578,6 +596,153 @@ def test_replan_supersedes_old_plan_and_returns_new_awaiting_plan(tmp_path):
     assert result["run"].state == "awaiting_confirmation"
     assert result["run"].stage == "confirm"
     assert result["event"]["event_type"] == RunEventType.plan_replanned.value
+
+
+def test_replan_invalidates_prior_checkpoints_for_superseded_plan(tmp_path):
+    engine = _engine(tmp_path)
+    run, plan = _create_run_and_plan(engine)
+    checkpoint = engine._create_checkpoint(
+        run=engine.get_run(run.run_id),
+        plan=plan,
+        checkpoint_kind=CheckpointKind.approval_boundary,
+        summary="Synthetic pre-replan checkpoint for invalidation coverage.",
+        recovery_eligible=True,
+    )
+
+    checkpoints_before = engine.get_run_checkpoints(run.run_id)
+    assert any(item.status == CheckpointStatus.available for item in checkpoints_before)
+
+    result = engine.apply_plan_action(
+        _request(
+            run.run_id,
+            plan.plan_id,
+            plan.version,
+            PlanAction.replan,
+            reason="Tighten the plan around checkpoint recovery.",
+        )
+    )
+
+    assert result["plan"].status == PlanStatus.awaiting_confirmation
+    checkpoints_after = engine.get_run_checkpoints(run.run_id)
+    old_plan_checkpoints = [
+        item
+        for item in checkpoints_after
+        if item.plan_id == plan.plan_id and item.checkpoint_id == checkpoint.checkpoint_id
+    ]
+    assert old_plan_checkpoints
+    assert all(item.status != CheckpointStatus.available for item in old_plan_checkpoints)
+
+
+def test_recover_from_latest_eligible_checkpoint_reenters_same_bridge(tmp_path):
+    engine = _engine(tmp_path)
+    created = engine.create_run_for_task(
+        "上海按摩推荐",
+        session_id="session_recover_success",
+    )
+    run_id = created["run"].run_id
+    stored_run = engine.get_run(run_id)
+    assert stored_run is not None
+    stored_run.second_level_skill_id = "skills/default/meituan-travel"
+    engine.store.update_run(stored_run)
+
+    class FailingBridge:
+        def start(self, *, run, plan):
+            return ApprovedPlanExecutionResult(
+                started=False,
+                completed=False,
+                failure_category=ExecutionBridgeFailureCategory.bridge_unavailable,
+                failure_summary="Bridge failed safely.",
+            )
+
+    engine._build_execution_bridge = lambda: FailingBridge()  # type: ignore[method-assign]
+    engine.apply_plan_action(
+        _request(run_id, created["plan"].plan_id, created["plan"].version, PlanAction.approve)
+    )
+
+    latest_checkpoint = engine.store.get_latest_eligible_checkpoint(
+        run_id=run_id,
+        plan_id=created["plan"].plan_id,
+        plan_version=created["plan"].version,
+    )
+    assert latest_checkpoint is not None
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    engine._build_execution_bridge = lambda: ApprovedPlanExecutionBridge(  # type: ignore[method-assign]
+        ApprovedPlanExecutor(candidate_executor=fake_execute)
+    )
+
+    recovered = engine.recover_from_checkpoint(
+        CheckpointRecoveryRequest(
+            run_id=run_id,
+            checkpoint_id=latest_checkpoint.checkpoint_id,
+            requested_by="tester",
+        )
+    )
+
+    assert recovered["run"].state == "completed"
+    assert recovered["run"].stage == "complete"
+    assert recovered["event"]["event_type"] == RunEventType.checkpoint_recovered.value
+
+    events = engine.get_run_events(run_id)
+    event_types = [event["event_type"] for event in events]
+    assert RunEventType.checkpoint_recovery_requested.value in event_types
+    assert RunEventType.checkpoint_recovered.value in event_types
+    assert RunEventType.run_completed.value in event_types
+
+
+def test_recover_rejects_non_latest_or_ineligible_checkpoint_without_mutation(tmp_path):
+    engine = _engine(tmp_path)
+    created = engine.create_run_for_task(
+        "上海按摩推荐",
+        session_id="session_recover_failure",
+    )
+    run_id = created["run"].run_id
+    stored_run = engine.get_run(run_id)
+    assert stored_run is not None
+    stored_run.second_level_skill_id = "skills/default/meituan-travel"
+    engine.store.update_run(stored_run)
+
+    class FailingBridge:
+        def start(self, *, run, plan):
+            return ApprovedPlanExecutionResult(
+                started=True,
+                completed=False,
+                failure_category=ExecutionBridgeFailureCategory.runtime_failure,
+                failure_summary="Bridge failed safely.",
+                step_results=[],
+            )
+
+    engine._build_execution_bridge = lambda: FailingBridge()  # type: ignore[method-assign]
+    engine.apply_plan_action(
+        _request(run_id, created["plan"].plan_id, created["plan"].version, PlanAction.approve)
+    )
+
+    checkpoints = engine.get_run_checkpoints(run_id)
+    failure_checkpoint = next(
+        item for item in checkpoints if item.checkpoint_kind == CheckpointKind.failure_boundary
+    )
+
+    with pytest.raises(ValueError, match="latest eligible"):
+        engine.recover_from_checkpoint(
+            CheckpointRecoveryRequest(
+                run_id=run_id,
+                checkpoint_id=failure_checkpoint.checkpoint_id,
+                requested_by="tester",
+            )
+        )
+
+    latest_run = engine.get_run(run_id)
+    assert latest_run is not None
+    assert latest_run.status == RunState.failed
 
 
 def test_replan_uses_llm_planner_and_preserves_supersession_fields(tmp_path, monkeypatch):

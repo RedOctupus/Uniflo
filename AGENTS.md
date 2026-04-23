@@ -32,5 +32,5 @@ Do not commit `.env`, API keys, generated logs, or workspace artifacts. Start fr
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/005-skill-capability-driven-routing/plan.md`
+`specs/006-checkpoint-minimum-and-recovery-boundary/plan.md`
 <!-- SPECKIT END -->

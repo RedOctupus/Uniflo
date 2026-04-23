@@ -20,7 +20,11 @@ config.reload()
 
 from modules.audit_trace.store.run_store import RunStore
 from modules.orchestration.run.engine import RunEngine
-from shared.schemas.run import PlanAction, PlanActionRequest
+from shared.schemas.run import (
+    CheckpointRecoveryRequest,
+    PlanAction,
+    PlanActionRequest,
+)
 
 
 def _json_ready(value: Any) -> Any:
@@ -104,6 +108,35 @@ class RunPlanCliService:
             "event_type": event["event_type"],
         }
 
+    def recover(
+        self,
+        *,
+        run_id: str,
+        checkpoint_id: str,
+        requested_by: str = "default_user",
+    ) -> Dict[str, Any]:
+        result = self.engine.recover_from_checkpoint(
+            CheckpointRecoveryRequest(
+                run_id=run_id,
+                checkpoint_id=checkpoint_id,
+                requested_by=requested_by,
+            )
+        )
+        run = result["run"]
+        plan = result["plan"]
+        event = result["event"]
+        return {
+            "ok": True,
+            "run_id": run.run_id,
+            "plan_id": plan.plan_id,
+            "plan_version": plan.version,
+            "plan_status": plan.status.value,
+            "run_state": run.state.value,
+            "run_stage": run.stage.value,
+            "event_seq": event["seq"],
+            "event_type": event["event_type"],
+        }
+
     def status(self, *, run_id: str) -> Dict[str, Any]:
         return {"ok": True, "run": self.engine.get_contract_run_status(run_id)}
 
@@ -112,6 +145,9 @@ class RunPlanCliService:
 
     def events(self, *, run_id: str) -> Dict[str, Any]:
         return {"ok": True, "events": self.engine.get_event_timeline(run_id)}
+
+    def audit(self, *, run_id: str) -> Dict[str, Any]:
+        return {"ok": True, **self.engine.get_audit_summary(run_id)}
 
 
 def build_run_plan_parser() -> argparse.ArgumentParser:
@@ -149,6 +185,14 @@ def build_run_plan_parser() -> argparse.ArgumentParser:
 
     events = subparsers.add_parser("events", help="Query run event timeline")
     events.add_argument("--run-id", required=True)
+
+    audit = subparsers.add_parser("audit", help="Query run audit summary")
+    audit.add_argument("--run-id", required=True)
+
+    recover = subparsers.add_parser("recover", help="Recover a run from a checkpoint")
+    recover.add_argument("--run-id", required=True)
+    recover.add_argument("--checkpoint-id", required=True)
+    recover.add_argument("--requested-by", default="default_user")
     return parser
 
 
@@ -180,6 +224,14 @@ def run_plan_cli(argv: Optional[list[str]] = None) -> int:
             payload = service.plan(run_id=args.run_id)
         elif args.command == "events":
             payload = service.events(run_id=args.run_id)
+        elif args.command == "audit":
+            payload = service.audit(run_id=args.run_id)
+        elif args.command == "recover":
+            payload = service.recover(
+                run_id=args.run_id,
+                checkpoint_id=args.checkpoint_id,
+                requested_by=args.requested_by,
+            )
         else:
             parser.error("unknown command")
     except (LookupError, ValueError, NotImplementedError) as exc:

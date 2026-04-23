@@ -9,6 +9,8 @@ from shared.config.backend_config import PROJECT_ROOT
 from shared.schemas.run import (
     ArtifactRef,
     AuditRelationRef,
+    CheckpointRecoveryAction,
+    CheckpointStatus,
     Plan,
     PlanStatus,
     Run,
@@ -125,9 +127,22 @@ class RunStore:
                 create table if not exists run_checkpoints (
                     checkpoint_id text primary key,
                     run_id text not null,
+                    plan_id text,
+                    plan_version integer,
+                    checkpoint_kind text,
                     stage text not null,
+                    state text,
+                    status text,
+                    summary text,
+                    recovery_action text,
+                    recovery_eligible integer not null default 0,
+                    recovery_reason text,
                     shared_context_snapshot_json text not null,
+                    artifact_ref_ids_json text not null default '[]',
+                    relation_ref_ids_json text not null default '[]',
                     created_at text not null
+                    ,
+                    superseded_at text
                 );
                 """
             )
@@ -142,6 +157,33 @@ class RunStore:
             self._ensure_column(conn, "runs", "second_level_skill_id", "text")
             self._ensure_column(conn, "plans", "planner_mode", "text")
             self._ensure_column(conn, "plans", "planner_fallback_reason", "text")
+            self._ensure_column(conn, "run_checkpoints", "plan_id", "text")
+            self._ensure_column(conn, "run_checkpoints", "plan_version", "integer")
+            self._ensure_column(conn, "run_checkpoints", "checkpoint_kind", "text")
+            self._ensure_column(conn, "run_checkpoints", "state", "text")
+            self._ensure_column(conn, "run_checkpoints", "status", "text")
+            self._ensure_column(conn, "run_checkpoints", "summary", "text")
+            self._ensure_column(conn, "run_checkpoints", "recovery_action", "text")
+            self._ensure_column(
+                conn,
+                "run_checkpoints",
+                "recovery_eligible",
+                "integer not null default 0",
+            )
+            self._ensure_column(conn, "run_checkpoints", "recovery_reason", "text")
+            self._ensure_column(
+                conn,
+                "run_checkpoints",
+                "artifact_ref_ids_json",
+                "text not null default '[]'",
+            )
+            self._ensure_column(
+                conn,
+                "run_checkpoints",
+                "relation_ref_ids_json",
+                "text not null default '[]'",
+            )
+            self._ensure_column(conn, "run_checkpoints", "superseded_at", "text")
             conn.execute(
                 """
                 create unique index if not exists idx_run_events_run_seq
@@ -635,22 +677,43 @@ class RunStore:
             conn.execute(
                 """
                 insert into run_checkpoints (
-                    checkpoint_id, run_id, stage, shared_context_snapshot_json, created_at
-                ) values (?, ?, ?, ?, ?)
+                    checkpoint_id, run_id, plan_id, plan_version, checkpoint_kind, stage, state,
+                    status, summary, recovery_action, recovery_eligible, recovery_reason,
+                    shared_context_snapshot_json, artifact_ref_ids_json, relation_ref_ids_json,
+                    created_at, superseded_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     checkpoint.checkpoint_id,
                     checkpoint.run_id,
+                    checkpoint.plan_id,
+                    checkpoint.plan_version,
+                    checkpoint.checkpoint_kind.value,
                     checkpoint.stage.value,
+                    checkpoint.state.value if checkpoint.state is not None else None,
+                    checkpoint.status.value,
+                    checkpoint.summary,
+                    checkpoint.recovery_action.value,
+                    1 if checkpoint.recovery_eligible else 0,
+                    checkpoint.recovery_reason,
                     checkpoint.shared_context_snapshot.model_dump_json(),
+                    json.dumps(checkpoint.artifact_ref_ids),
+                    json.dumps(checkpoint.relation_ref_ids),
                     checkpoint.created_at.isoformat(),
+                    checkpoint.superseded_at.isoformat()
+                    if checkpoint.superseded_at is not None
+                    else None,
                 ),
             )
 
     def get_run_checkpoints(self, run_id: str) -> List[RunCheckpoint]:
         with self._connect() as conn:
             rows = conn.execute(
-                "select * from run_checkpoints where run_id = ? order by created_at desc",
+                """
+                select * from run_checkpoints
+                where run_id = ?
+                order by datetime(created_at) desc, rowid desc
+                """,
                 (run_id,),
             ).fetchall()
             checkpoints = []
@@ -660,16 +723,141 @@ class RunStore:
                     RunCheckpoint(
                         checkpoint_id=d["checkpoint_id"],
                         run_id=d["run_id"],
+                        plan_id=d.get("plan_id"),
+                        plan_version=d.get("plan_version"),
+                        checkpoint_kind=d.get("checkpoint_kind") or "stage_boundary",
                         stage=RunStage(d["stage"]),
+                        state=RunState(d["state"]) if d.get("state") else None,
+                        status=d.get("status") or "available",
+                        summary=d.get("summary"),
+                        recovery_action=d.get("recovery_action") or "none",
+                        recovery_eligible=bool(d.get("recovery_eligible")),
+                        recovery_reason=d.get("recovery_reason"),
                         shared_context_snapshot=SharedContext.model_validate_json(
                             d["shared_context_snapshot_json"]
+                        ),
+                        artifact_ref_ids=_load_json(
+                            d.get("artifact_ref_ids_json"), default=[]
+                        ),
+                        relation_ref_ids=_load_json(
+                            d.get("relation_ref_ids_json"), default=[]
                         ),
                         created_at=datetime.fromisoformat(
                             d["created_at"].replace("Z", "+00:00")
                         ),
+                        superseded_at=(
+                            datetime.fromisoformat(
+                                d["superseded_at"].replace("Z", "+00:00")
+                            )
+                            if d.get("superseded_at")
+                            else None
+                        ),
                     )
                 )
             return checkpoints
+
+    def get_latest_eligible_checkpoint(
+        self,
+        *,
+        run_id: str,
+        plan_id: Optional[str] = None,
+        plan_version: Optional[int] = None,
+    ) -> Optional[RunCheckpoint]:
+        checkpoints = self.get_run_checkpoints(run_id)
+        for checkpoint in checkpoints:
+            if checkpoint.status != CheckpointStatus.available:
+                continue
+            if not checkpoint.recovery_eligible:
+                continue
+            if plan_id is not None and checkpoint.plan_id != plan_id:
+                continue
+            if plan_version is not None and checkpoint.plan_version != plan_version:
+                continue
+            return checkpoint
+        return None
+
+    def update_run_checkpoint_status(
+        self,
+        checkpoint_id: str,
+        *,
+        status: CheckpointStatus,
+        recovery_eligible: Optional[bool] = None,
+        recovery_reason: Optional[str] = None,
+        superseded_at: Optional[datetime] = None,
+    ) -> None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                select recovery_eligible, recovery_reason, superseded_at
+                from run_checkpoints where checkpoint_id = ?
+                """,
+                (checkpoint_id,),
+            ).fetchone()
+            if row is None:
+                raise LookupError(f"checkpoint {checkpoint_id} not found")
+            conn.execute(
+                """
+                update run_checkpoints set
+                    status = ?,
+                    recovery_eligible = ?,
+                    recovery_reason = ?,
+                    superseded_at = ?
+                where checkpoint_id = ?
+                """,
+                (
+                    status.value,
+                    (
+                        int(recovery_eligible)
+                        if recovery_eligible is not None
+                        else row["recovery_eligible"]
+                    ),
+                    recovery_reason
+                    if recovery_reason is not None
+                    else row["recovery_reason"],
+                    (
+                        superseded_at.isoformat()
+                        if superseded_at is not None
+                        else row["superseded_at"]
+                    ),
+                    checkpoint_id,
+                ),
+            )
+
+    def invalidate_checkpoints_for_run(
+        self,
+        run_id: str,
+        *,
+        plan_id: Optional[str] = None,
+        exclude_checkpoint_ids: Optional[List[str]] = None,
+        status: CheckpointStatus = CheckpointStatus.invalidated,
+        recovery_reason: Optional[str] = None,
+    ) -> int:
+        exclude_checkpoint_ids = exclude_checkpoint_ids or []
+        with self._lock, self._connect() as conn:
+            clauses = ["run_id = ?", "status = ?"]
+            where_params: List[Any] = [run_id, CheckpointStatus.available.value]
+            if plan_id is not None:
+                clauses.append("plan_id = ?")
+                where_params.append(plan_id)
+            if exclude_checkpoint_ids:
+                placeholders = ",".join("?" * len(exclude_checkpoint_ids))
+                clauses.append(f"checkpoint_id not in ({placeholders})")
+                where_params.extend(exclude_checkpoint_ids)
+            query = f"""
+                update run_checkpoints set
+                    status = ?,
+                    recovery_eligible = 0,
+                    recovery_reason = coalesce(?, recovery_reason),
+                    superseded_at = coalesce(superseded_at, ?)
+                where {' and '.join(clauses)}
+            """
+            params: List[Any] = [
+                status.value,
+                recovery_reason,
+                utc_now_iso(),
+                *where_params,
+            ]
+            return conn.execute(query, params).rowcount
 
     def cleanup_old_runs(self, days_to_keep: int) -> dict:
         from datetime import timedelta

@@ -447,6 +447,93 @@ def test_run_plan_cli_service_runtime_failure_stays_in_existing_transport(monkey
     assert failed["payload"]["failure_category"] == "runtime_failure"
 
 
+def test_run_plan_cli_audit_exposes_additive_checkpoint_metadata(tmp_path, monkeypatch, capsys):
+    _use_rule_fallback(monkeypatch)
+    service = _service(tmp_path)
+    created = service.create(
+        task="Create a CLI audit checkpoint case",
+        session_id="session_cli_audit",
+        source="chat",
+    )
+
+    audit_code, audit_data = _run_cli(
+        monkeypatch, capsys, tmp_path, "audit", "--run-id", created["run_id"]
+    )
+
+    assert audit_code == 0
+    assert audit_data["ok"] is True
+    assert audit_data["run_id"] == created["run_id"]
+    assert isinstance(audit_data["checkpoints"], list)
+    assert isinstance(audit_data["artifact_refs"], list)
+    assert isinstance(audit_data["relation_refs"], list)
+
+
+def test_run_plan_cli_recover_reuses_same_execution_bridge(monkeypatch, tmp_path, capsys):
+    _use_rule_fallback(monkeypatch)
+    service = _service(tmp_path)
+    created = service.create(
+        task="Recover a CLI checkpoint",
+        session_id="session_cli_recover",
+        source="chat",
+    )
+    _set_run_skill(service, created["run_id"])
+
+    monkeypatch.setattr(
+        type(service.engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(),
+    )
+
+    approved = service.action(
+        run_id=created["run_id"],
+        plan_id=created["plan_id"],
+        version=created["plan_version"],
+        action="approve",
+    )
+    assert approved["run_state"] == "failed"
+
+    audit = service.audit(run_id=created["run_id"])
+    checkpoint_id = next(
+        item["checkpoint_id"]
+        for item in audit["checkpoints"]
+        if item["checkpoint_kind"] == "approval_boundary" and item["recovery_eligible"] is True
+    )
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(service.engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    recover_code, recover_data = _run_cli(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "recover",
+        "--run-id",
+        created["run_id"],
+        "--checkpoint-id",
+        checkpoint_id,
+    )
+
+    assert recover_code == 0
+    assert recover_data["ok"] is True
+    assert recover_data["run_state"] == "completed"
+    assert recover_data["event_type"] == "checkpoint.recovered"
+
+
 def test_run_plan_cli_returns_nonzero_json_errors(tmp_path, monkeypatch, capsys):
     missing_code, missing_data = _run_cli(
         monkeypatch, capsys, tmp_path, "status", "--run-id", "run_missing"

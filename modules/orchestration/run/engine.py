@@ -18,7 +18,12 @@ from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
 from shared.schemas.run import (
     AuditRelationRef,
     AuditRelationType,
+    CheckpointEventPayload,
     ContractRun,
+    CheckpointKind,
+    CheckpointRecoveryAction,
+    CheckpointRecoveryRequest,
+    CheckpointStatus,
     ExecutionBridgeFailureCategory,
     P1RunStage,
     P1RunState,
@@ -122,16 +127,20 @@ class RunEngine:
         next_stage: RunStage,
         *,
         session_id: Optional[str] = None,
+        force: bool = False,
     ) -> Run:
         old_state = run.status
         old_stage = run.stage
-        self._validate_transition(old_state, old_stage, next_state, next_stage)
+        if not force:
+            self._validate_transition(old_state, old_stage, next_state, next_stage)
 
         run.status = next_state
         run.stage = next_stage
         run.updated_at = utc_now()
         if next_state in {RunState.completed, RunState.failed, RunState.cancelled}:
             run.finished_at = run.updated_at
+        else:
+            run.finished_at = None
         self.store.update_run(run)
 
         if old_state != next_state:
@@ -350,12 +359,7 @@ class RunEngine:
         return {
             "run_id": run_id,
             "checkpoints": [
-                {
-                    "checkpoint_id": checkpoint.checkpoint_id,
-                    "run_id": checkpoint.run_id,
-                    "stage": checkpoint.stage.value,
-                    "created_at": checkpoint.created_at,
-                }
+                self._checkpoint_summary(checkpoint)
                 for checkpoint in self.store.get_run_checkpoints(run_id)
             ],
             "artifact_refs": [
@@ -454,6 +458,102 @@ class RunEngine:
         normalized = " ".join(reason.strip().split())
         return normalized[:240] if normalized else None
 
+    def _checkpoint_contract_view(self, checkpoint: RunCheckpoint) -> Dict[str, Optional[str]]:
+        if checkpoint.state is None:
+            return {
+                "state": None,
+                "stage": checkpoint.stage.value,
+            }
+        shadow_run = Run(
+            run_id=checkpoint.run_id,
+            entry_type="checkpoint",
+            status=checkpoint.state,
+            stage=checkpoint.stage,
+            shared_context=checkpoint.shared_context_snapshot,
+        )
+        contract = run_to_contract(shadow_run)
+        return {"state": contract.state.value, "stage": contract.stage.value}
+
+    def _checkpoint_summary(self, checkpoint: RunCheckpoint) -> Dict[str, Any]:
+        contract_view = self._checkpoint_contract_view(checkpoint)
+        return {
+            "checkpoint_id": checkpoint.checkpoint_id,
+            "run_id": checkpoint.run_id,
+            "plan_id": checkpoint.plan_id,
+            "plan_version": checkpoint.plan_version,
+            "checkpoint_kind": checkpoint.checkpoint_kind.value,
+            "stage": contract_view["stage"],
+            "state": contract_view["state"],
+            "status": checkpoint.status.value,
+            "summary": checkpoint.summary,
+            "recovery_action": checkpoint.recovery_action.value,
+            "recovery_eligible": checkpoint.recovery_eligible,
+            "recovery_reason": checkpoint.recovery_reason,
+            "artifact_ref_ids": checkpoint.artifact_ref_ids,
+            "relation_ref_ids": checkpoint.relation_ref_ids,
+            "created_at": checkpoint.created_at,
+            "superseded_at": checkpoint.superseded_at,
+        }
+
+    def _create_checkpoint(
+        self,
+        *,
+        run: Run,
+        plan: Optional[Plan],
+        checkpoint_kind: CheckpointKind,
+        summary: str,
+        recovery_action: CheckpointRecoveryAction = CheckpointRecoveryAction.none,
+        recovery_eligible: bool = False,
+        recovery_reason: Optional[str] = None,
+        status: CheckpointStatus = CheckpointStatus.available,
+        artifact_ref_ids: Optional[List[str]] = None,
+        relation_ref_ids: Optional[List[str]] = None,
+        session_id: Optional[str] = None,
+    ) -> RunCheckpoint:
+        checkpoint = RunCheckpoint(
+            checkpoint_id=f"chk_{uuid.uuid4().hex}",
+            run_id=run.run_id,
+            plan_id=plan.plan_id if plan is not None else None,
+            plan_version=plan.version if plan is not None else None,
+            checkpoint_kind=checkpoint_kind,
+            stage=run.stage,
+            state=run.status,
+            status=status,
+            summary=self._safe_reason_summary(summary),
+            recovery_action=recovery_action,
+            recovery_eligible=recovery_eligible,
+            recovery_reason=self._safe_reason_summary(recovery_reason),
+            shared_context_snapshot=(
+                run.shared_context.model_copy(deep=True)
+                if hasattr(run.shared_context, "model_copy")
+                else run.shared_context.copy(deep=True)
+            ),
+            artifact_ref_ids=artifact_ref_ids or [],
+            relation_ref_ids=relation_ref_ids or [],
+            created_at=utc_now(),
+        )
+        self.store.save_run_checkpoint(checkpoint)
+        contract_view = self._checkpoint_contract_view(checkpoint)
+        payload = CheckpointEventPayload(
+            checkpoint_id=checkpoint.checkpoint_id,
+            plan_id=checkpoint.plan_id,
+            plan_version=checkpoint.plan_version,
+            checkpoint_kind=checkpoint.checkpoint_kind,
+            status=checkpoint.status,
+            recovery_action=checkpoint.recovery_action,
+            recovery_eligible=checkpoint.recovery_eligible,
+            reason_summary=checkpoint.recovery_reason or checkpoint.summary,
+        ).model_dump(mode="json", exclude_none=True)
+        self._append_event(
+            run.run_id,
+            RunEventType.checkpoint_created.value,
+            session_id=session_id,
+            stage=contract_view["stage"],
+            state=contract_view["state"],
+            payload=payload,
+        )
+        return checkpoint
+
     def apply_plan_action(self, request: PlanActionRequest) -> Dict[str, Any]:
         run, plan = self._validate_plan_action(request)
         reason_summary = self._safe_reason_summary(request.reason)
@@ -483,8 +583,21 @@ class RunEngine:
                 state=contract_before.state.value,
                 payload={"plan_id": plan.plan_id, "version": plan.version},
             )
+            self._create_checkpoint(
+                run=run,
+                plan=plan,
+                checkpoint_kind=CheckpointKind.approval_boundary,
+                summary="Last approved execution boundary.",
+                recovery_action=CheckpointRecoveryAction.re_enter_execution_bridge,
+                recovery_eligible=True,
+                recovery_reason="Latest approved boundary can re-enter execution.",
+            )
             bridge_result = self._build_execution_bridge().start(run=run, plan=plan)
-            run = self._apply_approved_bridge_result(run=run, bridge_result=bridge_result)
+            run = self._apply_approved_bridge_result(
+                run=run,
+                plan=plan,
+                bridge_result=bridge_result,
+            )
             contract_run = self.to_contract_run(run)
             return {
                 "run": contract_run,
@@ -540,6 +653,10 @@ class RunEngine:
                 visibility=RunEventVisibility.audit,
             )
             self.store.save_audit_relation_ref(relation)
+            self.store.invalidate_checkpoints_for_run(
+                run.run_id,
+                recovery_reason="Checkpoint invalidated by replanned execution boundary.",
+            )
             run = self._transition_run(run, RunState.waiting_input, RunStage.plan_build)
             contract_run = self.to_contract_run(run)
             action_event = self._append_event(
@@ -574,6 +691,104 @@ class RunEngine:
             }
 
         raise ValueError("unsupported plan action")
+
+    def recover_from_checkpoint(
+        self,
+        request: CheckpointRecoveryRequest,
+    ) -> Dict[str, Any]:
+        run = self.store.get_run(request.run_id)
+        if not run:
+            raise LookupError(f"Run {request.run_id} not found")
+        plan = self.store.get_latest_plan(request.run_id)
+        if not plan:
+            raise LookupError(f"Plan for run {request.run_id} not found")
+        if plan.status != PlanStatus.approved:
+            raise ValueError("current plan is not recoverable because it is not approved")
+        checkpoints = self.store.get_run_checkpoints(request.run_id)
+        checkpoint = next(
+            (item for item in checkpoints if item.checkpoint_id == request.checkpoint_id),
+            None,
+        )
+        if checkpoint is None:
+            raise LookupError(
+                f"Checkpoint {request.checkpoint_id} not found for run {request.run_id}"
+            )
+        if checkpoint.run_id != request.run_id:
+            raise ValueError("checkpoint does not belong to run")
+        latest_checkpoint = self.store.get_latest_eligible_checkpoint(
+            run_id=request.run_id,
+            plan_id=plan.plan_id,
+            plan_version=plan.version,
+        )
+        if latest_checkpoint is None:
+            raise ValueError("no eligible recovery checkpoint exists for the current plan")
+        if latest_checkpoint.checkpoint_id != checkpoint.checkpoint_id:
+            raise ValueError("checkpoint is not the latest eligible recovery boundary")
+        if checkpoint.status != CheckpointStatus.available or not checkpoint.recovery_eligible:
+            raise ValueError("checkpoint is not recovery eligible")
+        if checkpoint.plan_id != plan.plan_id or checkpoint.plan_version != plan.version:
+            raise ValueError("checkpoint belongs to a stale or superseded plan version")
+        if run.status == RunState.completed:
+            raise ValueError("completed runs do not support checkpoint recovery")
+        if run.status != RunState.failed:
+            raise ValueError("checkpoint recovery is only supported for failed runs")
+
+        before = self.to_contract_run(run)
+        self._append_event(
+            run.run_id,
+            RunEventType.checkpoint_recovery_requested.value,
+            stage=before.stage.value,
+            state=before.state.value,
+            payload=CheckpointEventPayload(
+                checkpoint_id=checkpoint.checkpoint_id,
+                plan_id=checkpoint.plan_id,
+                plan_version=checkpoint.plan_version,
+                checkpoint_kind=checkpoint.checkpoint_kind,
+                status=checkpoint.status,
+                recovery_action=checkpoint.recovery_action,
+                recovery_eligible=checkpoint.recovery_eligible,
+                reason_summary=f"Recovery requested by {request.requested_by}.",
+            ).model_dump(mode="json", exclude_none=True),
+        )
+
+        run.shared_context = (
+            checkpoint.shared_context_snapshot.model_copy(deep=True)
+            if hasattr(checkpoint.shared_context_snapshot, "model_copy")
+            else checkpoint.shared_context_snapshot.copy(deep=True)
+        )
+        run = self._transition_run(
+            run,
+            RunState.waiting_input,
+            RunStage.plan_build,
+            force=True,
+        )
+        recovered_event = self._append_event(
+            run.run_id,
+            RunEventType.checkpoint_recovered.value,
+            stage=run_to_contract(run).stage.value,
+            state=run_to_contract(run).state.value,
+            payload=CheckpointEventPayload(
+                checkpoint_id=checkpoint.checkpoint_id,
+                plan_id=checkpoint.plan_id,
+                plan_version=checkpoint.plan_version,
+                checkpoint_kind=checkpoint.checkpoint_kind,
+                status=checkpoint.status,
+                recovery_action=checkpoint.recovery_action,
+                recovery_eligible=checkpoint.recovery_eligible,
+                reason_summary="Recovered to the latest approved execution boundary.",
+            ).model_dump(mode="json", exclude_none=True),
+        )
+        bridge_result = self._build_execution_bridge().start(run=run, plan=plan)
+        run = self._apply_approved_bridge_result(
+            run=run,
+            plan=plan,
+            bridge_result=bridge_result,
+        )
+        return {
+            "run": self.to_contract_run(run),
+            "plan": plan,
+            "event": self._event_summary(recovered_event),
+        }
 
     def _build_execution_bridge(self) -> ApprovedPlanExecutionBridge:
         skill_engine = SkillEngineExecuteTool()
@@ -653,14 +868,44 @@ class RunEngine:
         self,
         *,
         run: Run,
+        plan: Plan,
         bridge_result: ApprovedPlanExecutionResult,
     ) -> Run:
         if bridge_result.started:
             run = self._transition_run(run, RunState.running, RunStage.subagent_execute)
             self._emit_execution_lifecycle_events(run=run, bridge_result=bridge_result)
             self._persist_bridge_refs(run=run, bridge_result=bridge_result)
+            artifact_ref_ids = [
+                artifact_ref.artifact_id for artifact_ref in bridge_result.artifact_refs
+            ]
+            relation_ref_ids = [
+                relation_ref.relation_id for relation_ref in bridge_result.relation_refs
+            ]
+            self._create_checkpoint(
+                run=run,
+                plan=plan,
+                checkpoint_kind=CheckpointKind.execution_boundary,
+                summary="Execution bridge started with bounded run context.",
+                recovery_action=CheckpointRecoveryAction.none,
+                recovery_eligible=False,
+                recovery_reason="Recover from the latest approved boundary instead of mid-execution state.",
+                artifact_ref_ids=artifact_ref_ids,
+                relation_ref_ids=relation_ref_ids,
+            )
             if bridge_result.completed:
+                run.result_summary = bridge_result.result_summary
                 run = self._transition_run(run, RunState.completed, RunStage.done)
+                self._create_checkpoint(
+                    run=run,
+                    plan=plan,
+                    checkpoint_kind=CheckpointKind.completion_boundary,
+                    summary="Execution completed and the run reached a terminal boundary.",
+                    recovery_action=CheckpointRecoveryAction.none,
+                    recovery_eligible=False,
+                    recovery_reason="Completed runs do not support checkpoint recovery.",
+                    artifact_ref_ids=artifact_ref_ids,
+                    relation_ref_ids=relation_ref_ids,
+                )
                 self._append_event(
                     run.run_id,
                     RunEventType.run_completed.value,
@@ -674,6 +919,17 @@ class RunEngine:
                 return run
 
             run = self._transition_run(run, RunState.failed, RunStage.done)
+            self._create_checkpoint(
+                run=run,
+                plan=plan,
+                checkpoint_kind=CheckpointKind.failure_boundary,
+                summary="Execution failed after entering the execution bridge.",
+                recovery_action=CheckpointRecoveryAction.retry_execution_from_approved_boundary,
+                recovery_eligible=False,
+                recovery_reason="Recover from the latest approved boundary checkpoint.",
+                artifact_ref_ids=artifact_ref_ids,
+                relation_ref_ids=relation_ref_ids,
+            )
             self._append_event(
                 run.run_id,
                 RunEventType.run_failed.value,
@@ -691,6 +947,15 @@ class RunEngine:
             return run
 
         run = self._transition_run(run, RunState.failed, RunStage.done)
+        self._create_checkpoint(
+            run=run,
+            plan=plan,
+            checkpoint_kind=CheckpointKind.failure_boundary,
+            summary="Execution failed before the execution bridge could start.",
+            recovery_action=CheckpointRecoveryAction.retry_execution_from_approved_boundary,
+            recovery_eligible=False,
+            recovery_reason="Recover from the latest approved boundary checkpoint.",
+        )
         self._append_event(
             run.run_id,
             RunEventType.run_failed.value,

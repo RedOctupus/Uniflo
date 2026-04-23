@@ -325,6 +325,27 @@ def test_get_audit_summary_returns_explicit_reference_arrays():
     )
 
 
+def test_audit_summary_exposes_additive_checkpoint_metadata_on_failure(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Query checkpoint audit metadata")
+    run_id = created["run"]["run_id"]
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(),
+    )
+    _apply_action(client, run_id, created["plan"], "approve")
+
+    response = client.get(f"/api/runs/{run_id}/audit")
+    assert response.status_code == 200
+    checkpoints = response.json()["checkpoints"]
+    assert checkpoints[0]["checkpoint_kind"] == "failure_boundary"
+    assert checkpoints[1]["checkpoint_kind"] == "approval_boundary"
+    assert checkpoints[1]["recovery_action"] == "re_enter_execution_bridge"
+    assert checkpoints[1]["recovery_eligible"] is True
+
+
 def test_run_timeline_queries_return_not_found_for_unknown_run():
     client = TestClient(app)
 

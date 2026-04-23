@@ -1,3 +1,4 @@
+import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -191,3 +192,28 @@ def test_p5_d_job_run_queries_and_resume_from_checkpoint(
     assert resumed_run.stage == "plan_build"
     # Should be the original goal since the snapshot was taken before we updated it
     assert resumed_run.shared_context.goal == "Execute background job test_job_2"
+
+
+def test_p5_e_legacy_checkpoint_rows_remain_readable(run_store):
+    run = RunEngine(run_store).create_run(entry_type="test", goal="legacy checkpoint")
+    with sqlite3.connect(run_store.db_path) as conn:
+        conn.execute(
+            """
+            insert into run_checkpoints (
+                checkpoint_id, run_id, stage, shared_context_snapshot_json, created_at
+            ) values (?, ?, ?, ?, ?)
+            """,
+            (
+                "chk_legacy",
+                run.run_id,
+                "plan_build",
+                '{"goal":"legacy checkpoint","constraints":[],"confirmed_facts":{},"artifact_refs":[],"used_skills":[],"used_tools":[],"used_mcps":[],"data_ingest_sources":[]}',
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+
+    checkpoints = run_store.get_run_checkpoints(run.run_id)
+    assert len(checkpoints) == 1
+    assert checkpoints[0].checkpoint_id == "chk_legacy"
+    assert checkpoints[0].plan_id is None
+    assert checkpoints[0].recovery_eligible is False

@@ -60,14 +60,6 @@ class Run(BaseModel):
     finished_at: Optional[datetime] = None
 
 
-class RunCheckpoint(BaseModel):
-    checkpoint_id: str
-    run_id: str
-    stage: RunStage
-    shared_context_snapshot: SharedContext
-    created_at: datetime = Field(default_factory=utc_now)
-
-
 class P1RunState(str, Enum):
     created = "created"
     planning = "planning"
@@ -155,6 +147,9 @@ class RunEventType(str, Enum):
     execution_step_completed = "execution.step_completed"
     execution_step_failed = "execution.step_failed"
     checkpoint_created = "checkpoint.created"
+    checkpoint_recovery_requested = "checkpoint.recovery_requested"
+    checkpoint_recovered = "checkpoint.recovered"
+    checkpoint_recovery_failed = "checkpoint.recovery_failed"
     artifact_created = "artifact.created"
     audit_relation_recorded = "audit.relation_recorded"
     run_failed = "run.failed"
@@ -208,6 +203,9 @@ class AuditRelationType(str, Enum):
 class CheckpointKind(str, Enum):
     manual = "manual"
     stage_boundary = "stage_boundary"
+    approval_boundary = "approval_boundary"
+    execution_boundary = "execution_boundary"
+    completion_boundary = "completion_boundary"
     failure_boundary = "failure_boundary"
     system = "system"
 
@@ -217,6 +215,32 @@ class CheckpointStatus(str, Enum):
     superseded = "superseded"
     invalidated = "invalidated"
     deleted = "deleted"
+
+
+class CheckpointRecoveryAction(str, Enum):
+    none = "none"
+    re_enter_execution_bridge = "re_enter_execution_bridge"
+    retry_execution_from_approved_boundary = "retry_execution_from_approved_boundary"
+
+
+class RunCheckpoint(BaseModel):
+    checkpoint_id: str
+    run_id: str
+    plan_id: Optional[str] = None
+    plan_version: Optional[int] = None
+    checkpoint_kind: CheckpointKind = CheckpointKind.stage_boundary
+    stage: RunStage
+    state: Optional[RunState] = None
+    status: CheckpointStatus = CheckpointStatus.available
+    summary: Optional[str] = None
+    recovery_action: CheckpointRecoveryAction = CheckpointRecoveryAction.none
+    recovery_eligible: bool = False
+    recovery_reason: Optional[str] = None
+    shared_context_snapshot: SharedContext
+    artifact_ref_ids: List[str] = Field(default_factory=list)
+    relation_ref_ids: List[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+    superseded_at: Optional[datetime] = None
 
 
 class EnvironmentStatus(str, Enum):
@@ -321,6 +345,24 @@ class ExecutionEventPayload(BaseModel):
     reason_summary: Optional[str] = None
     artifact_ids: List[str] = Field(default_factory=list)
     result_summary: Optional[Dict[str, Any]] = None
+
+
+class CheckpointEventPayload(BaseModel):
+    checkpoint_id: str
+    plan_id: Optional[str] = None
+    plan_version: Optional[int] = None
+    checkpoint_kind: Optional[CheckpointKind] = None
+    status: Optional[CheckpointStatus] = None
+    recovery_action: Optional[CheckpointRecoveryAction] = None
+    recovery_eligible: Optional[bool] = None
+    reason_summary: Optional[str] = None
+
+
+class CheckpointRecoveryRequest(BaseModel):
+    run_id: str
+    checkpoint_id: str
+    requested_by: str = "default_user"
+    requested_at: datetime = Field(default_factory=utc_now)
 
 
 class SkillSelectionCandidateSummary(BaseModel):

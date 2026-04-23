@@ -453,6 +453,12 @@ def test_plan_action_api_approve_bridge_unavailable_is_additive_failure(monkeypa
     failed = [event for event in events.json()["events"] if event["event_type"] == "run.failed"][0]
     assert failed["payload"]["failure_category"] == "bridge_unavailable"
 
+    audit = client.get(f"/api/runs/{run_id}/audit")
+    checkpoints = audit.json()["checkpoints"]
+    assert checkpoints[0]["checkpoint_kind"] == "failure_boundary"
+    assert checkpoints[1]["checkpoint_kind"] == "approval_boundary"
+    assert checkpoints[1]["recovery_eligible"] is True
+
 
 def test_plan_action_api_approve_unsupported_plan_is_additive_failure(monkeypatch):
     client = TestClient(app)
@@ -547,6 +553,118 @@ def test_plan_action_api_approve_runtime_failure_is_additive_failure(monkeypatch
     assert "execution.step_failed" in event_types
     failed = [event for event in events.json()["events"] if event["event_type"] == "run.failed"][0]
     assert failed["payload"]["failure_category"] == "runtime_failure"
+
+
+def test_checkpoint_recover_api_reenters_same_execution_bridge(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Recover this plan through the API")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+    _set_run_skill(run_id)
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(),
+    )
+
+    approve = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": plan["plan_id"],
+            "version": plan["version"],
+            "action": "approve",
+        },
+    )
+    assert approve.status_code == 200
+
+    audit = client.get(f"/api/runs/{run_id}/audit").json()
+    checkpoint_id = next(
+        item["checkpoint_id"]
+        for item in audit["checkpoints"]
+        if item["checkpoint_kind"] == "approval_boundary" and item["recovery_eligible"] is True
+    )
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"skill_id": "skills/default/meituan-travel"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    recovered = client.post(
+        f"/api/runs/{run_id}/checkpoints/{checkpoint_id}/recover",
+        json={"requested_by": "default_user"},
+    )
+
+    assert recovered.status_code == 200
+    data = recovered.json()
+    assert set(data) == {"ok", "run", "plan", "event"}
+    assert data["run"]["state"] == "completed"
+    assert data["run"]["stage"] == "complete"
+    assert data["event"]["event_type"] == "checkpoint.recovered"
+
+
+def test_checkpoint_recover_api_rejects_ineligible_checkpoint(monkeypatch):
+    client = TestClient(app)
+    created = _create_run(client, "Reject checkpoint recovery through the API")
+    run_id = created["run"]["run_id"]
+    plan = created["plan"]
+    _set_run_skill(run_id)
+
+    async def fake_runtime_failure(**kwargs):
+        return (
+            ExecutionResult(
+                success=False,
+                error_code="SKILL_EXECUTION_FAILED",
+                summary="runtime failed safely",
+                payload={},
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_runtime_failure)
+        ),
+    )
+
+    approve = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={
+            "plan_id": plan["plan_id"],
+            "version": plan["version"],
+            "action": "approve",
+        },
+    )
+    assert approve.status_code == 200
+
+    audit = client.get(f"/api/runs/{run_id}/audit").json()
+    failure_checkpoint_id = next(
+        item["checkpoint_id"]
+        for item in audit["checkpoints"]
+        if item["checkpoint_kind"] == "failure_boundary"
+    )
+
+    recovered = client.post(
+        f"/api/runs/{run_id}/checkpoints/{failure_checkpoint_id}/recover",
+        json={"requested_by": "default_user"},
+    )
+
+    assert recovered.status_code == 409
 
 
 def test_plan_action_api_reject_cancels_run_and_keeps_safe_summary():

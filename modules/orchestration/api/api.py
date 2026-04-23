@@ -41,6 +41,7 @@ from modules.orchestration.api.models import (
     AgentStatusResponse,
     ChatRequest,
     ChatResponse,
+    CheckpointRecoveryApiRequest,
     CurrentPlanResponse,
     PlanActionApiRequest,
     PlanActionResponse,
@@ -64,7 +65,7 @@ from shared.schemas.assets import (
 )
 from shared.schemas.background_jobs import BackgroundJob
 from shared.schemas.market import MarketItem
-from shared.schemas.run import PlanActionRequest, RunState
+from shared.schemas.run import CheckpointRecoveryRequest, PlanActionRequest, RunState
 
 run_store = RunStore()
 run_engine = RunEngine(run_store)
@@ -228,6 +229,32 @@ async def apply_plan_action(run_id: str, request: PlanActionApiRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except NotImplementedError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return PlanActionResponse(
+        ok=True, run=result["run"], plan=result["plan"], event=result["event"]
+    )
+
+
+@app.post(
+    "/api/runs/{run_id}/checkpoints/{checkpoint_id}/recover",
+    response_model=PlanActionResponse,
+)
+async def recover_run_from_checkpoint(
+    run_id: str,
+    checkpoint_id: str,
+    request: CheckpointRecoveryApiRequest,
+):
+    try:
+        result = run_engine.recover_from_checkpoint(
+            CheckpointRecoveryRequest(
+                run_id=run_id,
+                checkpoint_id=checkpoint_id,
+                requested_by=request.requested_by,
+            )
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return PlanActionResponse(

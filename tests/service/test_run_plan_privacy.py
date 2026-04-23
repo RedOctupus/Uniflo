@@ -339,3 +339,70 @@ def test_execution_bridge_success_audit_refs_remain_reference_only(monkeypatch):
     assert "/Users/" not in serialized
     assert "result.json" not in serialized
     assert "artifact://" in serialized
+
+
+def test_checkpoint_recovery_payloads_remain_bounded(monkeypatch):
+    client = TestClient(app)
+    created = client.post(
+        "/api/runs",
+        json={
+            "task": "Recovery privacy boundary",
+            "session_id": "session_recovery_privacy",
+            "owner_id": "default_user",
+            "source": "chat",
+            "target_type": "prompt",
+        },
+    )
+    assert created.status_code == 200
+    run_id = created.json()["run"]["run_id"]
+    plan_id = created.json()["plan"]["plan_id"]
+    version = created.json()["plan"]["version"]
+    _set_run_skill(run_id)
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(),
+    )
+
+    approve = client.post(
+        f"/api/runs/{run_id}/plan/actions",
+        json={"plan_id": plan_id, "version": version, "action": "approve"},
+    )
+    assert approve.status_code == 200
+
+    audit = client.get(f"/api/runs/{run_id}/audit").json()
+    checkpoint_id = next(
+        item["checkpoint_id"]
+        for item in audit["checkpoints"]
+        if item["checkpoint_kind"] == "approval_boundary" and item["recovery_eligible"] is True
+    )
+
+    async def fake_execute(**kwargs):
+        return (
+            ExecutionResult(
+                success=True,
+                summary="Executed approved skill candidate successfully.",
+                payload={"path": "/Users/private/result.json"},
+            ),
+            _data_result(kwargs["request"]),
+        )
+
+    monkeypatch.setattr(
+        type(api_module.run_engine),
+        "_build_execution_bridge",
+        lambda self: ApprovedPlanExecutionBridge(
+            ApprovedPlanExecutor(candidate_executor=fake_execute)
+        ),
+    )
+
+    recovered = client.post(
+        f"/api/runs/{run_id}/checkpoints/{checkpoint_id}/recover",
+        json={"requested_by": "token=sk-test-secret-token-1234567890 /Users/private"},
+    )
+    assert recovered.status_code == 200
+
+    events = client.get(f"/api/runs/{run_id}/events")
+    serialized = events.text + recovered.text
+    assert "sk-test-secret-token" not in serialized
+    assert "/Users/" not in serialized
