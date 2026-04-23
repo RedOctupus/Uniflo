@@ -1,8 +1,7 @@
 import json
-from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
-from modules.data_ingest.skill_registry.registry import skill_library
+from modules.data_ingest.skill_registry.registry import LocalSkillLibrary, skill_library
 from modules.data_ingest.skill_registry.sources.base import BaseSkillSource
 from shared.schemas.skill_source import (
     EligibilityCheckSchema,
@@ -16,6 +15,9 @@ from shared.schemas.skill_source import (
 
 
 class LocalSkillSource(BaseSkillSource):
+    def __init__(self, library: LocalSkillLibrary | None = None) -> None:
+        self.library = library or skill_library
+
     @property
     def source_type(self) -> SkillSourceType:
         return SkillSourceType.LOCAL
@@ -23,7 +25,7 @@ class LocalSkillSource(BaseSkillSource):
     async def search(
         self, query: str, limit: int = 5, **kwargs: Any
     ) -> SearchResultSchema:
-        manifests = skill_library.list_manifests()
+        manifests = self.library.list_manifests()
         items = []
         for m in manifests:
             if (
@@ -46,7 +48,7 @@ class LocalSkillSource(BaseSkillSource):
 
     async def inspect(self, source_ref: str, **kwargs: Any) -> InspectResultSchema:
         try:
-            manifest = skill_library.get_manifest(source_ref)
+            manifest = self.library.get_manifest(source_ref)
             return InspectResultSchema(
                 source_type=self.source_type,
                 source_ref=source_ref,
@@ -70,7 +72,7 @@ class LocalSkillSource(BaseSkillSource):
     async def install(self, source_ref: str, **kwargs: Any) -> InstallResultSchema:
         # Local skills are already installed.
         try:
-            manifest = skill_library.get_manifest(source_ref)
+            manifest = self.library.get_manifest(source_ref)
             return InstallResultSchema(
                 source_type=self.source_type,
                 source_ref=source_ref,
@@ -92,7 +94,7 @@ class LocalSkillSource(BaseSkillSource):
         self, source_ref: str, **kwargs: Any
     ) -> EligibilityCheckSchema:
         try:
-            bundle = skill_library.load_bundle(source_ref)
+            self.library.load_bundle(source_ref)
             return EligibilityCheckSchema(
                 source_type=self.source_type,
                 source_ref=source_ref,

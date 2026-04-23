@@ -1,8 +1,11 @@
 import asyncio
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
+from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
 from modules.data_ingest.skill_registry.sources.manager import skill_source_manager
 from modules.orchestration.runtime.tools.base import ToolResult
 from shared.schemas.skill_source import (
@@ -49,6 +52,55 @@ async def test_local_skill_source_schemas():
 
         elig_res = await source.check_eligibility(ref)
         assert elig_res.state == SkillSourceState.BLOCKED
+
+
+@pytest.mark.asyncio
+async def test_local_skill_source_supports_injected_library(tmp_path):
+    user_root = tmp_path / "skills" / "user"
+    default_root = tmp_path / "skills" / "default"
+    library = LocalSkillLibrary(user_root, default_root=default_root)
+    source = LocalSkillSource(library)
+    skill_dir = user_root / "controlled_weather"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "skill_id": "controlled_weather",
+                "name": "controlled_weather",
+                "platform": "weather",
+                "category": "forecast",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "status": "active",
+                "entrypoint": "skill.json",
+                "output_schema": "DataResult@v1",
+                "workflow_compatible": True,
+                "description": "controlled sample",
+                "capabilities": {
+                    "domains": ["weather"],
+                    "resources": ["forecast"],
+                    "intents": ["search"],
+                    "executable_modes": ["single_skill_run"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: controlled_weather\ndescription: controlled sample\n---\n",
+        encoding="utf-8",
+    )
+    (skill_dir / "skill.json").write_text(
+        json.dumps({"steps": [{"id": "collect", "tool": "data_ingest_fetch", "args": {}}]}),
+        encoding="utf-8",
+    )
+
+    search_res = await source.search("controlled")
+    assert any(item.source_ref == "controlled_weather" for item in search_res.items)
+
+    elig_res = await source.check_eligibility("controlled_weather")
+    assert elig_res.state == SkillSourceState.RUNNABLE
+    assert elig_res.is_runnable is True
 
 
 @pytest.mark.asyncio

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from shared.utils.exceptions import ToolError
 
 from modules.data_ingest.skill_registry.models import (
+    SkillCapabilityManifest,
     SkillBundle,
     SkillManifest,
     SkillStatus,
@@ -24,7 +26,7 @@ class SkillFactory:
     def __init__(self, library: Optional[LocalSkillLibrary] = None) -> None:
         self.library = library or skill_library
 
-    def create_skill(
+    def build_skill_bundle(
         self,
         *,
         platform: str,
@@ -33,11 +35,15 @@ class SkillFactory:
         adapter_spec: Optional[Dict[str, Any]] = None,
         name: Optional[str] = None,
         status: SkillStatus = SkillStatus.ACTIVE,
+        capabilities: SkillCapabilityManifest | Dict[str, Any] | None = None,
+        target_root: Path | None = None,
+        source_type: str = "local_factory",
+        source_ref: str = "",
+        installed_by: str = "skill_factory",
     ) -> SkillBundle:
+        target_base = target_root or self.library.root
         skill_id = f"{platform}_{category}_{_slugify(name or description or platform)}"
-        target_dir = self.library.root / skill_id
-        if target_dir.exists():
-            raise ToolError(f"Skill already exists: {skill_id}")
+        target_dir = target_base / skill_id
 
         adapter_config = {"adapter_name": "mock", **(adapter_spec or {})}
         if "adapter_name" not in adapter_config:
@@ -80,20 +86,45 @@ class SkillFactory:
             workflow_compatible=True,
             description=description,
             adapter_name=adapter_config["adapter_name"],
-            source_type="local_factory",
-            source_ref="",
+            capabilities=capabilities,
+            source_type=source_type,
+            source_ref=source_ref,
             installed_at=created_at,
-            installed_by="skill_factory",
+            installed_by=installed_by,
             skill_dir=str(target_dir),
         )
         skill_markdown = self._render_skill_markdown(manifest, skill_definition)
-        bundle = SkillBundle(
+        return SkillBundle(
             manifest=manifest,
             skill_markdown=skill_markdown,
             skill_definition=skill_definition,
             adapter_config=adapter_config,
             skill_path=target_dir,
         )
+
+    def create_skill(
+        self,
+        *,
+        platform: str,
+        category: str,
+        description: str,
+        adapter_spec: Optional[Dict[str, Any]] = None,
+        name: Optional[str] = None,
+        status: SkillStatus = SkillStatus.ACTIVE,
+    ) -> SkillBundle:
+        bundle = self.build_skill_bundle(
+            platform=platform,
+            category=category,
+            description=description,
+            adapter_spec=adapter_spec,
+            name=name,
+            status=status,
+        )
+        target_dir = bundle.skill_path
+        if target_dir is None:
+            raise ToolError("Skill bundle missing path")
+        if target_dir.exists():
+            raise ToolError(f"Skill already exists: {bundle.manifest.skill_id}")
         self._persist_bundle(bundle)
         return bundle
 

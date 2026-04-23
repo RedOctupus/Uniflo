@@ -477,6 +477,30 @@ class WeatherConnector(BaseConnector):
         adapter_name: str,
         adapter_config: Dict[str, Any],
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        if adapter_name == "mock":
+            place_name = str(adapter_config.get("location") or _extract_weather_location(query))
+            records: List[Dict[str, Any]] = []
+            for index, date in enumerate(["2026-04-24", "2026-04-25", "2026-04-26"]):
+                records.append(
+                    {
+                        "id": f"weather_forecast_{place_name}_{date}",
+                        "source_url": "https://example.com/mock-weather",
+                        "title": f"{place_name} {date} 天气预报",
+                        "location": place_name,
+                        "tags": ["weather", "forecast", "mock"],
+                        "extra": {
+                            "date": date,
+                            "temperature_max": 24 + index,
+                            "temperature_min": 16 + index,
+                            "precipitation_probability_max": 20 + index * 10,
+                            "wind_speed_10m_max": 12 + index,
+                            "weather_code": 1 + index,
+                            "provider": "mock-weather",
+                        },
+                    }
+                )
+            return records, []
+
         errors: List[str] = []
         if adapter_name not in {"open_meteo", "http_open_meteo", "mock"}:
             errors.append(

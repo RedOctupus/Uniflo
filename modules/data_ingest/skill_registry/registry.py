@@ -98,6 +98,7 @@ class LocalSkillLibrary:
         source_type: str,
         source_ref: str,
         installed_by: str,
+        allow_overwrite: bool = True,
     ) -> SkillManifest:
         manifest = bundle.manifest.model_copy(deep=True)
         now = utc_now_iso()
@@ -123,6 +124,8 @@ class LocalSkillLibrary:
         if manifest.category not in {item.value for item in Category}:
             raise ToolError(f"Unsupported skill category={manifest.category}")
 
+        if target_dir.exists() and not allow_overwrite:
+            raise ToolError(f"Skill already exists: {manifest.skill_id}")
         if target_dir.exists():
             shutil.rmtree(target_dir)
         target_dir.mkdir(parents=True, exist_ok=False)
@@ -140,6 +143,23 @@ class LocalSkillLibrary:
             encoding="utf-8",
         )
         return manifest
+
+    def register(
+        self,
+        bundle: SkillBundle,
+        *,
+        source_type: str,
+        source_ref: str,
+        installed_by: str,
+        allow_overwrite: bool = True,
+    ) -> SkillManifest:
+        return self.register_bundle(
+            bundle,
+            source_type=source_type,
+            source_ref=source_ref,
+            installed_by=installed_by,
+            allow_overwrite=allow_overwrite,
+        )
 
     def import_skill_from_path(
         self,

@@ -1,6 +1,7 @@
 import json
 
 from modules.data_ingest.skill_registry import LocalSkillLibrary, SkillFactory
+from shared.schemas.skill_manifest import SkillCapabilityManifest
 
 
 def test_skill_factory_persists_bundle(tmp_path):
@@ -26,6 +27,30 @@ def test_skill_factory_persists_bundle(tmp_path):
     loaded = library.load_bundle(bundle.manifest.skill_id)
     assert loaded.manifest.output_schema == "DataResult@v1"
     assert loaded.manifest.capabilities is None
+
+
+def test_skill_factory_can_build_controlled_bundle_without_persisting(tmp_path):
+    library = LocalSkillLibrary(tmp_path / "user", default_root=tmp_path / "default")
+    factory = SkillFactory(library)
+
+    bundle = factory.build_skill_bundle(
+        platform="weather",
+        category="forecast",
+        description="受控天气预报 skill",
+        name="Controlled Weather Skill",
+        capabilities=SkillCapabilityManifest(
+            domains=["weather"],
+            resources=["forecast"],
+            intents=["search"],
+            executable_modes=["single_skill_run"],
+        ),
+    )
+
+    assert bundle.skill_path is not None
+    assert not bundle.skill_path.exists()
+    assert bundle.manifest.capabilities is not None
+    assert bundle.manifest.capabilities.executable_modes == ["single_skill_run"]
+    assert bundle.skill_definition["steps"][0]["tool"] == "data_ingest_fetch"
 
 
 def test_library_can_import_skill_from_path(tmp_path):

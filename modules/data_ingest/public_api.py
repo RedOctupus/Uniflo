@@ -13,6 +13,11 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from modules.data_ingest.skill_registry import SkillBundle
+    from shared.schemas.skill_creation import (
+        SkillCreationFailure,
+        SkillCreationRequest,
+        SkillCreationResult,
+    )
     from shared.schemas.data_result import DataResult
     from shared.schemas.skill_manifest import SkillManifest
 
@@ -72,6 +77,15 @@ def create_skill(**definition: Any) -> "SkillBundle":
     from modules.data_ingest.skill_registry import skill_factory
 
     return skill_factory.create_skill(**definition)
+
+
+async def create_skill_with_framework(
+    request: "SkillCreationRequest | dict[str, Any]",
+) -> "SkillCreationResult | SkillCreationFailure":
+    """Recommended formal creation framework entry for controlled local skill creation."""
+    from modules.data_ingest.skill_registry import skill_creation_service
+
+    return await skill_creation_service.create_skill(request)
 
 
 INTERNALS_NOT_RECOMMENDED = (
