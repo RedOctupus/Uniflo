@@ -43,6 +43,15 @@
 | `未开始`   | 当前无正式实现，或仅停留在文档/原型层             |
 | `需重构`   | 当前有实现，但需要按 `Run` 主线或模块边界重新收口 |
 
+## `007` Closeout Note
+
+`007-p1-closeout-and-acceptance-hardening` 对本表的解释边界做了正式收口：
+
+- 当前已宣告完成的 P1，指已落地并验收通过的 run-owned 主链：
+  `create -> plan -> auto skill select/bind -> approve -> execute -> checkpoint query -> recover`
+- 本表中与该主链直接对应的能力，应按当前真实仓库状态反映为已完成或已形成 accepted P1 baseline。
+- chat / market / scheduler 全量收口、多角色协议、memory、recommendation、frontend 完整体验等仍是后续范围，不应因为本次 closeout 被误判为已完成。
+
 ## 功能矩阵
 
 | 能力域 | 必须实现的底层功能 | 优先级层级 | 说明 | 对应先进理念 | 对应用户体验 | 完成情况 | 当前依据 | 主要缺口 |
@@ -57,8 +66,8 @@
 | 记忆层 | 记忆默认参与决策 | `P3-Long-term Evolution` | 在计划、执行、推荐阶段默认读取用户画像和历史 run/asset 经验 | DeerFlow 的记忆默认驱动执行与个性化 | 自动召回相关历史与偏好、展示运行总结与复用建议 | `未开始` | 当前记忆更多是被动查询，尚未成为默认输入 | 缺默认注入、决策影响链路和行为策略 |
 | 记忆层 | 记忆写回与知识固化 | `P3-Long-term Evolution` | 将 run 经验、用户反馈和高频模式写回用户记忆与资产记忆 | DeerFlow 的经验闭环与持续学习 | 自动召回相关历史与偏好、查看 Skill 运行历史 | `未开始` | 当前缺经验到记忆层的写回机制 | 缺写回策略、知识提纯和版本化存储 |
 | 需求理解 | 需求解析与参数抽取 | `P1-Core Platform` | 识别意图、参数、缺失信息 | DeerFlow 的前置分析与计划前澄清 | 执行前追问缺失信息 | `部分完成` | 已有 planner / follow_up / missing_info 基础 | 中文口语、边界条件和鲁棒性仍需加强 |
-| 计划层 | 执行计划生成 | `P1-Core Platform` | 在执行前形成明确计划对象 | DeerFlow 的 planner、计划先行与显式控制面 | 展示执行计划并允许确认 | `部分完成` | 有 planning 相关目录和 prompt，但缺正式 plan 产品对象 | 缺可返回前端的结构化计划、可编辑性和确认流程 |
-| 人机协同 | 计划确认与打回机制 | `P1-Core Platform` | 对关键计划支持人工确认、修改、重试 | DeerFlow 的 HITL / humans-in-the-loop 与可控执行 | 展示执行计划并允许确认 | `未开始` | 当前未见正式交互框架 | 缺 API、状态机和前端确认 UI |
+| 计划层 | 执行计划生成 | `P1-Core Platform` | 在执行前形成明确计划对象 | DeerFlow 的 planner、计划先行与显式控制面 | 展示执行计划并允许确认 | `已完成` | `001`-`002` 已建立正式 `Plan` 对象、real planner 与 fallback planner，并进入当前 run 主链 | 更丰富的前端编辑与展示仍可后续补强，但不阻断 P1 |
+| 人机协同 | 计划确认与打回机制 | `P1-Core Platform` | 对关键计划支持人工确认、修改、重试 | DeerFlow 的 HITL / humans-in-the-loop 与可控执行 | 展示执行计划并允许确认 | `已完成` | `001`-`006` 已通过 API / CLI / run lifecycle 建立 approve、reject、replan 与 recovery 边界 | 更完整的前端交互体验仍属后续增强，不阻断当前 P1 |
 | 检索层 | 二级 Skill 检索引擎 | `P1-Core Platform` | 匹配个人空间已有二级 Skill | Hermes 的资产复用 | 检索个人空间已有二级 Skill、展示命中原因 | `部分完成` | 资产模型和部分 API 已有 | 缺更强索引、匹配评分和前端闭环 |
 | 检索层 | Skill 命中解释器 | `P1-Core Platform` | 输出命中原因、未命中原因和替代建议 | DeerFlow 的可解释规划、决策透明性与候选对比 | 展示命中原因 | `未开始` | 当前缺显式解释层 | 缺评分来源、规则解释和可视化 |
 | 二级 Skill 层 | 二级 Skill 正式对象 | `P1-Core Platform` | 把二级 Skill 定义成正式业务对象 | 项目平台化基础 | 个人空间管理二级 Skill、保存新建二级 Skill | `部分完成` | 文档和资产模型已有基础，但仍夹杂历史 workflow 语义 | 缺统一 schema、API、存储和实现对象收口 |
@@ -75,9 +84,9 @@
 | 运行内核 | 统一 `Run` 对象 | `P1-Core Platform` | 把聊天执行、市场复用、定时任务执行统一成标准运行单位 | DeerFlow 的统一 harness 工程底座与唯一执行抽象 | 用已有二级 Skill 执行任务、创建定时任务 | `部分完成` | `shared.schemas.run`、`RunStore`、`RunEngine` 已存在 | 主线仍未完全统一，旧 task/workflow 语义仍在 |
 | 运行内核 | Run 入口统一收口 | `P1-Core Platform` | 所有 chat / skill / market / scheduler / create 入口统一进入 Run | DeerFlow 的单一运行主线与系统级编排入口 | 用已有二级 Skill 执行任务、创建定时任务 | `部分完成` | 当前入口仍分散在 chat、workflow、market、scheduler | 缺统一入口收口、主线路由与一致状态转换 |
 | 运行内核 | `RunState` / `RunStage` 状态机 | `P1-Core Platform` | 显式表达执行阶段和生命周期 | DeerFlow 的阶段化流程与显式阶段控制面 | 展示执行计划并允许确认、定时任务管理 | `部分完成` | run schema 已有状态与阶段定义 | 前后端和所有入口尚未完全统一消费 |
-| 运行内核 | `RunCheckpoint` 恢复点 | `P1-Core Platform` | 支持暂停/恢复/长任务接续 | DeerFlow 的可恢复执行与中断续跑能力 | 定时任务失败可恢复、运行恢复 | `部分完成` | schema 与 store 已存在基础对象 | 真正恢复逻辑、策略和前端联动未完整打通 |
+| 运行内核 | `RunCheckpoint` 恢复点 | `P1-Core Platform` | 支持暂停/恢复/长任务接续 | DeerFlow 的可恢复执行与中断续跑能力 | 定时任务失败可恢复、运行恢复 | `已完成` | `006` 已把最小 checkpoint / recover 边界接到真实 approve/execute 主链，并提供查询与受控恢复 | scheduler 级恢复、复杂 replay 与前端完整恢复体验仍属后续 |
 | 运行内核 | 定时任务运行历史与恢复 | `P2-Platform Expansion` | 将 scheduler 的执行记录、失败原因和恢复结果统一到 run 轨迹 | Hermes 的常驻任务可观测性 | 查看定时任务运行历史 | `未开始` | 当前缺定时任务的统一历史视图 | 缺 scheduler event、恢复记录和可视化入口 |
-| 运行内核 | `RunEvent` 事件流 | `P1-Core Platform` | 统一运行事件、前端反馈和审计事件 | DeerFlow 的可观测 harness 事件流与时间线可见性 | 创建过程可视化、查看运行历史 | `未开始` | 设计文档有，正式对象未完整落地 | 缺事件模型、存储、查询、前端消费 |
+| 运行内核 | `RunEvent` 事件流 | `P1-Core Platform` | 统一运行事件、前端反馈和审计事件 | DeerFlow 的可观测 harness 事件流与时间线可见性 | 创建过程可视化、查看运行历史 | `已完成` | `001`-`006` 已落地 `RunEvent` 模型、状态/阶段事件、执行事件、checkpoint/recovery 事件及查询接口 | 更完整的前端时间线展示仍可继续补强 |
 | 运行内核 | 阶段级可观测时间线 | `P1-Core Platform` | 按 plan / execute / recover / complete 展示 run 过程时间线 | DeerFlow 的过程可见性与中间态透明 | 创建过程可视化、查看运行历史 | `未开始` | 当前缺前端时间线和统一事件映射 | 缺阶段级事件聚合、可读表达和前端展示 |
 | 运行内核 | Run Summary / Post-run Reflection | `P2-Platform Expansion` | 将一次 run 的结果、失败原因、复用机会沉淀为结构化总结 | DeerFlow 的经验提炼、结果回看与复用导向总结 | 运行总结、复用建议 | `未开始` | 当前缺 run 结束后的自动总结层 | 缺总结 schema、生成链路和复用入口 |
 | 运行内核 | 经验驱动的自我学习闭环 | `P3-Long-term Evolution` | 让 run 总结、反馈、推荐和 skill 更新形成持续改进回路 | DeerFlow 的持续改进、记忆驱动与闭环优化 | 用户反馈与学习、运行总结、自动推荐 Skill | `未开始` | 当前缺经验沉淀后的自动改进链路 | 缺总结回写、推荐更新和自动优化闭环 |
@@ -89,9 +98,9 @@
 | 多角色协作 | Coordinator / SubAgentTask | `P1-Core Platform` | 管理子代理任务分发、依赖和结果归并 | DeerFlow 的 coordinator / sub-agent 协同与归并机制 | 创建过程可视化、动态创建二级 Skill | `未开始` | 现有正式对象仍不足 | 缺任务协议、调度器和摘要归并 |
 | 多角色协作 | 角色协议与任务边界 | `P1-Core Platform` | 为 planner / resolver / creator / executor 定义标准输入输出 | DeerFlow 的角色隔离与责任边界 | 展示执行计划并允许确认、动态创建二级 Skill | `未开始` | 目录层已有分层，但协议仍隐式存在 | 缺正式协议、边界约束和独立测试 |
 | 审计层 | Task/Chat 持久化 | `P1-Core Platform` | 保存任务、trace、chat 消息 | DeerFlow 的运行留痕、任务回放与审计基础 | 会话恢复、查看运行历史 | `已完成` | SQLite store 已实现 | 后续要继续让旧语义向 run 审计收口 |
-| 审计层 | Run 级审计 | `P1-Core Platform` | 记录 runs、agent runs、events、checkpoints | DeerFlow 的运行审计与回放能力 | 查看运行历史、创建过程可视化 | `部分完成` | run store 已实现 runs / agent runs / checkpoints 基础 | 缺 run event 和更完整查询层 |
+| 审计层 | Run 级审计 | `P1-Core Platform` | 记录 runs、agent runs、events、checkpoints | DeerFlow 的运行审计与回放能力 | 查看运行历史、创建过程可视化 | `已完成` | `001`-`006` 已将 runs、events、plans、checkpoints、artifact refs、relation refs 收口到当前 run 主链 | 更丰富的可视化与跨域审计仍属后续增强 |
 | 审计层 | 能力关系追踪 | `P1-Core Platform` | 追踪一次运行使用了哪些 skill / tool / agent / mcp | DeerFlow 的依赖透明性与过程可解释性 | 创建过程可视化、查看运行历史 | `部分完成` | trace 已覆盖部分 skill 调用 | 缺统一表达和前端视图 |
-| 审计层 | 轨迹查询 API | `P1-Core Platform` | 面向前端提供任务/运行详情查询 | DeerFlow 的调试闭环与任务回放入口 | 查看运行历史、创建过程可视化 | `部分完成` | 已有部分 task / run 查询基础 | 缺统一 run-centric 详情接口 |
+| 审计层 | 轨迹查询 API | `P1-Core Platform` | 面向前端提供任务/运行详情查询 | DeerFlow 的调试闭环与任务回放入口 | 查看运行历史、创建过程可视化 | `已完成` | 当前已提供 run status / plan / events / audit 查询，足以支撑 P1 closeout 验收 | 更完整的列表聚合与前端视图仍可继续扩展 |
 | 产物层 | Artifact 产物系统 | `P1-Core Platform` | 保存生成的 Skill、计划、结果、日志、依赖快照 | DeerFlow 的工程产物化与运行结果固化 | 返回结构化结果、保存前预览与编辑 | `部分完成` | 资产表、market item、trace 已保存部分产物 | 缺统一 artifact 模型和查询入口 |
 | 资产层 | 保存为个人二级 Skill 资产 | `P2-Platform Expansion` | 将一次执行沉淀为个人可复用资产 | DeerFlow 的结果资产化与能力复用 | 提示保存新建二级 Skill、保存前预览与编辑 | `部分完成` | 已有从结果保存资产的后端基础 | 仍未完全 run-centric，前端闭环不足 |
 | 资产层 | 个人空间一级/二级 Skill 管理 | `P2-Platform Expansion` | 提供统一资产视图、搜索、状态和来源 | DeerFlow 的能力资产中心与长期可复用资产管理 | 个人空间管理一级 Skill、个人空间管理二级 Skill | `部分完成` | 已有 user skill asset / workflow asset 基础 | 缺完整前端和统一治理 |
@@ -107,19 +116,18 @@
 | 反馈闭环 | Skill 自我改进 | `P3-Long-term Evolution` | 根据反馈、复用率和失败模式更新 Skill 内容与推荐权重 | DeerFlow 的持续改进与能力迭代 | 用户反馈与学习、运行总结后优化 Skill | `未开始` | 当前缺 skill 反馈回写与优化机制 | 缺技能内容更新、版本迭代和自动重排 |
 | 反馈闭环 | 经验记忆回写 | `P3-Long-term Evolution` | 将 run 总结、用户反馈和资产效果回写到用户记忆与资产记忆 | DeerFlow 的经验沉淀到长期记忆与复用 | 自动召回相关历史与偏好、查看 Skill 运行历史 | `未开始` | 当前缺统一记忆回写链路 | 缺回写策略、索引更新和跨会话注入 |
 | 治理层 | 第三方依赖治理 | `P2-Platform Expansion` | 控制 Skill、vendor、外部能力的准入和回滚 | DeerFlow 的工程治理与外部依赖风险控制 | 查看市场可信信息、发布前自动检查 | `部分完成` | 已有文档明确第三方治理方向 | 缺规则落地、自动检查和清理机制 |
-| 验证层 | 单元/服务测试 | `P1-Core Platform` | 验证主线和增强能力 | DeerFlow 的工程质量基线与稳定性保障 | 无直接用户体验，但支撑所有体验 | `部分完成` | tests 已覆盖部分 run、market、scheduler | 仍缺更系统的全链路验证 |
+| 验证层 | 单元/服务测试 | `P1-Core Platform` | 验证主线和增强能力 | DeerFlow 的工程质量基线与稳定性保障 | 无直接用户体验，但支撑所有体验 | `已完成` | `007` 已固定覆盖 planner、binding、approve/execute、timeline/audit/privacy、checkpoint/recovery 的 P1 closeout regression gate | 更大范围的 market / scheduler / frontend e2e 仍属后续 |
 | 验证层 | 端到端闭环验证 | `P1-Core Platform` | 覆盖“输入目标 -> 保存资产 -> 发布 -> 安装 -> 定时运行 -> 审计” | DeerFlow 的端到端运行闭环验证与回放保障 | 无直接用户体验，但支撑所有体验 | `部分完成` | 已有 `tests/test_phase_6_e2e.py` 基础样例 | 覆盖范围和前端真实交互仍不足 |
 
-## 当前最关键的框架缺口
+## 当前最关键的后续框架缺口
 
-从底层实现框架看，当前最需要继续补强的是：
+在 `007` 完成 P1 closeout 后，当前最值得继续补强的是：
 
-1. 让 chat、market、scheduler 真正统一到 `Run` 主线
-2. 为 `Run` 补齐正式 `RunEvent` 事件流
-3. 把二级 Skill 从历史 workflow 语义中彻底收口成正式对象
-4. 完成一级 Skill 补齐链路的策略层、质量校验和生命周期治理
-5. 把定时任务从“有表和 API”补到“可恢复、可追踪、可运营”
-6. 建立 user memory、asset memory 和反馈驱动的推荐/演化能力
+1. 让 chat、market、scheduler 等更大范围入口进一步统一到 `Run` 主线
+2. 把二级 Skill 从历史 workflow 语义中继续收口成更完整的正式对象
+3. 完成一级 Skill 补齐链路的策略层、质量校验和生命周期治理
+4. 把定时任务从“有表和 API”补到“可恢复、可追踪、可运营”
+5. 建立 user memory、asset memory 和反馈驱动的推荐/演化能力
 
 ## 相关参考
 

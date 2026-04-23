@@ -47,6 +47,11 @@
 
 P1 是当前最适合进入第四步模块拆分的范围。
 
+> `007-p1-closeout-and-acceptance-hardening` 已将当前仓库的 P1 完成声明正式收口为：
+> `create -> plan -> auto skill select/bind -> approve -> execute -> checkpoint query -> recover`
+>
+> 这里的 P1 完成，指当前已落地并完成验收固化的 run-owned 主链能力，并不等同于 chat / market / scheduler 等所有入口都已完全统一，也不包括 P2/P3 能力。
+
 | 能力域 | P1 能力 | 主要交付边界 |
 | ------ | ------- | ------------ |
 | Run 主线 | 统一 `Run` 对象、Run 入口统一收口、会话创建、消息流转、流式返回、会话恢复、RunEnvironment 绑定与隔离 | 所有主要入口进入统一运行主线，前后端共享 run/session 状态。 |

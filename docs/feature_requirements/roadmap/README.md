@@ -7,11 +7,13 @@
 - [用户交互核心功能矩阵](./capability_matrices/user_interaction_core_function_matrix.md)
 - [实现框架核心功能矩阵](./capability_matrices/implementation_framework_core_function_matrix.md)
 - [跨模块核心功能需求索引](./core_function_requirements.md)
+- [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md)
 
 ## 文档角色
 
 - capability matrix 用于说明产品目标、能力域、完成情况和主要缺口。
 - `core_function_requirements.md` 用于连接能力需求和具体开发位置，但不再是唯一开发入口。
+- `P1 Closeout And Acceptance` 用于说明 `001`-`006` 的已交付主链、P1 当前保证和已接受的 residual follow-up。
 - 实际开发入口分别在 [frontend](../frontend/README.md)、[backend](../backend/README.md)、[shared_contracts](../shared_contracts/README.md) 和 [testing](../testing/README.md)。
 
 ## 历史参考

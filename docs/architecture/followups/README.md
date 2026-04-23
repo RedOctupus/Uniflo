@@ -2,6 +2,12 @@
 
 该目录用于记录当前已知、已确认但暂不在本轮切片内继续处理的遗留问题、后续架构改进项，以及公平性、可扩展性、治理性相关问题。
 
+`007-p1-closeout-and-acceptance-hardening` 已将这些问题正式归类为 post-P1 follow-up：
+
+- 它们是真实问题，但不阻断当前 `create -> plan -> auto bind -> approve -> execute -> checkpoint query -> recover` 主链被宣告为 P1 complete
+- 它们不应在 P1 closeout 切片中顺手扩 scope 处理
+- 新增更大范围问题时，应继续通过本目录落档，而不是混入 P1 已完成范围
+
 ## Follow-up Index
 
 | Topic | Problem Summary | Current Status | Follow-up Doc |

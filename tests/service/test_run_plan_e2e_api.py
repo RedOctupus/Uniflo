@@ -58,8 +58,8 @@ def test_create_approve_status_plan_events_audit_api_flow(monkeypatch):
 
     status = client.get(f"/api/runs/{run_id}")
     assert status.status_code == 200
-    assert status.json()["run"]["state"] == "running"
-    assert status.json()["run"]["stage"] == "execute"
+    assert status.json()["run"]["state"] == "completed"
+    assert status.json()["run"]["stage"] == "complete"
 
     latest_plan = client.get(f"/api/runs/{run_id}/plan")
     assert latest_plan.status_code == 200
@@ -71,6 +71,7 @@ def test_create_approve_status_plan_events_audit_api_flow(monkeypatch):
     assert events.status_code == 200
     event_data = events.json()["events"]
     assert "plan.approved" in [event["event_type"] for event in event_data]
+    assert "run.completed" in [event["event_type"] for event in event_data]
     seqs = [event["seq"] for event in event_data]
     assert seqs == sorted(seqs)
     created_event = next(
