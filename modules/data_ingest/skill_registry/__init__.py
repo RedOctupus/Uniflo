@@ -7,10 +7,6 @@ from modules.data_ingest.skill_registry.models import (
 )
 from modules.data_ingest.skill_registry.registry import LocalSkillLibrary, skill_library
 from modules.data_ingest.skill_registry.sources.manager import skill_source_manager
-from modules.data_ingest.skill_registry.creation_service import (
-    SkillCreationService,
-    skill_creation_service,
-)
 
 __all__ = [
     "LocalSkillLibrary",
@@ -25,3 +21,16 @@ __all__ = [
     "skill_library",
     "skill_source_manager",
 ]
+
+
+def __getattr__(name: str):
+    if name in {"SkillCreationService", "skill_creation_service"}:
+        from modules.data_ingest.skill_registry.creation_service import (
+            SkillCreationService,
+            skill_creation_service,
+        )
+
+        if name == "SkillCreationService":
+            return SkillCreationService
+        return skill_creation_service
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

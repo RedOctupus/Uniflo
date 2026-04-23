@@ -107,10 +107,14 @@
 
 **Purpose**: Complete verification, regression protection, and final delivery hygiene.
 
+- [x] T024 Fix the `P2-1` import/startup regression in `modules/orchestration/skill_runtime/tools.py` and any strictly necessary adjacent imports without expanding scope
+- [x] T025 Add a lightweight startup non-regression import test in `tests/service/test_api_startup_import.py`
 - [x] T024 Run targeted automated validation in `.venv/bin/pytest tests/skill_library/test_factory.py tests/skill_library/test_skill_sources.py tests/skill_library/test_creation_framework.py -q`
 - [x] T025 Perform the documented real-scene validation for the controlled sample and record final observations in `specs/008-skill-creation-framework/quickstart.md`
 - [x] T026 Fix any bugs found during automated or real-scene validation within `P2-1` scope and rerun the affected tests
 - [x] T027 Mark completed tasks in `specs/008-skill-creation-framework/tasks.md` and prepare a focused commit covering the `008` feature changes
+- [x] T028 Run startup non-regression checks with `.venv/bin/python -c "import modules.orchestration.skill_runtime.tools"` and `.venv/bin/python -c "import apps.api.main"`
+- [x] T029 If environment permits, start `apps/api/main.py --host 127.0.0.1 --port 8001`, confirm boot is not broken by `P2-1`, and record whether any remaining failure is code- or environment-caused
 
 ---
 
@@ -123,7 +127,7 @@
 - **User Story 1 (Phase 3)**: Starts after Foundational and establishes the MVP framework
 - **User Story 2 (Phase 4)**: Depends on User Story 1 because it uses the formal creation framework
 - **User Story 3 (Phase 5)**: Depends on User Story 2 so docs and runbook match the implemented workflow
-- **Polish (Phase 6)**: Depends on all desired user stories being complete
+- **Polish (Phase 6)**: Depends on all desired user stories being complete and closes startup non-regression for the main app
 
 ### User Story Dependencies
 

@@ -41,6 +41,32 @@ Expected result:
 - execution verification failure path passes
 - default skill and legacy capability compatibility do not regress
 
+## Startup Non-Regression Validation
+
+Run:
+
+```bash
+.venv/bin/python -c "import modules.orchestration.skill_runtime.tools"
+.venv/bin/python -c "import apps.api.main"
+```
+
+If environment allows, also run:
+
+```bash
+.venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
+```
+
+Expected result:
+
+- skill runtime tools import without circular import failures
+- `apps.api.main` import succeeds
+- the API process starts without `P2-1` package initialization breaking the main app boot path
+
+If startup still fails after imports succeed, classify the remaining issue explicitly:
+
+- code regression introduced by `P2-1`
+- environment/config/provider issue unrelated to `P2-1`
+
 ## Real-Scene Validation
 
 ### 1. Create the controlled sample
@@ -155,3 +181,42 @@ Observed bundle files:
 - `adapter_config.json`
 
 After validation, the generated sample directory was moved out of the repository working tree to keep the branch clean while preserving the recorded validation result.
+
+## Observed Startup Validation Record
+
+Observed on 2026-04-24 during `P2-1` closeout:
+
+- `.venv/bin/python -c "import modules.orchestration.skill_runtime.tools"`: succeeded
+- `.venv/bin/python -c "import apps.api.main"`: succeeded
+- `.venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001"`:
+  - application import and startup completed successfully
+  - the remaining failure was `Errno 48` because port `8001` was already in use
+  - this was an environment/runtime port-allocation issue, not a `P2-1` import or package-initialization regression
+
+Observed `P2-1` closeout controlled sample:
+
+- `skill_id`: `weather_forecast_p2-controlled-startup-closeout-sample`
+- initial created path:
+  `/Users/fanyuhang/Documents/OpenUniflo/Uniflo/skills/user/weather_forecast_p2-controlled-startup-closeout-sample`
+- registration result:
+  - `source_type=local_factory`
+  - `source_ref=controlled_template`
+  - `installed_by=skill_creation_framework`
+- eligibility result:
+  - `source_type=local`
+  - `state=runnable`
+  - `is_runnable=true`
+- execution verification result:
+  - `verified=true`
+  - `status=completed`
+  - `report_path=skill_runs/c822580db08a/report.json`
+  - `data_result_total=3`
+
+Observed bundle files:
+
+- `SKILL.md`
+- `skill.json`
+- `manifest.json`
+- `adapter_config.json`
+
+After validation, the generated sample directory was moved to `/Users/fanyuhang/p2_1_validation_artifacts/` to keep the repository working tree clean while preserving the verification artifact.

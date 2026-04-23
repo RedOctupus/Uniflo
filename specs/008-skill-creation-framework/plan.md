@@ -16,7 +16,7 @@ Formalize P2-1 as one service-owned skill creation workflow instead of direct he
 **Target Platform**: Local Uniflo backend/runtime environment on macOS/Linux  
 **Project Type**: Layered Python backend service with spec-kit documentation workflow  
 **Performance Goals**: Controlled creation should complete in one synchronous local workflow and add no material regression to existing skill registry/runtime paths  
-**Constraints**: Must stay inside `P2-1`; must not implement retrieval/acquisition fallback chains, second-level skill execution, assetization, or P1 mainline rewrites; must preserve default skill compatibility and legacy capability coercion behavior  
+**Constraints**: Must stay inside `P2-1`; must not implement retrieval/acquisition fallback chains, second-level skill execution, assetization, or P1 mainline rewrites; must preserve default skill compatibility and legacy capability coercion behavior; must not regress package initialization or `apps/api/main.py` startup  
 **Scale/Scope**: One new service workflow, additive shared contracts, one controlled sample, targeted documentation, and focused regression coverage
 
 ## Constitution Check
@@ -173,6 +173,10 @@ The accepted sample is intentionally narrow so P2-1 proves the framework without
 
 The new framework must coexist with `skills/default/meituan-travel`, list-shaped legacy `capabilities`, and current registry/runtime behavior. Failures are additive and structured rather than implicit.
 
+### Decision 7: Avoid package-init side effects in unrelated startup paths
+
+`creation_service` and skill runtime wiring must not introduce eager package import side effects that break `modules.orchestration.skill_runtime.tools` imports or `apps/api/main.py` startup.
+
 ## Implementation Strategy
 
 ### Increment 1: Contract and service foundation
@@ -209,6 +213,13 @@ Run focused regression coverage for:
 
 If implementation touches execution/runtime integration behavior, rerun any directly affected skill runtime or service tests before the full targeted suite.
 
+Also run startup non-regression checks:
+
+```bash
+.venv/bin/python -c "import modules.orchestration.skill_runtime.tools"
+.venv/bin/python -c "import apps.api.main"
+```
+
 ### Real-Scene Validation
 
 1. Build a controlled `SkillCreationRequest` for `weather/forecast` with `adapter_name=mock`.
@@ -218,6 +229,7 @@ If implementation touches execution/runtime integration behavior, rerun any dire
 5. Confirm runnable status through `LocalSkillSource.check_eligibility()`.
 6. Confirm execution verification evidence through `SkillEngineExecuteTool` and the generated report path.
 7. Record the commands, observations, and any bug-fix/retest loop in `quickstart.md`.
+8. Verify `apps/api/main.py` no longer fails during import and, if environment allows, can start without this slice breaking the main application boot path.
 
 ### Re-check Constitution After Design
 
