@@ -35,7 +35,7 @@
 | P2-1 | 通用 Skill Creation Framework + 最小创建样例 | `P2-Platform Expansion` | 先有统一 skill 生产底座，且能用一个最小样例证明它可用 | `已完成` | 后续作为 P2-2 fallback 复用 |
 | P2-2 | 一级 skill 检索与获取 | `P2-Platform Expansion` | 本地一级 skill 检索 -> 远程一级 skill 检索/安装 -> 创建 fallback | `已完成` | 已作为 P2-3 assembly 输入复用 |
 | P2-2 | 一级 skill 获取解释 | `P2-Platform Expansion` | 用户能看到为什么命中、为什么没命中、为什么下载或创建 | `已完成` | 完整二级 retrieval explanation 留给 P2-6 |
-| P2-3 | 二级 skill 最小组装 / 执行 | `P2-Platform Expansion` | 让二级 skill 先成为真正可运行对象，而不是运行记录 | `已完成` | 完整检索留到资产池和 Market 基础之后 |
+| P2-3 | 二级 skill 最小组装 / 执行 | `P2-Platform Expansion` | 让二级 skill 先成为真正可运行对象，而不是运行记录；支持显式三来源 refs 顺序执行 | `已完成` | 完整检索留到资产池和 Market 基础之后；不做自动选择、拆任务或依赖图 |
 | P2-4 | 保存为二级 skill / 个人空间管理 | `P2-Platform Expansion` | 只有当 skill 已明确可复用时才保存 | `部分完成` | 当前保存能力仍需建立在正式二级 skill 对象之上 |
 | P2-5 | Market / Scheduler | `P2-Platform Expansion` | 后段平台扩展 | `部分完成` | 缺完整治理与产品闭环 |
 | P2-6 | 完整二级 skill 检索与获取 | `P2-Platform Expansion` | 用户主交互最前面先检索二级 skill，未命中时回退一级 skill 供给链 | `未开始` | 必须基于本地资产池和 Market 能力做完整链路，不能只做本地一半 |
@@ -46,7 +46,7 @@
 
 1. `P2-1` 已把 skill 生产底座和最小创建样例立住。
 2. `P2-2` 已把一级 skill 的本地检索、远程检索/安装、创建 fallback 串成正式闭环。
-3. `P2-3` 已让二级 skill 先成为最小可运行对象。
+3. `P2-3` 已让二级 skill 先成为最小可运行对象，并可执行调用方显式提供的三来源一级 skill refs。
 4. 下一步 `P2-4` 再做保存、个人空间与最小复用。
 5. `P2-5` 推进 Market / Scheduler 最小扩展。
 6. `P2-6` 最后把完整“先找二级 skill，再回退一级 skill”链路放到用户主交互最前面。

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from modules.data_ingest.skill_registry.parser import parse_skill_markdown
+from modules.data_ingest.skill_registry.parser_utils import extract_cli_commands_from_skill_md
 from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
 from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
 from modules.data_ingest.skill_registry.sources.manager import skill_source_manager
@@ -18,6 +19,23 @@ from shared.schemas.skill_source import (
     SkillSourceState,
     SkillSourceType,
 )
+
+
+def test_cli_command_extraction_skips_option_snippets():
+    markdown = """
+```bash
+curl -s "https://example.com/data"
+```
+
+```bash
+&forecast_days=3
+&timezone=auto
+```
+"""
+
+    assert extract_cli_commands_from_skill_md(markdown, max_commands=10) == [
+        'curl -s "https://example.com/data"'
+    ]
 
 
 @pytest.mark.asyncio

@@ -25,8 +25,8 @@
 | First-level Skill Supply | Remote Retrieval And Install | 远程一级 skill 检索与安装 | `P2-Platform Expansion` | 本地未命中时补齐远程已有能力 | `已完成` | `009` 已接入 remote search/install、local eligibility verification 和 deterministic fake remote 验证 | Live remote 仍依赖环境凭据 |
 | First-level Skill Supply | Local First-level Skill Creation | 远程也没有时创建一级 skill | `P2-Platform Expansion` | 把“找不到能力”转成“补齐能力” | `已完成` | `009` 已复用 `008` creation framework 作为 controlled fallback | 不扩展为开放式自动生成 |
 | First-level Skill Supply | Retrieval / Acquisition Explanation | 命中 / 未命中 / 下载 / 创建原因解释 | `P2-Platform Expansion` | 让 retrieval/acquisition 成为正式产品能力 | `已完成` | `009` 已新增 structured explanation contract | 完整二级 retrieval explanation 留给 P2-6 |
-| Second-level Skill | Minimum Assembly | 基于一级 skill 组装二级 skill | `P2-Platform Expansion` | 让二级 skill 成为真正可执行对象 | `已完成` | `010` 已提供正式二级 skill definition、单一级 skill 组装和本地持久化 | 完整检索留到 P2-6 |
-| Second-level Skill | Minimum Execution Contract | 二级 skill 的最小执行契约与 source run / artifact / audit 关联 | `P2-Platform Expansion` | 让二级 skill 可引用、可运行、可解释 | `已完成` | `010` 已提供执行入口、artifact refs 与 audit relation refs | 更复杂 pipeline 留到 P3 |
+| Second-level Skill | Minimum Assembly | 基于显式一级 skill refs 组装二级 skill | `P2-Platform Expansion` | 让二级 skill 成为真正可执行对象 | `已完成` | `010` 已提供正式二级 skill definition、单 ref 兼容、显式三 ref 顺序组装和本地持久化 | 完整检索留到 P2-6 |
+| Second-level Skill | Minimum Execution Contract | 二级 skill 的最小执行契约与 source run / artifact / audit 关联 | `P2-Platform Expansion` | 让二级 skill 可引用、可运行、可解释 | `已完成` | `010` 已提供执行入口、artifact refs 与 audit relation refs，并按声明顺序调用显式 refs | 自动 pipeline 留到 P3 |
 | Second-level Skill | Retrieval And Acquisition | 先命中二级 skill，不命中再回退一级 skill 获取链路 | `P2-Platform Expansion` | 把用户主交互前置到“先找可直接完成需求的二级 skill” | `未开始` | 完整链路需本地资产池和 Market 能力支撑 | 缺 retrieval contract、fallback choreography 与前端消费面 |
 | Asset Lifecycle | Personal Space Minimum | 保存、列表、详情、最小复用 | `P2-Platform Expansion` | 只保存已有明确复用语义的 skill 对象 | `部分完成` | 已有资产原型与部分接口 | 应建立在二级 skill 最小组装/执行闭环之后 |
 | Platform Expansion | Market Minimum | 浏览、安装、发布、基础治理 | `P2-Platform Expansion` | 最小平台分发能力 | `部分完成` | market 原型与部分 API 已存在 | 缺可信信息、搜索排序、治理收口 |
@@ -38,7 +38,7 @@
 
 1. `P2-1` 的通用 creation framework 和最小创建样例已经由 `008` 完成。
 2. `P2-2` 的一级 skill 检索与获取闭环已经由 `009` 完成。
-3. `P2-3` 的二级 skill 最小组装 / 执行闭环已经由 `010` 完成，让二级 skill 先成为真正对象。
+3. `P2-3` 的二级 skill 最小组装 / 执行闭环已经由 `010` 完成，让二级 skill 先成为真正对象；三来源验证使用显式 refs，不做自动选择或拆任务。
 4. 下一步补 `P2-4` 的资产化与个人空间，因为二级 skill 已有明确复用语义。
 5. 再补 `P2-5` 的 Market / Scheduler 最小扩展。
 6. 最后做 `P2-6` 的完整二级 skill 检索与获取闭环，避免只做本地一半检索。

@@ -23,6 +23,7 @@ class SecondLevelSkillStatus(str, Enum):
 
 class SecondLevelExecutionPolicyMode(str, Enum):
     SINGLE_FIRST_LEVEL_SKILL = "single_first_level_skill"
+    EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS = "explicit_sequential_first_level_skills"
 
 
 class SecondLevelFailureStage(str, Enum):
@@ -52,13 +53,28 @@ class SecondLevelExecutionPolicy(BaseModel):
     )
     allow_auto_orchestration: bool = False
     allow_multi_skill_pipeline: bool = False
+    expected_first_level_skill_count: int = 1
 
     @model_validator(mode="after")
     def _enforce_minimum_policy(self) -> "SecondLevelExecutionPolicy":
-        if self.mode != SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL:
-            raise ValueError("P2-3 only supports single_first_level_skill policy")
+        if self.mode not in {
+            SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL,
+            SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS,
+        }:
+            raise ValueError(
+                "P2-3 only supports single_first_level_skill or explicit sequential policies"
+            )
         if self.allow_auto_orchestration or self.allow_multi_skill_pipeline:
-            raise ValueError("P2-3 does not allow orchestration or multi-skill pipelines")
+            raise ValueError(
+                "P2-3 does not allow automatic orchestration or inferred multi-skill pipelines"
+            )
+        if self.expected_first_level_skill_count < 1:
+            raise ValueError("expected_first_level_skill_count must be positive")
+        if (
+            self.mode == SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL
+            and self.expected_first_level_skill_count != 1
+        ):
+            raise ValueError("single_first_level_skill policy expects exactly one skill")
         return self
 
 
@@ -66,6 +82,7 @@ class SecondLevelSourceRefs(BaseModel):
     source_run_id: Optional[str] = None
     source_acquisition_status: str = ""
     source_acquisition_ref: str = ""
+    source_acquisition_refs: List[Dict[str, str]] = Field(default_factory=list)
     assembly_goal: str = ""
 
 
@@ -104,9 +121,26 @@ class SecondLevelSkillDefinition(BaseModel):
     status: SecondLevelSkillStatus = SecondLevelSkillStatus.ACTIVE
 
     @model_validator(mode="after")
-    def _enforce_single_ref(self) -> "SecondLevelSkillDefinition":
-        if len(self.first_level_skill_refs) != 1:
-            raise ValueError("P2-3 second-level skills must reference exactly one first-level skill")
+    def _enforce_policy_ref_count(self) -> "SecondLevelSkillDefinition":
+        count = len(self.first_level_skill_refs)
+        if count != self.execution_policy.expected_first_level_skill_count:
+            raise ValueError(
+                "second-level skill ref count must match execution policy"
+            )
+        if (
+            self.execution_policy.mode
+            == SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL
+            and count != 1
+        ):
+            raise ValueError("single_first_level_skill definitions must reference exactly one first-level skill")
+        if (
+            self.execution_policy.mode
+            == SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS
+            and count < 2
+        ):
+            raise ValueError(
+                "explicit sequential definitions must reference at least two first-level skills"
+            )
         return self
 
 
@@ -117,6 +151,7 @@ class SecondLevelSkillAssemblyRequest(BaseModel):
     intent: str = ""
     first_level_skill_ids: List[str] = Field(default_factory=list)
     acquisition_result: Optional[SkillAcquisitionResult] = None
+    acquisition_results: List[SkillAcquisitionResult] = Field(default_factory=list)
     input_contract: SecondLevelInputContract = Field(
         default_factory=SecondLevelInputContract
     )
@@ -143,6 +178,7 @@ class SecondLevelSkillAssemblyResult(BaseModel):
     definition: SecondLevelSkillDefinition
     definition_path: str
     first_level_manifest: SkillManifest
+    first_level_manifests: List[SkillManifest] = Field(default_factory=list)
 
 
 class SecondLevelSkillExecutionRequest(BaseModel):
@@ -164,11 +200,13 @@ class SecondLevelSkillExecutionResult(BaseModel):
     status: str = "completed"
     second_level_skill_id: str
     run_id: str
-    first_level_skill_id: str
+    first_level_skill_id: str = ""
+    first_level_skill_ids: List[str] = Field(default_factory=list)
     artifact_refs: List[ArtifactRef] = Field(default_factory=list)
     audit_relation_refs: List[AuditRelationRef] = Field(default_factory=list)
     output_summary: Dict[str, Any] = Field(default_factory=dict)
     skill_execution_report_path: str = ""
+    skill_execution_report_paths: List[str] = Field(default_factory=list)
 
 
 class SecondLevelSkillFailure(BaseModel):

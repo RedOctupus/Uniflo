@@ -176,7 +176,7 @@ class SkillFirstLevelAcquireTool(BaseTool):
 class SecondLevelSkillAssembleTool(BaseTool):
     name: str = "second_level_skill_assemble"
     description: str = (
-        "Assemble exactly one runnable first-level skill into a local executable second-level skill definition."
+        "Assemble explicit runnable first-level skill refs into a local executable second-level skill definition."
     )
     parameters: dict = {
         "type": "object",
@@ -190,6 +190,11 @@ class SecondLevelSkillAssembleTool(BaseTool):
                 "items": {"type": "string"},
             },
             "acquisition_result": {"type": "object"},
+            "acquisition_results": {
+                "type": "array",
+                "items": {"type": "object"},
+            },
+            "execution_policy": {"type": "object"},
             "input_contract": {"type": "object"},
             "output_contract": {"type": "object"},
             "created_by": {"type": "string"},
@@ -206,6 +211,8 @@ class SecondLevelSkillAssembleTool(BaseTool):
         intent: str = "",
         first_level_skill_ids: Optional[list[str]] = None,
         acquisition_result: Optional[Dict[str, Any]] = None,
+        acquisition_results: Optional[list[Dict[str, Any]]] = None,
+        execution_policy: Optional[Dict[str, Any]] = None,
         input_contract: Optional[Dict[str, Any]] = None,
         output_contract: Optional[Dict[str, Any]] = None,
         created_by: str = "runtime_tool",
@@ -220,6 +227,9 @@ class SecondLevelSkillAssembleTool(BaseTool):
                 "intent": intent,
                 "first_level_skill_ids": first_level_skill_ids or [],
                 "acquisition_result": acquisition_result,
+                "acquisition_results": acquisition_results or [],
+                "execution_policy": execution_policy
+                or {"mode": "single_first_level_skill", "expected_first_level_skill_count": 1},
                 "input_contract": input_contract or {"required": ["query"]},
                 "output_contract": output_contract or {"schema": "DataResult@v1"},
                 "created_by": created_by,
@@ -232,7 +242,7 @@ class SecondLevelSkillAssembleTool(BaseTool):
 class SecondLevelSkillExecuteTool(BaseTool):
     name: str = "second_level_skill_execute"
     description: str = (
-        "Execute a local second-level skill by invoking its referenced first-level skill."
+        "Execute a local second-level skill by invoking its explicit first-level skill refs in order."
     )
     parameters: dict = {
         "type": "object",

@@ -22,7 +22,7 @@ async def execute_second_level_skill(
 ) -> SecondLevelSkillExecutionResult | SecondLevelSkillFailure
 ```
 
-Executes a second-level skill by invoking its referenced first-level skill.
+Executes a second-level skill by invoking its referenced first-level skills in declaration order.
 
 ## Runtime Tools
 
@@ -39,6 +39,8 @@ Optional:
 - `intent`
 - `first_level_skill_ids`
 - `acquisition_result`
+- `acquisition_results`
+- `execution_policy`
 - `input_contract`
 - `output_contract`
 - `created_by`
@@ -64,6 +66,6 @@ Returns the shared execution result/failure shape.
 
 - The assembly tool does not search second-level skills.
 - The assembly tool does not call Market or remote sources.
-- The service rejects multiple first-level refs.
-- The execution tool does not split tasks or auto-compose pipelines.
+- The service rejects any ref count that does not match the explicit execution policy.
+- The execution tool does not split tasks, auto-select skills, infer dependencies, or auto-compose pipelines.
 - Failures are bounded and do not expose raw tracebacks, secrets, provider payloads, or unrestricted paths.

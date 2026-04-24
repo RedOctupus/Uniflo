@@ -2,6 +2,42 @@ import re
 from typing import List, Tuple, Optional
 
 
+_COMMAND_PREFIXES = (
+    "curl",
+    "python",
+    "python3",
+    "py",
+    "node",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "uv",
+    "pip",
+    "pip3",
+    "echo",
+    "cat",
+    "grep",
+    "jq",
+    "ls",
+    "pwd",
+    "cd",
+)
+
+
+def _looks_like_shell_command(command: str) -> bool:
+    text = (command or "").strip()
+    if not text:
+        return False
+    if text.startswith(("&", "|", ">", "<", "-", "#")):
+        return False
+    first = re.split(r"\s+", text, maxsplit=1)[0]
+    first = first.split("=", 1)[0] if "=" in first and not first.startswith("./") else first
+    if first.startswith(("./", "../", "/")):
+        return True
+    return first in _COMMAND_PREFIXES
+
+
 def join_bash_lines_from_fence(block: str) -> List[str]:
     """
     Convert a bash code block into one-line commands.
@@ -68,6 +104,8 @@ def extract_cli_commands_from_skill_md(
     seen = set()
     uniq: List[str] = []
     for c in commands:
+        if not _looks_like_shell_command(c):
+            continue
         if c in seen:
             continue
         seen.add(c)

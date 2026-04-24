@@ -77,11 +77,11 @@
 
 `P2-3` 现在为二级 skill 建立最小正式对象闭环：
 
-1. 输入一个已存在 runnable 一级 skill id，或 P2-2 成功产出的 `SkillAcquisitionResult`
+1. 输入已存在 runnable 一级 skill id，或 P2-2 成功产出的 `SkillAcquisitionResult`
 2. 组装一个 `SecondLevelSkillDefinition`
 3. 保存到 `skills/second_level/<second_level_skill_id>/definition.json`
 4. 通过 `second_level_skill_execute` 或 public API 执行
-5. 执行时调用底层一级 skill
+5. 执行时按定义中的显式顺序调用底层一级 skill
 6. 写入 execution run、result artifact 和 audit relation refs
 
 正式入口：
@@ -98,4 +98,10 @@
 - 不是 workflow record：P2-3 不做 pipeline 或自动编排。
 - 不是个人空间 asset：保存、列表、详情和复用管理属于后续最小资产化。
 
-本切片仍不包含完整二级 skill 检索、Market、Scheduler、多 skill pipeline、自动拆任务、memory、recommendation、feedback 或 learning。
+P2-3 支持 `single_first_level_skill` 兼容最小对象，也支持 `explicit_sequential_first_level_skills` 受控顺序执行。后者只执行调用方已经明确提供的一级 skill refs；不会自动检索二级 skill、自动选择一级 skill、自动拆任务或自动排依赖图。真实三来源验证使用：
+
+- `skills/default/meituan-travel`：本地检索获取的内置一级 skill。
+- `skills/user/<remote-installed-skill>/`：P2-2 远程确认安装并通过 usability gate 的一级 skill。
+- `skills/user/<created-skill>/`：P2-1 受控直接创建并验证通过的一级 skill。
+
+本切片仍不包含完整二级 skill 检索、Market、Scheduler、自动 pipeline、自动拆任务、memory、recommendation、feedback 或 learning。

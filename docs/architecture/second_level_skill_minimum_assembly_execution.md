@@ -10,11 +10,11 @@
 
 `P2-3` 新增一条最小但真实可用的闭环：
 
-1. 接收一个已存在 runnable 一级 skill，或 P2-2 成功产出的 `SkillAcquisitionResult`
+1. 接收已存在 runnable 一级 skill，或 P2-2 成功产出的 `SkillAcquisitionResult`
 2. 组装一个二级 skill 定义
 3. 保存到 `skills/second_level/<second_level_skill_id>/definition.json`
 4. 通过二级 skill 执行入口运行
-5. 执行时调用其引用的一级 skill
+5. 执行时按定义中的显式顺序调用其引用的一级 skill
 6. 写入 execution run、result artifact 和 audit relation refs
 
 正式入口：
@@ -47,8 +47,15 @@
 
 - `first_level_skill_ids`
 - `acquisition_result`
+- `acquisition_results`
+- `execution_policy`
 
-本切片只接受最终解析后正好一个一级 skill ref。零个或多个都会失败。
+本切片支持两种受控策略：
+
+- `single_first_level_skill`：兼容最小单 skill 二级对象。
+- `explicit_sequential_first_level_skills`：显式顺序执行调用方提供的多个 runnable 一级 skill ref。本切片真实场景验收使用 3 个 ref，分别来自本地检索、远程安装和直接创建。
+
+组装只接受调用方显式给出的 skill id / acquisition result；不会自动搜索二级 skill、不会自动选择一级 skill、不会拆任务、不会构造依赖图。
 
 ### Execution
 
@@ -60,7 +67,7 @@
 - artifact: result artifact ref
 - audit relations:
   - run uses second-level skill
-  - second-level skill uses first-level skill
+  - second-level skill uses each first-level skill
   - run produced artifact
   - optional source run / acquisition provenance
 
@@ -82,7 +89,7 @@
 - Market 远程二级 skill 检索、发布、安装、治理
 - Scheduler
 - 完整个人空间资产化
-- 自动拆任务、自动选择多个 skill、自动排依赖图、多 skill pipeline
+- 自动拆任务、自动选择多个 skill、自动排依赖图、自动 pipeline
 - memory / recommendation / feedback / self-learning
 - P1 run mainline rewrite
 - P2-1 / P2-2 语义改写

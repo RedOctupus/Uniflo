@@ -16,11 +16,11 @@
 **In Scope**:
 
 - Define a minimum second-level skill schema/contract.
-- Assemble exactly one runnable first-level skill into one local second-level definition.
-- Accept assembly input from explicit first-level skill ids or a successful P2-2 `SkillAcquisitionResult`.
+- Assemble caller-declared runnable first-level skill refs into one local second-level definition.
+- Accept assembly input from explicit first-level skill ids or successful P2-2 `SkillAcquisitionResult` objects.
 - Persist the definition under a distinct local second-level root.
 - Execute the second-level skill through an explicit service/public API/runtime tool.
-- During execution, call the referenced first-level skill and return structured output.
+- During execution, call the referenced first-level skills in declaration order and return structured output.
 - Record source run/acquisition refs, produced artifact refs, and audit relation refs.
 - Provide a real weather/forecast example proving the object can be referenced, run, and audited.
 - Update docs, roadmap, and spec-kit artifacts with the new P2 order.
@@ -54,7 +54,8 @@ As a service caller, I need to assemble a runnable first-level skill into a form
 
 1. **Given** a runnable first-level skill id, **When** assembly runs, **Then** a local second-level definition is created and can be loaded by id.
 2. **Given** a successful P2-2 acquisition result, **When** assembly runs, **Then** the acquired first-level skill is captured as the source first-level ref and acquisition provenance is recorded.
-3. **Given** zero or multiple first-level refs, **When** assembly runs, **Then** the request fails with bounded diagnostics because this slice supports exactly one first-level ref.
+3. **Given** zero refs or a ref count that does not match the declared execution policy, **When** assembly runs, **Then** the request fails with bounded diagnostics.
+4. **Given** three explicit runnable refs from local retrieval, remote install, and direct creation, **When** assembly runs with `explicit_sequential_first_level_skills`, **Then** the second-level definition persists all three refs and source metadata without auto-selecting or searching skills.
 
 ---
 
@@ -66,7 +67,7 @@ As a service or runtime-tool caller, I need to execute the second-level skill th
 
 **Acceptance Scenarios**:
 
-1. **Given** a valid second-level skill definition, **When** execution runs with a valid input query, **Then** it invokes the referenced first-level skill and returns success with output summary.
+1. **Given** a valid second-level skill definition, **When** execution runs with a valid input query, **Then** it invokes the referenced first-level skills in definition order and returns success with output summary.
 2. **Given** a missing or inactive definition, **When** execution runs, **Then** it returns bounded failure without raw traceback.
 3. **Given** input that violates the declared input contract, **When** execution runs, **Then** it returns bounded failure before invoking the first-level skill.
 4. **Given** underlying first-level execution fails, **When** execution returns, **Then** the failure is bounded and does not expose secrets, raw provider payload, or unrestricted paths.
@@ -82,7 +83,7 @@ As a maintainer, I need source and execution relations to be queryable, so later
 **Acceptance Scenarios**:
 
 1. **Given** an assembled second-level skill with source refs, **When** it is executed, **Then** the execution run stores `second_level_skill_id` and source metadata.
-2. **Given** execution succeeds, **When** audit refs are queried, **Then** they include used first-level skill, used second-level skill, and produced artifact relations.
+2. **Given** execution succeeds, **When** audit refs are queried, **Then** they include used first-level skill relations for each ref, used second-level skill, and produced artifact relations.
 3. **Given** assembly came from a P2-2 acquisition result, **When** audit refs are queried, **Then** acquisition provenance is represented as bounded relation metadata.
 
 ---
@@ -96,7 +97,7 @@ As a maintainer, I need docs and tests to prove P2-3 does not become second-leve
 **Acceptance Scenarios**:
 
 1. **Given** assembly is requested, **When** the service runs, **Then** it only validates supplied refs and does not search second-level skills.
-2. **Given** multiple first-level refs are supplied, **When** assembly runs, **Then** it fails instead of building a multi-skill pipeline.
+2. **Given** multiple first-level refs are supplied without an explicit sequential policy and expected count, **When** assembly runs, **Then** it fails instead of inferring a multi-skill pipeline.
 3. **Given** roadmap docs are read, **When** the P2 order is inspected, **Then** complete second-level retrieval is explicitly deferred until after local assetization and Market/Scheduler minimum expansion.
 
 ### Edge Cases
@@ -105,7 +106,7 @@ As a maintainer, I need docs and tests to prove P2-3 does not become second-leve
 - Existing first-level skill bundle cannot be loaded.
 - Local source reports the first-level skill is not runnable.
 - P2-2 acquisition result has no successful runnable skill.
-- Assembly request includes multiple first-level refs.
+- Assembly request includes a ref count that does not match the explicit policy.
 - Definition file is missing, malformed, or inactive.
 - Required input key is missing.
 - Underlying first-level skill execution fails.
@@ -113,11 +114,11 @@ As a maintainer, I need docs and tests to prove P2-3 does not become second-leve
 
 ## Core Workflow *(mandatory)*
 
-- **Trigger**: A service/public API/runtime tool caller submits a structured assembly request with a user goal and one explicit first-level skill ref or a successful acquisition result.
+- **Trigger**: A service/public API/runtime tool caller submits a structured assembly request with a user goal and explicit first-level skill refs or successful acquisition results.
 - **Assembly path**:
-  1. Validate contract, user goal, creator, execution policy, and exactly one first-level ref.
-  2. Load the first-level skill bundle from the local skill library.
-  3. Check local eligibility/runnable state.
+  1. Validate contract, user goal, creator, execution policy, and explicit ref count.
+  2. Load each first-level skill bundle from the local skill library.
+  3. Check local eligibility/runnable state for each ref.
   4. Build a second-level definition with identity, contracts, policy, refs, status, and timestamps.
   5. Persist it under the local second-level root.
   6. Return structured success or bounded failure.
@@ -125,7 +126,7 @@ As a maintainer, I need docs and tests to prove P2-3 does not become second-leve
   1. Load the second-level definition by id.
   2. Validate status and input contract.
   3. Create a run with `entry_type=second_level_skill_execution` and `second_level_skill_id`.
-  4. Execute the referenced first-level skill through `SkillEngineExecuteTool`.
+  4. Execute referenced first-level skills through `SkillEngineExecuteTool` in declaration order.
   5. Persist result artifact metadata and audit relation refs.
   6. Complete or fail the run with bounded result data.
 - **Affected modules**:
@@ -143,25 +144,25 @@ As a maintainer, I need docs and tests to prove P2-3 does not become second-leve
 
 - **FR-001**: System MUST define a formal minimum second-level skill contract including `second_level_skill_id`, name, description, user goal/intent, first-level refs, input contract, output contract, execution policy, source refs, created_at, created_by, and status.
 - **FR-002**: System MUST distinguish second-level skill definitions from first-level skills, normal runs, workflow records, and asset records in docs and schemas.
-- **FR-003**: Assembly MUST accept either exactly one runnable first-level skill id or one successful P2-2 `SkillAcquisitionResult`.
-- **FR-004**: Assembly MUST reject zero or multiple first-level refs.
-- **FR-005**: Assembly MUST verify the first-level skill exists and is runnable through local registry/eligibility checks.
+- **FR-003**: Assembly MUST accept explicit runnable first-level skill ids and successful P2-2 `SkillAcquisitionResult` objects.
+- **FR-004**: Assembly MUST reject zero refs or any ref count that does not match the declared execution policy.
+- **FR-005**: Assembly MUST verify every first-level skill exists and is runnable through local registry/eligibility checks.
 - **FR-006**: Assembly MUST persist second-level definitions under a distinct local root separate from `skills/default` and `skills/user`.
 - **FR-007**: Execution MUST load second-level definitions by id and execute through a dedicated service/public API/runtime tool entrypoint.
-- **FR-008**: Execution MUST call the referenced first-level skill through the existing skill engine.
+- **FR-008**: Execution MUST call referenced first-level skills through the existing skill engine in declaration order.
 - **FR-009**: Successful execution MUST write an execution run, result artifact ref, and audit relation refs.
 - **FR-010**: Failure paths MUST return bounded failure without raw traceback, secrets, raw provider payload, or unrestricted paths.
-- **FR-011**: P2-3 MUST NOT search second-level skills, call Market, call remote second-level retrieval, split tasks, auto-select multiple skills, or build a multi-skill pipeline.
+- **FR-011**: P2-3 MUST NOT search second-level skills, call Market, call remote second-level retrieval, split tasks, auto-select skills, infer dependencies, or build an automatic pipeline.
 - **FR-012**: Runtime imports for `modules.orchestration.runtime.tools.skill_registry`, `apps.api.main`, and the new second-level service/tool MUST pass.
 - **FR-013**: Docs and roadmap MUST defer complete second-level retrieval until after local assetization and Market/Scheduler foundations.
 
 ### Key Entities
 
-- **SecondLevelSkillDefinition**: Local executable object composed from one runnable first-level skill.
+- **SecondLevelSkillDefinition**: Local executable object composed from caller-declared runnable first-level skills.
 - **SecondLevelFirstLevelRef**: Reference to the underlying first-level skill and source/acquisition metadata.
 - **SecondLevelSkillAssemblyRequest/Result/Failure**: Assembly contract and bounded outcomes.
 - **SecondLevelSkillExecutionRequest/Result/Failure**: Execution contract and bounded outcomes.
-- **SecondLevelExecutionPolicy**: Explicit policy proving this slice is single-first-level and non-orchestrating.
+- **SecondLevelExecutionPolicy**: Explicit policy proving this slice is caller-declared and non-orchestrating.
 
 ### Governance Requirements
 
@@ -173,15 +174,15 @@ As a maintainer, I need docs and tests to prove P2-3 does not become second-leve
 
 - **SC-001**: A runnable local weather first-level skill assembles into a persisted second-level definition that can be loaded by id.
 - **SC-002**: A successful P2-2 acquisition result assembles into a persisted second-level definition with acquisition provenance.
-- **SC-003**: Executing the weather second-level skill calls the underlying first-level skill and returns structured success.
+- **SC-003**: Executing the second-level skill calls the underlying first-level skills in order and returns structured success.
 - **SC-004**: Artifact and audit relation refs are queryable after successful execution.
-- **SC-005**: Missing skill, non-runnable skill, input mismatch, multiple refs, and first-level execution failure return bounded failures.
+- **SC-005**: Missing skill, non-runnable skill, input mismatch, ref count mismatch, and first-level execution failure return bounded failures.
 - **SC-006**: Tests prove no second-level retrieval, Market call, remote retrieval, task splitting, or multi-skill auto composition occurs.
 - **SC-007**: Spec-kit artifacts, docs, quickstart, and roadmap reflect the P2-3 boundary and revised later P2 ordering.
 
 ## Assumptions
 
 - `specs/010-second-level-skill-minimum-assembly-execution` is the feature directory.
-- The accepted minimum execution policy supports exactly one first-level skill ref.
+- The accepted minimum execution policy supports single-ref compatibility and explicit sequential refs; the real acceptance scenario uses exactly three refs.
 - Existing first-level weather/forecast skills generated during P2-1/P2-2 are acceptable real examples.
 - Existing second-level asset/template APIs remain compatibility prototypes and are not the executable P2-3 object.

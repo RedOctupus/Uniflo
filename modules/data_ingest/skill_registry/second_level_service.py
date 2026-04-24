@@ -14,6 +14,7 @@ from modules.data_ingest.skill_registry.registry import (
     skill_library,
 )
 from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
+from modules.orchestration.runtime.tools.command_execute import CommandExecute
 from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
@@ -32,6 +33,7 @@ from shared.schemas.run import (
     SharedContext,
 )
 from shared.schemas.second_level_skill import (
+    SecondLevelExecutionPolicyMode,
     SecondLevelFailureStage,
     SecondLevelFirstLevelSkillRef,
     SecondLevelInputContract,
@@ -82,9 +84,7 @@ class SecondLevelSkillService:
                 if isinstance(request, SecondLevelSkillAssemblyRequest)
                 else SecondLevelSkillAssemblyRequest(**request)
             )
-            skill_id, acquisition_status, acquisition_ref = self._resolve_first_level_id(
-                payload
-            )
+            skill_sources = self._resolve_first_level_sources(payload)
         except (ValidationError, ValueError) as exc:
             return self._failure(
                 stage=SecondLevelFailureStage.CONTRACT_VALIDATION_FAILED,
@@ -94,17 +94,37 @@ class SecondLevelSkillService:
                 recoverable=True,
             )
 
-        validation = await self._validate_first_level_skill(skill_id)
-        if isinstance(validation, SecondLevelSkillFailure):
-            return validation
-        manifest = validation
+        manifests: list[SkillManifest] = []
+        refs: list[SecondLevelFirstLevelSkillRef] = []
+        for source in skill_sources:
+            validation = await self._validate_first_level_skill(source["skill_id"])
+            if isinstance(validation, SecondLevelSkillFailure):
+                return validation
+            manifest = validation
+            manifests.append(manifest)
+            refs.append(
+                SecondLevelFirstLevelSkillRef(
+                    skill_id=manifest.skill_id,
+                    name=manifest.name,
+                    platform=manifest.platform,
+                    category=manifest.category,
+                    source_type=manifest.source_type,
+                    source_ref=manifest.source_ref,
+                    runnable=True,
+                    acquisition_status=source.get("acquisition_status", ""),
+                )
+            )
 
         try:
             definition = self._build_definition(
                 request=payload,
-                manifest=manifest,
-                acquisition_status=acquisition_status,
-                acquisition_ref=acquisition_ref,
+                refs=refs,
+                acquisition_statuses=[
+                    source.get("acquisition_status", "") for source in skill_sources
+                ],
+                acquisition_refs=[
+                    source.get("acquisition_ref", "") for source in skill_sources
+                ],
             )
             definition_path = self._save_definition(definition)
         except Exception as exc:
@@ -119,7 +139,8 @@ class SecondLevelSkillService:
         return SecondLevelSkillAssemblyResult(
             definition=definition,
             definition_path=str(definition_path),
-            first_level_manifest=manifest,
+            first_level_manifest=manifests[0],
+            first_level_manifests=manifests,
         )
 
     def load(self, second_level_skill_id: str) -> SecondLevelSkillDefinition:
@@ -178,42 +199,61 @@ class SecondLevelSkillService:
                 recoverable=True,
             )
 
-        first_ref = definition.first_level_skill_refs[0]
-        run = self._create_execution_run(definition, payload, first_ref)
-        try:
-            result = await self.skill_engine.execute(
-                skill_id=first_ref.skill_id,
-                inputs=payload.inputs,
-                run_id=f"{run.run_id}_first_level",
-            )
-        except Exception as exc:
-            return self._mark_run_failed(
-                run,
-                stage=SecondLevelFailureStage.EXECUTION_FAILED,
-                error_code="FIRST_LEVEL_EXECUTION_EXCEPTION",
-                message="Underlying first-level skill execution failed safely.",
-                details={"reason": self._safe_error(exc)},
-            )
+        first_refs = list(definition.first_level_skill_refs)
+        run = self._create_execution_run(definition, payload, first_refs)
+        step_summaries: list[dict[str, Any]] = []
+        report_paths: list[str] = []
+        for index, first_ref in enumerate(first_refs, start=1):
+            try:
+                result = await self.skill_engine.execute(
+                    skill_id=first_ref.skill_id,
+                    inputs=payload.inputs,
+                    run_id=f"{run.run_id}_first_level_{index}",
+                )
+            except Exception as exc:
+                return self._mark_run_failed(
+                    run,
+                    stage=SecondLevelFailureStage.EXECUTION_FAILED,
+                    error_code="FIRST_LEVEL_EXECUTION_EXCEPTION",
+                    message="Underlying first-level skill execution failed safely.",
+                    details={
+                        "skill_id": first_ref.skill_id,
+                        "reason": self._safe_error(exc),
+                    },
+                )
 
-        if not result.success:
-            return self._mark_run_failed(
-                run,
-                stage=SecondLevelFailureStage.EXECUTION_FAILED,
-                error_code="FIRST_LEVEL_EXECUTION_FAILED",
-                message="Underlying first-level skill execution failed safely.",
-                details={
-                    "status": result.status or "failed",
-                    "summary": self._bounded(result.error_summary or result.error),
-                },
-            )
+            if not result.success:
+                return self._mark_run_failed(
+                    run,
+                    stage=SecondLevelFailureStage.EXECUTION_FAILED,
+                    error_code="FIRST_LEVEL_EXECUTION_FAILED",
+                    message="Underlying first-level skill execution failed safely.",
+                    details={
+                        "skill_id": first_ref.skill_id,
+                        "status": result.status or "failed",
+                        "summary": self._bounded(result.error_summary or result.error),
+                    },
+                )
 
-        output_summary = self._summarize_output(result.output)
-        report_path = str(output_summary.get("result_path") or "")
+            summary = self._summarize_output(result.output)
+            summary["first_level_skill_id"] = first_ref.skill_id
+            summary["order"] = index
+            step_summaries.append(summary)
+            report_path = str(summary.get("result_path") or "")
+            if report_path:
+                report_paths.append(report_path)
+
+        output_summary = {
+            "success": True,
+            "summary": f"Finished {len(step_summaries)} first-level skill execution(s), success=True",
+            "first_level_results": step_summaries,
+        }
+        report_path = report_paths[0] if report_paths else ""
         try:
             artifact, relations = self._record_artifact_and_relations(
                 run=run,
                 definition=definition,
-                first_ref=first_ref,
+                first_refs=first_refs,
                 output_summary=output_summary,
                 report_path=report_path,
             )
@@ -255,21 +295,27 @@ class SecondLevelSkillService:
         return SecondLevelSkillExecutionResult(
             second_level_skill_id=definition.second_level_skill_id,
             run_id=run.run_id,
-            first_level_skill_id=first_ref.skill_id,
+            first_level_skill_id=first_refs[0].skill_id if first_refs else "",
+            first_level_skill_ids=[ref.skill_id for ref in first_refs],
             artifact_refs=[artifact],
             audit_relation_refs=relations,
             output_summary=output_summary,
             skill_execution_report_path=report_path,
+            skill_execution_report_paths=report_paths,
         )
 
-    def _resolve_first_level_id(
+    def _resolve_first_level_sources(
         self, request: SecondLevelSkillAssemblyRequest
-    ) -> tuple[str, str, str]:
-        skill_ids = [item for item in request.first_level_skill_ids if item]
-        acquisition_status = ""
-        acquisition_ref = ""
+    ) -> list[dict[str, str]]:
+        sources = [
+            {"skill_id": item, "acquisition_status": "", "acquisition_ref": ""}
+            for item in request.first_level_skill_ids
+            if item
+        ]
+        acquisition_results = list(request.acquisition_results)
         if request.acquisition_result is not None:
-            result = request.acquisition_result
+            acquisition_results.append(request.acquisition_result)
+        for result in acquisition_results:
             if result.status not in {
                 SkillAcquisitionStatus.LOCAL_HIT,
                 SkillAcquisitionStatus.REMOTE_INSTALL,
@@ -277,13 +323,34 @@ class SecondLevelSkillService:
             }:
                 raise ValueError("acquisition_result must be a successful runnable result")
             if result.skill_id:
-                skill_ids.append(result.skill_id)
-            acquisition_status = result.status.value
-            acquisition_ref = result.source_ref or result.skill_id
-        unique_ids = list(dict.fromkeys(skill_ids))
-        if len(unique_ids) != 1:
-            raise ValueError("P2-3 assembly requires exactly one first-level skill ref")
-        return unique_ids[0], acquisition_status, acquisition_ref
+                sources.append(
+                    {
+                        "skill_id": result.skill_id,
+                        "acquisition_status": result.status.value,
+                        "acquisition_ref": result.source_ref or result.skill_id,
+                    }
+                )
+        deduped: list[dict[str, str]] = []
+        seen: dict[str, dict[str, str]] = {}
+        for source in sources:
+            skill_id = source["skill_id"]
+            if skill_id in seen:
+                existing = seen[skill_id]
+                if source.get("acquisition_status") and not existing.get(
+                    "acquisition_status"
+                ):
+                    existing["acquisition_status"] = source["acquisition_status"]
+                if source.get("acquisition_ref") and not existing.get("acquisition_ref"):
+                    existing["acquisition_ref"] = source["acquisition_ref"]
+                continue
+            deduped.append(source)
+            seen[skill_id] = source
+        expected = request.execution_policy.expected_first_level_skill_count
+        if len(deduped) != expected:
+            raise ValueError(
+                f"P2-3 assembly requires exactly {expected} explicit first-level skill ref(s)"
+            )
+        return deduped
 
     async def _validate_first_level_skill(
         self, skill_id: str
@@ -318,9 +385,9 @@ class SecondLevelSkillService:
         self,
         *,
         request: SecondLevelSkillAssemblyRequest,
-        manifest: SkillManifest,
-        acquisition_status: str,
-        acquisition_ref: str,
+        refs: list[SecondLevelFirstLevelSkillRef],
+        acquisition_statuses: list[str],
+        acquisition_refs: list[str],
     ) -> SecondLevelSkillDefinition:
         second_level_skill_id = f"sls_{uuid.uuid4().hex[:12]}"
         now = utc_now()
@@ -330,25 +397,21 @@ class SecondLevelSkillService:
             description=request.description,
             user_goal=request.user_goal,
             intent=request.intent,
-            first_level_skill_refs=[
-                SecondLevelFirstLevelSkillRef(
-                    skill_id=manifest.skill_id,
-                    name=manifest.name,
-                    platform=manifest.platform,
-                    category=manifest.category,
-                    source_type=manifest.source_type,
-                    source_ref=manifest.source_ref,
-                    runnable=True,
-                    acquisition_status=acquisition_status,
-                )
-            ],
+            first_level_skill_refs=refs,
             input_contract=request.input_contract or SecondLevelInputContract(),
             output_contract=request.output_contract or SecondLevelOutputContract(),
             execution_policy=request.execution_policy,
             source_refs=SecondLevelSourceRefs(
                 source_run_id=request.source_run_id,
-                source_acquisition_status=acquisition_status,
-                source_acquisition_ref=acquisition_ref,
+                source_acquisition_status=",".join(
+                    item for item in acquisition_statuses if item
+                ),
+                source_acquisition_ref=",".join(item for item in acquisition_refs if item),
+                source_acquisition_refs=[
+                    {"status": status, "ref": ref}
+                    for status, ref in zip(acquisition_statuses, acquisition_refs)
+                    if status or ref
+                ],
                 assembly_goal=request.user_goal,
             ),
             created_at=now,
@@ -374,7 +437,7 @@ class SecondLevelSkillService:
         self,
         definition: SecondLevelSkillDefinition,
         request: SecondLevelSkillExecutionRequest,
-        first_ref: SecondLevelFirstLevelSkillRef,
+        first_refs: list[SecondLevelFirstLevelSkillRef],
     ) -> Run:
         now = utc_now()
         run = Run(
@@ -388,8 +451,10 @@ class SecondLevelSkillService:
             stage=RunStage.subagent_execute,
             shared_context=SharedContext(
                 goal=definition.user_goal,
-                used_skills=[first_ref.skill_id],
-                data_ingest_sources=[first_ref.source_type] if first_ref.source_type else [],
+                used_skills=[ref.skill_id for ref in first_refs],
+                data_ingest_sources=[
+                    ref.source_type for ref in first_refs if ref.source_type
+                ],
             ),
             started_at=now,
             updated_at=now,
@@ -403,7 +468,7 @@ class SecondLevelSkillService:
             state=run.status.value,
             payload={
                 "second_level_skill_id": definition.second_level_skill_id,
-                "first_level_skill_id": first_ref.skill_id,
+                "first_level_skill_ids": [ref.skill_id for ref in first_refs],
             },
             visibility=RunEventVisibility.audit.value,
         )
@@ -414,7 +479,7 @@ class SecondLevelSkillService:
         *,
         run: Run,
         definition: SecondLevelSkillDefinition,
-        first_ref: SecondLevelFirstLevelSkillRef,
+        first_refs: list[SecondLevelFirstLevelSkillRef],
         output_summary: dict[str, Any],
         report_path: str,
     ) -> tuple[ArtifactRef, list[AuditRelationRef]]:
@@ -439,15 +504,6 @@ class SecondLevelSkillService:
             AuditRelationRef(
                 relation_id=f"rel_{uuid.uuid4().hex[:12]}",
                 run_id=run.run_id,
-                from_type="second_level_skill",
-                from_id=definition.second_level_skill_id,
-                to_type="first_level_skill",
-                to_id=first_ref.skill_id,
-                relation_type=AuditRelationType.uses_skill,
-            ),
-            AuditRelationRef(
-                relation_id=f"rel_{uuid.uuid4().hex[:12]}",
-                run_id=run.run_id,
                 from_type="run",
                 from_id=run.run_id,
                 to_type="artifact",
@@ -455,6 +511,18 @@ class SecondLevelSkillService:
                 relation_type=AuditRelationType.produced_artifact,
             ),
         ]
+        for first_ref in first_refs:
+            relations.append(
+                AuditRelationRef(
+                    relation_id=f"rel_{uuid.uuid4().hex[:12]}",
+                    run_id=run.run_id,
+                    from_type="second_level_skill",
+                    from_id=definition.second_level_skill_id,
+                    to_type="first_level_skill",
+                    to_id=first_ref.skill_id,
+                    relation_type=AuditRelationType.uses_skill,
+                )
+            )
         if definition.source_refs.source_run_id:
             relations.append(
                 AuditRelationRef(
@@ -467,7 +535,18 @@ class SecondLevelSkillService:
                     relation_type=AuditRelationType.created_by,
                 )
             )
-        if definition.source_refs.source_acquisition_ref:
+        acquisition_refs = definition.source_refs.source_acquisition_refs
+        if not acquisition_refs and definition.source_refs.source_acquisition_ref:
+            acquisition_refs = [
+                {
+                    "status": definition.source_refs.source_acquisition_status,
+                    "ref": definition.source_refs.source_acquisition_ref,
+                }
+            ]
+        for acquisition_ref in acquisition_refs:
+            ref_id = acquisition_ref.get("ref") or ""
+            if not ref_id:
+                continue
             relations.append(
                 AuditRelationRef(
                     relation_id=f"rel_{uuid.uuid4().hex[:12]}",
@@ -475,7 +554,7 @@ class SecondLevelSkillService:
                     from_type="second_level_skill",
                     from_id=definition.second_level_skill_id,
                     to_type="skill_acquisition",
-                    to_id=definition.source_refs.source_acquisition_ref,
+                    to_id=ref_id,
                     relation_type=AuditRelationType.created_by,
                 )
             )
@@ -572,7 +651,7 @@ class SecondLevelSkillService:
     @staticmethod
     def _build_skill_engine() -> SkillEngineExecuteTool:
         engine = SkillEngineExecuteTool()
-        engine.bind_tool_collection(ToolCollection(DataIngestFetchTool()))
+        engine.bind_tool_collection(ToolCollection(DataIngestFetchTool(), CommandExecute()))
         return engine
 
 

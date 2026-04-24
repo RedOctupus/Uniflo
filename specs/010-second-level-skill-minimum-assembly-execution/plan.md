@@ -1,22 +1,22 @@
 # Implementation Plan: Second-level Skill Minimum Assembly / Execution
 
-**Branch**: `codex/010-second-level-skill-minimum-assembly-execution` | **Date**: 2026-04-24 | **Spec**: [spec.md](./spec.md)  
+**Branch**: `codex/010-second-level-skill-minimum-assembly-execution` | **Date**: 2026-04-24 | **Spec**: [spec.md](./spec.md)
 **Input**: Feature specification from `/specs/010-second-level-skill-minimum-assembly-execution/spec.md`
 
 ## Summary
 
-Implement P2-3 as the minimum executable second-level skill object. The implementation adds additive shared schemas, a data-ingest-owned second-level service, public API helpers, runtime tools, local definition persistence under `skills/second_level/`, and run-store artifact/audit integration. The execution path supports exactly one first-level skill ref and delegates actual work to the existing first-level skill engine. Docs and roadmap are updated to defer full second-level retrieval until after asset and Market foundations.
+Implement P2-3 as the minimum executable second-level skill object. The implementation adds additive shared schemas, a data-ingest-owned second-level service, public API helpers, runtime tools, local definition persistence under `skills/second_level/`, and run-store artifact/audit integration. The execution path supports a compatibility single first-level ref and a controlled `explicit_sequential_first_level_skills` policy for caller-declared refs; the real acceptance path uses three refs from local retrieval, remote retrieval/install, and direct creation. Docs and roadmap are updated to defer full second-level retrieval until after asset and Market foundations.
 
 ## Technical Context
 
-**Language/Version**: Python 3.12+, Markdown  
-**Primary Dependencies**: Pydantic, pytest, existing `modules.data_ingest.skill_registry`, `SkillEngineExecuteTool`, `RunStore`, existing run/artifact/audit schemas  
-**Storage**: Local JSON definitions under `skills/second_level/`; existing SQLite run store for execution run, artifact refs, and audit relation refs  
-**Testing**: pytest service/unit coverage under `tests/skill_library/`, import/startup checks, quickstart real scenario  
-**Target Platform**: Local Uniflo backend/runtime environment on macOS/Linux  
-**Project Type**: Layered Python backend service with runtime tool wrappers and spec-kit docs  
-**Performance Goals**: Assembly and execution remain synchronous local operations; local definition load is one file read; no remote or Market calls in P2-3  
-**Constraints**: Exactly one first-level skill ref; no automatic orchestration, second-level retrieval, Market, Scheduler, asset lifecycle, P1 rewrite, or P2-1/P2-2 semantic changes; failures must be bounded and privacy-safe  
+**Language/Version**: Python 3.12+, Markdown
+**Primary Dependencies**: Pydantic, pytest, existing `modules.data_ingest.skill_registry`, `SkillEngineExecuteTool`, `RunStore`, existing run/artifact/audit schemas
+**Storage**: Local JSON definitions under `skills/second_level/`; existing SQLite run store for execution run, artifact refs, and audit relation refs
+**Testing**: pytest service/unit coverage under `tests/skill_library/`, import/startup checks, quickstart real scenario
+**Target Platform**: Local Uniflo backend/runtime environment on macOS/Linux
+**Project Type**: Layered Python backend service with runtime tool wrappers and spec-kit docs
+**Performance Goals**: Assembly and execution remain synchronous local operations; local definition load is one file read; no remote or Market calls in P2-3
+**Constraints**: Only caller-declared first-level refs; no automatic skill selection, task splitting, dependency graphing, second-level retrieval, Market, Scheduler, asset lifecycle, P1 rewrite, or P2-1/P2-2 semantic changes; failures must be bounded and privacy-safe
 **Scale/Scope**: One shared schema module, one service module, public/runtime wrappers, docs/spec artifacts, and focused regression coverage
 
 ## Constitution Check
@@ -88,8 +88,8 @@ tests/skill_library/
    - First-level skills live under `skills/default` and `skills/user`.
    - Decision: store second-level definitions under `skills/second_level/<second_level_skill_id>/definition.json`.
 5. Boundary:
-   - Multiple first-level refs would imply orchestration/pipeline semantics.
-   - Decision: reject anything other than exactly one first-level ref.
+   - Automatically choosing multiple first-level refs would imply P3 orchestration/pipeline semantics.
+   - Decision: allow explicit sequential refs only when the caller provides every ref and an expected count; reject inferred selection, retrieval, task splitting, and dependency graphs.
 
 ## Phase 1: Design & Contracts
 
@@ -98,8 +98,8 @@ tests/skill_library/
 - `SecondLevelSkillDefinition`
   - identity, name, description, user goal/intent, input/output contract, execution policy, first-level refs, source refs, creator, status, timestamps
 - `SecondLevelSkillAssemblyRequest/Result/Failure`
-  - accepts one explicit first-level skill id or successful acquisition result data
-  - returns definition, path, first-level manifest summary, or bounded failure
+  - accepts explicit first-level skill ids and/or successful acquisition result data
+  - returns definition, path, first-level manifest summaries, or bounded failure
 - `SecondLevelSkillExecutionRequest/Result/Failure`
   - accepts id and inputs
   - returns execution run id, artifact refs, audit relation refs, output summary, or bounded failure
@@ -130,13 +130,13 @@ tests/skill_library/
 ### Increment 2: Assembly service
 
 - Add local definition storage and load helpers.
-- Validate exactly one first-level skill ref.
+- Validate explicit first-level skill refs against the execution policy expected count.
 - Support successful `SkillAcquisitionResult` input.
 - Verify local first-level runnable status.
 
 ### Increment 3: Execution and audit
 
-- Execute through `SkillEngineExecuteTool`.
+- Execute through `SkillEngineExecuteTool` in the declared order.
 - Create/update run state.
 - Save result artifact ref and audit relation refs.
 - Return bounded failures.
@@ -159,11 +159,12 @@ tests/skill_library/
 
 ### Real-Scene Validation
 
-1. Use an existing runnable `weather/forecast` first-level skill.
-2. Assemble a second-level skill named `天气查询二级 skill`.
-3. Execute it with `{"query": "Shanghai weather forecast"}`.
-4. Verify definition persistence, first-level ref, actual first-level execution, output summary, execution run, artifact refs, and audit relations.
-5. Record commands and observations in `quickstart.md`.
+1. Preserve `skills/default/**`, clear non-default skill pools, and record the before/after inventory.
+2. Use a real LLM only to normalize the natural-language weekend Shanghai decision goal.
+3. Acquire three runnable first-level skills: local-only `skills/default/meituan-travel`, remote-only confirmed install through P2-2, and direct P2-1 creation.
+4. Assemble a second-level skill with `mode=explicit_sequential_first_level_skills` and exactly three refs.
+5. Execute it with the real user goal and verify definition persistence, first-level refs, actual first-level executions, output summary, execution run, artifact refs, and audit relations.
+6. If remote provider, credential, network, dependency, or first-level execution fails, record the blocker and do not claim the real scenario passed.
 
 ### Re-check Constitution After Design
 

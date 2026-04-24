@@ -22,16 +22,17 @@
 - Put assembly in orchestration: rejected because it would make skill object ownership depend on run execution.
 - Put assembly in audit store: rejected because audit is evidence storage, not object construction.
 
-## Decision 3: Support exactly one first-level skill ref
+## Decision 3: Support caller-declared sequential first-level refs
 
-**Decision**: P2-3 rejects zero or multiple first-level skill refs.
+**Decision**: P2-3 supports `single_first_level_skill` compatibility and `explicit_sequential_first_level_skills` for caller-declared refs. The real three-source acceptance path uses exactly three refs.
 
-**Rationale**: Multiple refs require ordering, dependency handling, intermediate data, and failure policy. Those are P3 orchestration concerns.
+**Rationale**: Automatically choosing refs, splitting tasks, graphing dependencies, or adapting intermediate data are P3 orchestration concerns. Executing a fixed list already supplied by the caller is still a controlled object/runtime boundary and is required to prove a second-level skill can compose multiple first-level skills without implementing retrieval or orchestration.
 
 **Alternatives considered**:
 
-- Support fixed sequential two-skill assembly: rejected because it introduces pipeline semantics.
+- Auto-compose refs from goal text: rejected because that is retrieval/orchestration.
 - Auto-select refs from goal text: rejected because that is retrieval/orchestration.
+- Support arbitrary DAG execution: rejected because that is P3 pipeline behavior.
 
 ## Decision 4: Store definitions under `skills/second_level`
 
