@@ -1,6 +1,20 @@
 # 测试清单
 
-> 本文是 testing 并行开发入口。当前只组织 `P1-Core Platform` 测试任务；Market、Scheduler、Memory、Feedback、Recommendation 和 self-learning 测试继续作为 roadmap / deferred。
+> 本文保留第一轮 `P1-Core Platform` 测试拆分任务，作为已完成 baseline 的参考入口。
+>
+> `007-p1-closeout-and-acceptance-hardening` 完成后，这里的未勾选 `P1` 条目不应再被直接理解为“P1 尚未完成”；当前后续测试重点应围绕 post-P1 的 skill 对象闭环逐步扩展。
+>
+> 当前 post-P1 的测试顺序应以 roadmap 文档为准：
+>
+> 1. 通用 skill creation framework + 最小创建样例
+> 2. 一级 skill 检索与获取闭环
+> 3. 二级 skill 最小组装 / 执行闭环
+> 4. 二级 skill 检索与获取闭环
+> 5. 资产化与个人空间
+> 6. Market / Scheduler 最小扩展
+> 7. 自动编排、memory、recommendation、learning
+
+当前状态：`008` 已覆盖 creation framework；`009` 已覆盖一级 skill 本地命中、远程安装、创建 fallback、blocked install 与 runtime tool 序列化。下一步测试重点应进入 P2-3 二级 skill 最小组装 / 执行。
 
 ## P1 测试入口
 

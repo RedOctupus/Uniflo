@@ -1,6 +1,18 @@
 # 前端改造清单
 
-> 本文是 frontend 并行开发入口。当前只组织 `P1-Core Platform` 任务；Market、Scheduler、Memory、Feedback、Recommendation 和 self-learning 继续作为 roadmap / deferred。
+> 本文保留第一轮 `P1-Core Platform` 前端拆分任务，作为已完成 baseline 的参考入口。
+>
+> `007-p1-closeout-and-acceptance-hardening` 完成后，这里的未勾选 `P1` 条目不应再被直接理解为“P1 尚未完成”；它们中有一部分已经被当前主链收口，另一部分则属于 post-P1 交互扩展。
+>
+> 当前 post-P1 的前端优先顺序应以 roadmap 文档为准：
+>
+> 1. 通用 skill creation framework 的最小样例可见入口
+> 2. 一级 skill 检索与获取闭环的交互面（local -> remote -> create）
+> 3. 二级 skill 最小组装 / 执行闭环的交互面
+> 4. 二级 skill 检索与获取闭环的交互面
+> 5. 个人空间与最小资产化
+> 6. Market / Scheduler
+> 7. 二级 skill 自动编排与长期记忆/推荐交互
 
 ## P1 模块入口
 

@@ -1,6 +1,20 @@
 # 后端改造清单
 
-> 本文是 backend 并行开发入口。当前只组织 `P1-Core Platform` 任务；Market、Scheduler、Memory、Feedback、Recommendation 和 self-learning 继续作为 roadmap / deferred。
+> 本文保留第一轮 `P1-Core Platform` 后端拆分任务，作为已完成 baseline 的参考入口。
+>
+> `007-p1-closeout-and-acceptance-hardening` 完成后，这里的未勾选 `P1` 条目不应再被直接理解为“P1 尚未完成”；它们中有一部分已经由 `001`-`007` 的当前实现以不同切片方式收口，另一部分则属于 post-P1 扩展。
+>
+> 当前 post-P1 的后续顺序应以 roadmap 文档为准：
+>
+> 1. 通用 skill creation framework + 最小创建样例
+> 2. 一级 skill 检索与获取闭环（local -> remote -> create）
+> 3. 二级 skill 最小组装 / 执行闭环
+> 4. 二级 skill 检索与获取闭环
+> 5. 最小资产化
+> 6. Market / Scheduler 最小扩展
+> 7. 二级 skill 自动编排与长期学习
+
+当前状态：`P2-1` 已由 `008` 完成，`P2-2` 已由 `009` 完成。下一切片应从 `P2-3` 二级 skill 最小组装 / 执行闭环开始。
 
 ## P1 模块入口
 

@@ -16,6 +16,14 @@
 - `P1 Closeout And Acceptance` 用于说明 `001`-`006` 的已交付主链、P1 当前保证和已接受的 residual follow-up。
 - 实际开发入口分别在 [frontend](../frontend/README.md)、[backend](../backend/README.md)、[shared_contracts](../shared_contracts/README.md) 和 [testing](../testing/README.md)。
 
+## 当前解释边界
+
+`007` 完成后，本目录中的优先级应按当前事实解释为：
+
+- `P1`：run-owned 主链已完成并已收口。
+- `P2`：先做通用 skill creation framework 与最小样例，再做一级 skill 检索与获取、二级 skill 最小组装/执行、二级 skill 检索与获取，然后才进入资产化与平台扩展。
+- `P3`：再进入二级 skill 自动编排、长期恢复策略、memory / feedback / recommendation / learning。
+
 ## 历史参考
 
 旧的 phase-based implementation plan 已归档到 [archive/implementation_plan_legacy](../archive/implementation_plan_legacy/README.md)。其中内容可作为 milestone 和模块拆分输入，但不再作为当前主结构。

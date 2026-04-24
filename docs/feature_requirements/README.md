@@ -24,3 +24,9 @@
 - 验收、回归和端到端覆盖以 `testing/task_list.md` 为主入口。
 - roadmap 下的 matrix 文档用于理解能力目标、缺口和优先级，不再作为主任务入口。
 - archive 下的 implementation plan 是历史参考，不再作为当前主开发结构。
+
+当前三层优先级的事实边界应理解为：
+
+- `P1` 已完成并已在 `docs/architecture/p1_closeout_and_acceptance.md` 中正式收口。
+- `P2` 按顺序推进：通用 skill creation framework 与最小样例、一级 skill 检索与获取、二级 skill 最小组装/执行、二级 skill 检索与获取、最小资产化、Market / Scheduler 最小扩展。
+- `P3` 再处理二级 skill 自动编排、长期运行、记忆、推荐与学习闭环。

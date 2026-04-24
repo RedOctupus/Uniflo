@@ -1,6 +1,20 @@
 # 共享契约清单
 
-> 本文是 shared contracts 并行开发入口。当前只组织 `P1-Core Platform` 任务；Market、Scheduler、Memory、Feedback、Recommendation 和 self-learning schema 继续作为 roadmap / deferred。
+> 本文保留第一轮 `P1-Core Platform` shared contracts 拆分任务，作为已完成 baseline 的参考入口。
+>
+> `007-p1-closeout-and-acceptance-hardening` 完成后，这里的未勾选 `P1` 条目不应再被直接理解为“P1 尚未完成”；当前后续重点已经转向 post-P1 的 skill 对象与资产对象收口。
+>
+> 当前 post-P1 的 shared contract 顺序应以 roadmap 文档为准：
+>
+> 1. skill creation framework contracts
+> 2. first-level skill retrieval / acquisition contracts
+> 3. second-level skill minimum assembly / execution contracts
+> 4. second-level skill retrieval / acquisition contracts
+> 5. asset lifecycle minimum contracts
+> 6. market / scheduler contracts
+> 7. orchestration / memory / recommendation contracts
+
+当前状态：`SkillCreationRequest/Result/Failure` 已由 `008` 完成；`SkillAcquisitionRequest/Result/ExplanationStep` 已由 `009` 完成。下一步 shared contract 重点应进入 second-level skill minimum assembly / execution。
 
 ## P1 Schema 入口
 
