@@ -96,8 +96,9 @@
 
 - `P2-2`：一级 skill 检索与获取闭环
 - `P2-3`：二级 skill 最小组装 / 执行闭环
-- `P2-4`：二级 skill 检索与获取闭环
-- `P2-5`：最小资产化 / 个人空间
+- `P2-4`：最小资产化 / 个人空间
+- `P2-5`：Market / Scheduler 最小扩展
+- `P2-6`：完整二级 skill 检索与获取闭环
 - `P2-6`：Market / Scheduler 最小扩展
 - `P3`：自动编排、更广 recovery lifecycle、memory、feedback、recommendation、learning
 

@@ -263,10 +263,61 @@
 
 - data source connector / adapter / `DataResult` fetch
 - run/workflow/runtime ownership
-- personal space、Market、Scheduler
+- personal-space saved asset instances、Market、Scheduler
 - full second-level retrieval/acquisition
 
-## 3. `modules/business_logic`
+## 3. `modules/personal_space`
+
+对应接口清单文件：
+
+- [`../../modules/personal_space/public_api.py`](../../modules/personal_space/public_api.py)
+
+相关链接：
+
+- [模块 README](../../modules/personal_space/README.md)
+
+### 模块职责
+
+负责用户拥有的本地个人资产实例。P2-4 中，它保存已验证可执行的 P2-3 二级 Skill 引用，并提供列表、详情、更新、禁用/删除和再次执行入口。
+
+### 当前已有入口
+
+- `modules.personal_space.public_api`
+- `modules.personal_space`
+
+### 推荐对外入口
+
+- `modules.personal_space.public_api`
+  - 新代码统一从这里调用个人空间能力。
+- `shared.schemas.personal_space`
+  - 个人空间资产、请求、结果和失败契约。
+
+### 稳定 public API 清单
+
+- `save_second_level_skill_asset(request)`
+- `list_second_level_skill_assets(user_id)`
+- `get_second_level_skill_asset(asset_id, user_id)`
+- `update_second_level_skill_asset(asset_id, user_id, request)`
+- `disable_second_level_skill_asset(asset_id, user_id)`
+- `delete_second_level_skill_asset(asset_id, user_id)`
+- `execute_second_level_skill_asset(request)`
+
+### 不建议跨模块依赖的内部实现
+
+- `modules/personal_space/store.py`
+- `modules/personal_space/service.py`
+- 旧 `/assets/second_level_skill` routes
+  - 这些是 run/template-era legacy compatibility，不是 P2-4 新个人空间主边界。
+
+### 不负责
+
+- skill registry、creation、acquisition、second-level definition lifecycle
+- Market
+- Scheduler
+- data source connector / adapter
+- run/artifact/audit trace ownership
+
+## 4. `modules/business_logic`
 
 对应接口清单文件：
 
@@ -394,7 +445,7 @@
 - `modules/business_logic/__init__.py`
   - 后续可统一导出 normalize / build_result 级别接口。
 
-## 3. `modules/orchestration`
+## 5. `modules/orchestration`
 
 对应接口清单文件：
 

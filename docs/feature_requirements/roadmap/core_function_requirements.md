@@ -72,6 +72,7 @@ P2 不应再被理解为“先资产化”或“先做大市场扩展”。当�
    - 建立最小输入输出契约、执行入口、source run / artifact / audit 关联
 4. **最小资产化 / 个人空间**
    - 只有当二级 skill 已具备明确可复用语义时，保存才有意义
+   - 当前状态：`013` 进入本地个人空间最小资产化，保存的是 P2-3 `second_level_skill_id` 引用，不是 run 结果
 5. **Market / Scheduler 最小扩展**
    - 作为 P2 后段平台扩展，而不是前段前置条件
 6. **完整二级 Skill 检索与获取闭环**
@@ -99,8 +100,8 @@ P3 在 P2 skill 对象稳定后，再进入更复杂的自动化与智能化：
 | P1 Mainline | `run_kernel` / `chat_and_run_api` / `planning_and_coordination` / `audit_trace_and_artifacts` | `chat_and_run_console` / `plan_control` / `run_timeline_and_audit` | `run_plan_event` | P1 mainline regression | `P1-complete` |
 | Skill Creation Framework | skill creator / registry / validation 基础 | 最小创建样例入口 | skill creation contracts | framework + sample tests | `P2-1-complete` |
 | First-level Skill Retrieval And Acquisition | local/remote retrieval, install, create fallback | 检索/下载/创建解释入口 | retrieval / acquisition contracts | retrieval/acquisition tests | `P2-2-complete` |
-| Second-level Skill Minimum Assembly | second-level assembly / execution entry | 组装与执行交互面 | second-level assembly contracts | assembly/execution tests | `P2-3` |
-| Asset Lifecycle Minimum | personal space / save / list / detail | 个人空间与最小保存复用面 | asset minimum contracts | asset lifecycle tests | `P2-4` |
+| Second-level Skill Minimum Assembly | second-level assembly / execution entry | 组装与执行交互面 | second-level assembly contracts | assembly/execution tests | `P2-3-complete` |
+| Asset Lifecycle Minimum | `modules/personal_space` save/list/detail/update/disable/delete/execute | 个人空间与最小保存复用面 | personal-space contracts | asset lifecycle tests | `P2-4-active` |
 | Market / Scheduler Minimum | market / scheduler minimal services | market / scheduler UI | market / scheduler contracts | market / scheduler tests | `P2-5` |
 | Second-level Skill Retrieval | second-level retrieval / fallback to first-level chain | 需求先命中二级 skill 的交互面 | second-level retrieval contracts | second-level retrieval tests | `P2-6` |
 | Orchestration / Memory / Recommendation | orchestration / memory / learning | orchestration / recommendation UI | orchestration / memory contracts | orchestration / learning tests | `P3` |

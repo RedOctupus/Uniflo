@@ -64,7 +64,13 @@
      - [模块 README](../../modules/skill_lifecycle/README.md)
      - [接口清单](../../modules/skill_lifecycle/public_api.py)
      - [接口说明](./module_public_interfaces.md)
-4. `modules/orchestration`
+4. `modules/personal_space`
+   - 用户拥有的本地可复用资产实例；P2-4 保存、列表、详情、更新、禁用/删除、再次执行二级 Skill 个人资产
+   - 相关链接：
+     - [模块 README](../../modules/personal_space/README.md)
+     - [接口清单](../../modules/personal_space/public_api.py)
+     - [接口说明](./module_public_interfaces.md)
+5. `modules/orchestration`
    - agent/runtime、workflow、task worker、API、runtime tool 调用；不拥有 skill 资产生命周期
    - 相关链接：
      - [模块 README](../../modules/orchestration/README.md)
@@ -73,7 +79,7 @@
      - [接口说明](./module_public_interfaces.md)
      - [workflow 状态契约](../../shared/schemas/workflow_state.py)
      - [API 入口](../../apps/api/main.py)
-5. `modules/audit_trace`
+6. `modules/audit_trace`
    - task/trace store、查询、回放结构
    - 相关链接：
      - [模块 README](../../modules/audit_trace/README.md)
@@ -81,7 +87,7 @@
      - [功能拆解](./feature_breakdown_by_module.md)
      - [接口说明](./module_public_interfaces.md)
      - [trace 契约](../../shared/schemas/trace_record.py)
-6. `modules/frontend_client`
+7. `modules/frontend_client`
    - 前端页面、状态管理、API 对接
    - 相关链接：
      - [模块 README](../../modules/frontend_client/README.md)
@@ -118,6 +124,8 @@
   - `shared/schemas/skill_creation.py`
   - `shared/schemas/skill_acquisition.py`
   - `shared/schemas/second_level_skill.py`
+- `personal_space` 负责的共享个人资产契约在：
+  - `shared/schemas/personal_space.py`
 - `business_logic` 负责的中间结果和最终结果契约在：
   - `shared/schemas/normalized_result.py`
   - `shared/schemas/final_result.py`
@@ -175,16 +183,18 @@
 
 ### `skills/`
 
-- `skills/` 是本地 skill 资产库，不是 skill runtime 的实现目录
+- `skills/` 是本地 skill 定义资产库，不是 skill runtime 或个人空间资产实例的实现目录
 
 具体例子：
 
 - `skill_lifecycle` 负责人主要负责：
   - skill 如何被扫描、加载、注册、创建、获取、验证，以及二级定义如何组装/执行
+- `personal_space` 负责人主要负责：
+  - 用户保存的二级 Skill 个人资产如何被保存、管理、禁用/删除和再次执行
 - `orchestration` 负责人主要负责：
   - 什么时候选择 skill、执行 skill、补齐 skill
 
-一句话：`data_ingest` 管资产，`orchestration` 管怎么用。
+一句话：`skill_lifecycle` 管可执行 skill 定义，`personal_space` 管用户保存的可复用资产实例，`orchestration` 管怎么调用。
 
 ### `integrations/`
 

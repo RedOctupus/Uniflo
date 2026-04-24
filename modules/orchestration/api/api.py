@@ -13,17 +13,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from modules.audit_trace import get_task, list_traces, submit_task
 from modules.audit_trace.store import workflow_store
 from modules.audit_trace.store.run_store import RunStore
+from modules.personal_space import public_api as personal_space_api
 from modules.skill_lifecycle.skill_registry import skill_factory, skill_library
 from modules.orchestration.api.asset_models import (
     AssetResponse,
+    ExecutePersonalSecondLevelSkillRequest,
     ListSecondLevelSkillAssetsResponse,
     ListSkillAssetsResponse,
     ListWorkflowAssetsResponse,
     SaveSecondLevelSkillRequest,
+    SavePersonalSecondLevelSkillRequest,
     SaveWorkflowRequest,
     SecondLevelSkillAssetDetail,
     SecondLevelSkillAssetDetailResponse,
     SecondLevelSkillAssetResponse,
+    UpdatePersonalSecondLevelSkillRequest,
 )
 from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.api.job_models import (
@@ -65,6 +69,7 @@ from shared.schemas.assets import (
 )
 from shared.schemas.background_jobs import BackgroundJob
 from shared.schemas.market import MarketItem
+from shared.schemas.personal_space import PersonalAssetFailure
 from shared.schemas.run import CheckpointRecoveryRequest, PlanActionRequest, RunState
 
 run_store = RunStore()
@@ -369,6 +374,9 @@ async def run_status(run_id: str):
 
 
 # --- Assets API ---
+# Legacy compatibility: these /assets/second_level_skill routes predate P2-4.
+# They save completed run/template-era records and are not the primary
+# personal-space boundary. New callers should use /personal-space/second-level-skills.
 @app.post("/assets/second_level_skill", response_model=SecondLevelSkillAssetResponse)
 async def save_second_level_skill(request: SaveSecondLevelSkillRequest):
     user_id = "default_user"
@@ -514,6 +522,64 @@ async def delete_second_level_skill_asset(asset_id: str):
     user_id = "default_user"
     workflow_store.delete_second_level_skill_asset(asset_id, user_id)
     return {"ok": True}
+
+
+def _personal_response(result):
+    if isinstance(result, PersonalAssetFailure):
+        status_code = 404 if result.stage.value == "asset_not_found" else 400
+        raise HTTPException(status_code=status_code, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json")
+
+
+@app.post("/personal-space/second-level-skills")
+async def save_personal_second_level_skill(
+    request: SavePersonalSecondLevelSkillRequest,
+):
+    return _personal_response(personal_space_api.save_second_level_skill_asset(request))
+
+
+@app.get("/personal-space/second-level-skills/{user_id}")
+async def list_personal_second_level_skills(user_id: str):
+    return _personal_response(personal_space_api.list_second_level_skill_assets(user_id))
+
+
+@app.get("/personal-space/second-level-skills/{user_id}/{asset_id}")
+async def get_personal_second_level_skill(user_id: str, asset_id: str):
+    return _personal_response(
+        personal_space_api.get_second_level_skill_asset(asset_id, user_id)
+    )
+
+
+@app.put("/personal-space/second-level-skills/{user_id}/{asset_id}")
+async def update_personal_second_level_skill(
+    user_id: str,
+    asset_id: str,
+    request: UpdatePersonalSecondLevelSkillRequest,
+):
+    return _personal_response(
+        personal_space_api.update_second_level_skill_asset(asset_id, user_id, request)
+    )
+
+
+@app.post("/personal-space/second-level-skills/{user_id}/{asset_id}/disable")
+async def disable_personal_second_level_skill(user_id: str, asset_id: str):
+    return _personal_response(
+        personal_space_api.disable_second_level_skill_asset(asset_id, user_id)
+    )
+
+
+@app.delete("/personal-space/second-level-skills/{user_id}/{asset_id}")
+async def delete_personal_second_level_skill(user_id: str, asset_id: str):
+    return _personal_response(
+        personal_space_api.delete_second_level_skill_asset(asset_id, user_id)
+    )
+
+
+@app.post("/personal-space/second-level-skills/execute")
+async def execute_personal_second_level_skill(
+    request: ExecutePersonalSecondLevelSkillRequest,
+):
+    return _personal_response(await personal_space_api.execute_second_level_skill_asset(request))
 
 
 @app.post("/assets/workflow", response_model=AssetResponse)

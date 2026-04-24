@@ -18,7 +18,7 @@ Own the lifecycle of reusable skills: registry, local library, parsing, factory 
 
 - Data source connectors, adapters, and `DataResult` fetching
 - Workflow/run ownership or automatic orchestration
-- P2-4 personal space or minimum assetization
+- Personal-space saved asset instances; those belong to `modules/personal_space`
 - Market implementation
 - Scheduler implementation
 - Full second-level retrieval/acquisition closure

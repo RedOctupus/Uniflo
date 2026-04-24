@@ -9,6 +9,7 @@ from modules.skill_lifecycle.public_api import (
     execute_second_level_skill,
     list_skill_manifests,
 )
+from modules.personal_space.public_api import execute_second_level_skill_asset
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 
 
@@ -274,10 +275,46 @@ class SecondLevelSkillExecuteTool(BaseTool):
         return self.success_response(result.model_dump(mode="json"))
 
 
+class PersonalSpaceSecondLevelSkillExecuteTool(BaseTool):
+    name: str = "personal_space_second_level_skill_execute"
+    description: str = (
+        "Execute an active personal-space second-level skill asset by delegating to its referenced second-level skill."
+    )
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "asset_id": {"type": "string"},
+            "user_id": {"type": "string"},
+            "inputs": {"type": "object"},
+            "source_run_id": {"type": "string"},
+        },
+        "required": ["asset_id", "user_id", "inputs"],
+    }
+
+    async def execute(
+        self,
+        asset_id: str,
+        user_id: str,
+        inputs: Dict[str, Any],
+        source_run_id: str = "",
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = await execute_second_level_skill_asset(
+            {
+                "asset_id": asset_id,
+                "user_id": user_id,
+                "inputs": inputs,
+                "source_run_id": source_run_id or None,
+            }
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
 __all__ = [
     "SkillFactoryCreateTool",
     "SkillFirstLevelAcquireTool",
     "SkillRegistryListTool",
     "SecondLevelSkillAssembleTool",
     "SecondLevelSkillExecuteTool",
+    "PersonalSpaceSecondLevelSkillExecuteTool",
 ]

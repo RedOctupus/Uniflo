@@ -50,7 +50,7 @@
 | 12.1 | 展示运行总结与复用建议      | 自动给出本次 run 的总结、失败原因和复用机会       | Hermes 的经验提炼 / DeerFlow 的经验回看与持续优化                       | Run Summary / Post-run Reflection、推荐与排序、经验驱动的自我学习闭环、记忆回写与知识固化 | `未开始`  | 当前缺 run 结束后的总结展示                         | 缺 summary 入口、建议生成和前端展示       |
 | 13   | 提示保存新建二级 Skill   | 若本次执行形成新二级 Skill，提示保存到个人空间     | Hermes 的能力沉淀                                             | 保存为个人二级 Skill 资产、二级 Skill 正式对象                                | `部分完成` | 已有“保存为应用”原型方向和后端基础                       | 保存建议触发规则、UI 闭环和命名编辑仍不足       |
 | 14   | 保存前预览与编辑         | 保存前展示名称、描述、依赖、适用场景并允许修改        | Harness 的显式约束 / DeerFlow 的计划前确认与结果预览                     | Skill 质量校验、Artifact 产物系统、二级 Skill 正式对象                        | `未开始`  | 当前缺正式保存前预览层                              | 缺预览对象、前端编辑、校验规则              |
-| 15   | 个人空间管理二级 Skill   | 查看、搜索、管理个人二级 Skill             | Hermes 的 persistent personal space                       | 个人空间一级/二级 Skill 管理、保存为个人二级 Skill 资产                           | `部分完成` | 我的应用页已有原型和部分接口                           | 缺依赖展示、使用历史、编辑和状态管理           |
+| 15   | 个人空间管理二级 Skill   | 查看、搜索、管理个人二级 Skill             | Hermes 的 persistent personal space                       | `modules/personal_space` 保存、列表、详情、更新、禁用/删除、再次执行二级 Skill 个人资产 | `部分完成` | P2-4 已新增本地个人空间最小资产化；保存的是 P2-3 二级 Skill 引用 | 仍缺完整前端联动、依赖展示和运行历史视角       |
 | 16   | 个人空间管理一级 Skill   | 查看、搜索、管理个人一级 Skill             | Hermes 的长期能力管理                                           | Skill Registry、注册与入库、Skill 生命周期管理                             | `部分完成` | user skill asset 已有基础表和 API 雏形           | 缺完整管理页、来源/版本/状态治理            |
 | 17   | 查看 Skill 运行历史    | 在个人空间看到某个 Skill 的历史运行和效果       | Harness 的反馈闭环；Hermes 的长期记忆 / DeerFlow 的结果回放与经验复用         | Asset Memory、Run 级审计、能力关系追踪、轨迹查询 API、记忆回写与知识固化                | `未开始`  | 当前无正式资产视角历史页                             | 缺资产到 run 的正式关联查询             |
 | 17.1 | 反馈驱动 Skill 优化    | 根据运行历史、失败模式和用户反馈优化 Skill       | Hermes 的自我成长闭环                                           | 结果反馈采集、推荐与排序、Skill 自我改进、经验记忆回写                                | `未开始`  | 当前缺反馈到 skill 更新链路                        | 缺版本迭代、重排和自动改进机制              |
@@ -90,4 +90,3 @@
 - [phase_4_market_and_data_integration_guide.md](docs/local/architecture/phase_4_market_and_data_integration_guide.md)
 - [phase_5_background_and_recovery_guide.md](docs/local/architecture/phase_5_background_and_recovery_guide.md)
 - [phase_6_frontend_e2e_and_governance_guide.md](docs/local/architecture/phase_6_frontend_e2e_and_governance_guide.md)
-
