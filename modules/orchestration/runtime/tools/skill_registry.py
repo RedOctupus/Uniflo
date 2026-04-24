@@ -9,6 +9,7 @@ from modules.skill_lifecycle.public_api import (
     create_skill,
     execute_second_level_skill,
     list_skill_manifests,
+    route_natural_language_interaction,
 )
 from modules.personal_space.public_api import execute_second_level_skill_asset
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
@@ -380,7 +381,53 @@ class SecondLevelSkillAutoComposeCreateTool(BaseTool):
         return self.success_response(result.model_dump(mode="json"))
 
 
+class NaturalLanguageInteractionRouteTool(BaseTool):
+    name: str = "natural_language_interaction_route"
+    description: str = (
+        "Route a natural-language user request as chat-only, first-level route, "
+        "second-level candidate confirmation, clarification, or P2-5 fallback."
+    )
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "user_input": {"type": "string"},
+            "user_id": {"type": "string", "default": "default_user"},
+            "candidate_limit": {"type": "integer", "default": 3},
+            "min_candidate_score": {"type": "number", "default": 0.24},
+            "allow_auto_compose_fallback": {"type": "boolean", "default": True},
+            "auto_compose_validation_inputs": {"type": "object"},
+            "source_run_id": {"type": "string"},
+        },
+        "required": ["user_input"],
+    }
+
+    async def execute(
+        self,
+        user_input: str,
+        user_id: str = "default_user",
+        candidate_limit: int = 3,
+        min_candidate_score: float = 0.24,
+        allow_auto_compose_fallback: bool = True,
+        auto_compose_validation_inputs: Optional[Dict[str, Any]] = None,
+        source_run_id: str = "",
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = await route_natural_language_interaction(
+            {
+                "user_input": user_input,
+                "user_id": user_id or "default_user",
+                "candidate_limit": candidate_limit,
+                "min_candidate_score": min_candidate_score,
+                "allow_auto_compose_fallback": allow_auto_compose_fallback,
+                "auto_compose_validation_inputs": auto_compose_validation_inputs or {},
+                "source_run_id": source_run_id or None,
+            }
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
 __all__ = [
+    "NaturalLanguageInteractionRouteTool",
     "SkillFactoryCreateTool",
     "SkillFirstLevelAcquireTool",
     "SkillRegistryListTool",

@@ -10,13 +10,14 @@
 > 2. 已完成：一级 skill 检索与获取闭环
 > 3. 已完成：二级 skill 最小组装 / 执行闭环
 > 4. 已完成：skill lifecycle 模块边界和个人空间最小资产化
-> 5. 下一步：二级 skill 自动编排创建保存
-> 6. 随后：二级 skill 触发执行
-> 7. 随后：本地二级 skill 检索与复用
-> 8. P3：memory、recommendation、learning、更广 recovery
-> 9. P4：identity、permission、Market
+> 5. 已完成：二级 skill 自动编排创建保存
+> 6. 已完成：`P2-6A` 自然语言主交互路由、本地二级 skill 检索、未命中回退 P2-5
+> 7. 下一步：`P2-6B/C` 参数确认执行、执行后保存/调整
+> 8. 随后：`P2-7` 二级 skill 触发执行
+> 9. P3：memory、recommendation、learning、更广 recovery
+> 10. P4：identity、permission、Market
 
-当前状态：`008` 已覆盖 creation framework；`009` 与 `014` 已覆盖一级 skill acquisition 和远程 usability hardening；`010` 已覆盖二级 skill 最小组装 / 执行；`013` 已覆盖个人空间最小资产化。下一步测试重点应进入 `P2-5` 二级 skill 自动编排创建保存，必须包含真实大模型和真实场景验证。
+当前状态：`008` 已覆盖 creation framework；`009` 与 `014` 已覆盖一级 skill acquisition 和远程 usability hardening；`010` 已覆盖二级 skill 最小组装 / 执行；`013` 已覆盖个人空间最小资产化；`015` 已覆盖 P2-5 二级 skill 自动编排创建保存；`016` 已覆盖 P2-6A 自然语言主交互路由 + 本地二级 skill 检索 + 未命中回退 P2-5。下一步测试重点应进入 `P2-6B/C` 参数确认执行和执行后保存/调整。
 
 ## P1 测试入口
 
@@ -56,7 +57,7 @@ Testing doc: [e2e_flows.md](./e2e_flows.md)
 
 ## Deferred
 
-- 完整 Scheduler recurring execution and recovery tests；`P2-6` 只覆盖二级 skill 最小触发执行。
+- 完整 Scheduler recurring execution and recovery tests；`P2-7` 只覆盖二级 skill 最小触发执行。
 - `P3` memory、feedback、recommendation、self-learning tests。
 - `P4` identity、permission、Market publish/install/governance tests。
 - Long-term asset analytics tests.

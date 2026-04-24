@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from modules.orchestration.agents.manus import Manus
+from modules.orchestration.runtime.tools import skill_registry
+from modules.orchestration.runtime.tools.skill_registry import (
+    NaturalLanguageInteractionRouteTool,
+)
+from modules.skill_lifecycle.skill_registry.natural_language_routing_service import (
+    NaturalLanguageRoutingService,
+)
+from shared.schemas.natural_language_routing import (
+    NaturalLanguageNextAction,
+    NaturalLanguageRouteResult,
+    NaturalLanguageRouteStatus,
+    NaturalLanguageRouteType,
+    SecondLevelCandidateSource,
+)
+from shared.schemas.personal_space import (
+    PersonalAssetListResult,
+    PersonalAssetStatus,
+    PersonalSpaceSecondLevelSkillAsset,
+)
+from shared.schemas.second_level_auto_composition import (
+    SecondLevelAutoCompositionFailure,
+    SecondLevelAutoCompositionFailureStage,
+    SecondLevelAutoCompositionResult,
+    SecondLevelAutoCompositionStatus,
+    SecondLevelCompositionPlan,
+)
+from shared.schemas.second_level_skill import (
+    SecondLevelExecutionPolicy,
+    SecondLevelExecutionPolicyMode,
+    SecondLevelFirstLevelSkillRef,
+    SecondLevelSkillDefinition,
+    SecondLevelSkillExecutionResult,
+)
+from shared.schemas.skill_acquisition import SkillAcquisitionResult, SkillAcquisitionStatus
+from shared.schemas.skill_manifest import SkillManifest
+
+
+def make_definition(
+    *,
+    second_level_skill_id: str = "sls_weather",
+    name: str = "Shanghai Weather Forecaster",
+    user_goal: str = "复用上海天气预报能力",
+    intent: str = "weather_forecast",
+) -> SecondLevelSkillDefinition:
+    return SecondLevelSkillDefinition(
+        second_level_skill_id=second_level_skill_id,
+        name=name,
+        description="Reusable weather forecast capability for Shanghai.",
+        user_goal=user_goal,
+        intent=intent,
+        first_level_skill_refs=[
+            SecondLevelFirstLevelSkillRef(
+                skill_id="weather_forecast",
+                name="Weather Forecast",
+                platform="weather",
+                category="forecast",
+                source_type="local_factory",
+            )
+        ],
+        execution_policy=SecondLevelExecutionPolicy(
+            mode=SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL,
+            expected_first_level_skill_count=1,
+        ),
+    )
+
+
+def make_asset() -> PersonalSpaceSecondLevelSkillAsset:
+    return PersonalSpaceSecondLevelSkillAsset(
+        asset_id="psa_weather",
+        user_id="user_a",
+        display_name="我的上海天气能力",
+        description="上海天气预报复用能力",
+        tags=["weather", "上海", "forecast"],
+        status=PersonalAssetStatus.ACTIVE,
+        source_second_level_skill_id="sls_weather",
+    )
+
+
+def write_definition(root, definition: SecondLevelSkillDefinition) -> None:
+    target = root / definition.second_level_skill_id
+    target.mkdir(parents=True)
+    (target / "definition.json").write_text(
+        definition.model_dump_json(by_alias=True), encoding="utf-8"
+    )
+
+
+def make_auto_compose_result() -> SecondLevelAutoCompositionResult:
+    definition = make_definition(
+        second_level_skill_id="sls_auto",
+        name="Weekly Public Research Summary",
+        user_goal="每周整理公开资料并形成结构化摘要",
+        intent="weekly_research_summary",
+    )
+    manifest = SkillManifest(
+        skill_id="research_fetch",
+        name="Research Fetch",
+        platform="web",
+        category="search",
+        created_at="2026-04-25T00:00:00Z",
+        updated_at="2026-04-25T00:00:00Z",
+    )
+    return SecondLevelAutoCompositionResult(
+        status=SecondLevelAutoCompositionStatus.VALIDATED_NOT_SAVED,
+        plan=SecondLevelCompositionPlan(
+            name=definition.name,
+            description=definition.description,
+            user_goal=definition.user_goal,
+            intent=definition.intent,
+            rationale="The request is reusable and repeated.",
+            first_level_needs=[{"query": "public research summary"}],
+            execution_policy=definition.execution_policy,
+        ),
+        acquisition_results=[
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.LOCAL_HIT,
+                skill_id=manifest.skill_id,
+                manifest=manifest,
+            )
+        ],
+        definition=definition,
+        validation=SecondLevelSkillExecutionResult(
+            second_level_skill_id=definition.second_level_skill_id,
+            run_id="run_auto",
+        ),
+        save_decision={
+            "status": "not_requested",
+            "should_save": False,
+            "reason": "P2-6A confirmation gate",
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_chat_only_and_first_level_routes_do_not_search_or_compose(tmp_path):
+    def fail_list(user_id):
+        raise AssertionError("personal-space search should not run")
+
+    async def fail_auto(request):
+        raise AssertionError("P2-5 fallback should not run")
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=fail_list,
+        auto_compose_second_level_skill=fail_auto,
+        second_level_root=tmp_path,
+    )
+
+    chat = await service.route({"user_input": "你好，今天怎么样？", "user_id": "user_a"})
+    assert isinstance(chat, NaturalLanguageRouteResult)
+    assert chat.route_type == NaturalLanguageRouteType.CHAT_ONLY
+    assert chat.next_action == NaturalLanguageNextAction.CHAT_ONLY
+
+    first = await service.route({"user_input": "查一下上海明天天气", "user_id": "user_a"})
+    assert isinstance(first, NaturalLanguageRouteResult)
+    assert first.route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE
+    assert first.next_action == NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE
+
+
+@pytest.mark.asyncio
+async def test_clarification_required_for_vague_input(tmp_path):
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route({"user_input": "帮我处理一下", "user_id": "user_a"})
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.CLARIFICATION_REQUIRED
+    assert result.clarification_questions
+
+
+@pytest.mark.asyncio
+async def test_personal_space_hit_preferred_over_duplicate_local_definition(tmp_path):
+    definition = make_definition()
+    write_definition(tmp_path, definition)
+    asset = make_asset()
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[asset]),
+        load_second_level_skill=lambda second_level_skill_id: definition,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {"user_input": "帮我复用上海天气预报能力", "user_id": "user_a"}
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.status == NaturalLanguageRouteStatus.CONFIRMATION_REQUIRED
+    assert len(result.candidates) == 1
+    candidate = result.candidates[0]
+    assert candidate.source == SecondLevelCandidateSource.PERSONAL_SPACE_ASSET
+    assert candidate.asset_id == "psa_weather"
+    assert candidate.confirmation.status == "pending_confirmation"
+    assert "query" in candidate.required_inputs
+
+
+@pytest.mark.asyncio
+async def test_local_definition_hit_when_personal_space_has_no_match(tmp_path):
+    definition = make_definition(
+        second_level_skill_id="sls_trip",
+        name="上海周末出行决策二级 skill",
+        user_goal="帮我做一个周末上海本地出行决策",
+        intent="local_weekend_decision",
+    )
+    write_definition(tmp_path, definition)
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {"user_input": "帮我复用周末上海本地出行决策流程", "user_id": "user_a"}
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.candidates[0].source == SecondLevelCandidateSource.LOCAL_SECOND_LEVEL_DEFINITION
+    assert result.candidates[0].second_level_skill_id == "sls_trip"
+    assert result.candidates[0].match_reasons
+
+
+@pytest.mark.asyncio
+async def test_local_miss_calls_p2_5_fallback_with_confirmation_safe_request(tmp_path):
+    calls = []
+
+    async def fake_auto(request):
+        calls.append(request)
+        return make_auto_compose_result()
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        auto_compose_second_level_skill=fake_auto,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "帮我建立一个可复用流程，每周整理一个新领域的公开资料并形成结构化摘要",
+            "user_id": "user_a",
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert calls
+    assert calls[0].auto_save is False
+    assert calls[0].allow_remote_search is False
+    assert result.candidates[0].source == SecondLevelCandidateSource.AUTO_COMPOSED
+    assert result.candidates[0].confirmation.status == "pending_confirmation"
+
+
+@pytest.mark.asyncio
+async def test_p2_5_failure_returns_bounded_route_failure(tmp_path):
+    async def fake_auto(request):
+        return SecondLevelAutoCompositionFailure(
+            stage=SecondLevelAutoCompositionFailureStage.LLM_UNAVAILABLE,
+            error_code="LLM_UNAVAILABLE",
+            message="missing llm",
+            recoverable=True,
+        )
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        auto_compose_second_level_skill=fake_auto,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {"user_input": "帮我建立一个可复用流程，每周整理公开资料", "user_id": "user_a"}
+    )
+
+    assert result.status == NaturalLanguageRouteStatus.FAILED
+    assert result.error_code == "LLM_UNAVAILABLE"
+    assert result.recoverable is True
+
+
+@pytest.mark.asyncio
+async def test_runtime_tool_delegates_to_public_api(monkeypatch):
+    async def fake_route(request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.CHAT_ONLY,
+            next_action=NaturalLanguageNextAction.CHAT_ONLY,
+            classification_reason="chat",
+        )
+
+    monkeypatch.setattr(skill_registry, "route_natural_language_interaction", fake_route)
+
+    result = await NaturalLanguageInteractionRouteTool().execute(
+        user_input="hello",
+        user_id="user_a",
+    )
+
+    assert result.success is True
+    payload = json.loads(result.output)
+    assert payload["route_type"] == "chat_only"
+
+
+def test_main_agent_tool_collection_contains_route_tool():
+    tool_names = set(Manus().available_tools.tool_map)
+
+    assert "natural_language_interaction_route" in tool_names
+    assert "skill_registry_list" in tool_names

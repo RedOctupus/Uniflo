@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from modules.audit_trace.store import workflow_store
 from modules.orchestration.agents.uniflo import UniFlo
 from modules.orchestration.run.engine import RunEngine
+from modules.skill_lifecycle.public_api import route_natural_language_interaction
 from shared.schemas.runtime_messages import AgentState, Message
 
 
@@ -207,6 +208,64 @@ class ChatAgentRuntime:
                 run = self._run_engine.advance_run(session_id)
             except ValueError:
                 pass
+        route_result = await route_natural_language_interaction(
+            {
+                "user_input": prompt,
+                "user_id": "default_user",
+                "source_run_id": session_id,
+            }
+        )
+        if getattr(route_result, "route_type", None) != "chat_only":
+            resolved_session_id = self._ensure_session(session_id)
+            self._store.append_chat_message(
+                resolved_session_id,
+                role="user",
+                content=prompt,
+                status="completed",
+            )
+            content = json.dumps(route_result.model_dump(mode="json"), ensure_ascii=False)
+            status = (
+                "failed"
+                if getattr(route_result, "status", "") == "failed"
+                else "success"
+            )
+            self._record_assistant_message(
+                resolved_session_id,
+                content=content,
+                status=status,
+                step_count=1,
+                agent_name="P2-6A-router",
+                execution=[
+                    {
+                        "step": 1,
+                        "status": "P2-6A natural-language route completed",
+                        "tools": ["natural_language_interaction_route"],
+                    }
+                ],
+            )
+            self._mark_session_active(
+                resolved_session_id,
+                agent_name="P2-6A-router",
+                step_count=1,
+            )
+            self.last_error = ""
+            return {
+                "content": content,
+                "status": status,
+                "session_id": resolved_session_id,
+                "run_id": session_id,
+                "metadata": {
+                    "steps": 1,
+                    "agent": "P2-6A-router",
+                    "timestamp": _utc_now(),
+                    "route_type": getattr(
+                        getattr(route_result, "route_type", None), "value", None
+                    ),
+                    "next_action": getattr(
+                        getattr(route_result, "next_action", None), "value", None
+                    ),
+                },
+            }
         async with self._lock:
             async with self._prepare_agent(session_id) as (agent, resolved_session_id):
                 agent.update_memory("user", prompt)

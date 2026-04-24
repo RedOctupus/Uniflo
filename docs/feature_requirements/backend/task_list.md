@@ -11,13 +11,14 @@
 > 3. 已完成：二级 skill 最小组装 / 执行闭环
 > 4. 已完成：skill lifecycle 模块边界调整
 > 5. 已完成：最小资产化 / 个人空间
-> 6. 下一步：二级 skill 自动编排创建保存
-> 7. 随后：二级 skill 触发执行
-> 8. 随后：本地二级 skill 检索与复用
-> 9. P3：memory / recommendation / learning / 更广 recovery
-> 10. P4：用户登录 / 身份 / 权限 / Market
+> 6. 已完成：二级 skill 自动编排创建保存
+> 7. 已完成：`P2-6A` 自然语言主交互路由、本地二级 skill 检索、未命中回退 P2-5
+> 8. 下一步：`P2-6B/C` 参数确认执行、执行后保存/调整
+> 9. 随后：`P2-7` 二级 skill 触发执行
+> 10. P3：memory / recommendation / learning / 更广 recovery
+> 11. P4：用户登录 / 身份 / 权限 / Market
 
-当前状态：`P2-1` 到 `P2-4` 已完成，`014` 已完成远程 skill usability hardening。下一切片应进入 `P2-5` 二级 skill 自动编排创建保存。
+当前状态：`P2-1` 到 `P2-6A` 已完成，`014` 已完成远程 skill usability hardening。下一切片应进入 `P2-6B` 参数补全、用户确认和执行体验。
 
 ## P1 模块入口
 
@@ -69,7 +70,7 @@ Module doc: [audit_trace_and_artifacts.md](./modules/audit_trace_and_artifacts.m
 
 ## Deferred
 
-- `P2-6` 之外的完整 Scheduler 平台和长期 recovery policy。
+- `P2-7` 之外的完整 Scheduler 平台和长期 recovery policy。
 - `P3` memory baseline/routing、feedback、recommendation、self-learning services。
 - `P4` user login、identity、permission、Market publish/install/governance services。
 - Personal space 的完整历史视图、依赖展示和资产分析。

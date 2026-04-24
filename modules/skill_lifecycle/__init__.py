@@ -11,6 +11,7 @@ from modules.skill_lifecycle.public_api import (
     load_second_level_skill,
     load_skill_bundle,
     register_skill,
+    route_natural_language_interaction,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "load_second_level_skill",
     "load_skill_bundle",
     "register_skill",
+    "route_natural_language_interaction",
 ]

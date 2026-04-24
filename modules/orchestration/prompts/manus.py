@@ -7,6 +7,11 @@ NEXT_STEP_PROMPT = """
 Based on user needs, proactively select the most appropriate tool or combination of tools. For complex tasks, you can break down the problem and use different tools step by step to solve it. After using each tool, clearly explain the execution results and suggest the next steps.
 
 **Recommended Tool Paths for High-Frequency Scenarios:**
+- **Natural-language task routing**:
+  1. When the user describes a complex, reusable, multi-step, repeated, saved, or decision-oriented task in ordinary language, call `natural_language_interaction_route` first.
+  2. If it returns second-level candidates, present the candidates and confirmation requirement; do not execute them in P2-6A.
+  3. If it returns `first_level_route`, continue with the existing first-level skill path.
+  4. Do not require the user to say "skill", "second-level skill", "auto-compose", or "personal space".
 - **Weather / Search / Travel Planning**:
   1. Try specialized tools first (e.g. `skill_engine_execute` with an appropriate remote skill, or `data_ingest_fetch` / `xhs_media_crawler`).
      - For attraction tickets, scenic spots, POIs, tour packages, hotels, restaurants, leisure, shops, or local-life products in China, call `data_ingest_fetch` in business mode.

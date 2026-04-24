@@ -31,6 +31,7 @@ __all__ = [
     "WebSearch",
     "XhsMediaCrawlerTool",
     "LarkCliTool",
+    "NaturalLanguageInteractionRouteTool",
 ]
 
 
@@ -93,6 +94,12 @@ def __getattr__(name: str):
         )
 
         return SkillFactoryCreateTool
+    if name == "NaturalLanguageInteractionRouteTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            NaturalLanguageInteractionRouteTool,
+        )
+
+        return NaturalLanguageInteractionRouteTool
     if name == "SkillFirstLevelAcquireTool":
         from modules.orchestration.runtime.tools.skill_registry import (
             SkillFirstLevelAcquireTool,

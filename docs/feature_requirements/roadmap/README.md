@@ -21,7 +21,7 @@
 `014` 完成后，本目录中的优先级应按当前事实解释为：
 
 - `P1`：run-owned 主链已完成并已收口。
-- `P2`：已完成 skill creation、一级 skill 获取、二级 skill 最小组装/执行、skill lifecycle 边界调整、个人空间最小资产化、远程 skill usability hardening 和二级 skill 自动编排创建保存；后续优先补 Uniflo 核心二级 skill 闭环，顺序是二级 skill 触发执行、本地二级 skill 检索与复用。
+- `P2`：已完成 skill creation、一级 skill 获取、二级 skill 最小组装/执行、skill lifecycle 边界调整、个人空间最小资产化、远程 skill usability hardening、二级 skill 自动编排创建保存，以及 `P2-6A` 主交互路由、本地二级 skill 检索、未命中回退 P2-5；后续优先补 `P2-6B/C` 参数确认执行、执行后保存/调整，再做 `P2-7` 二级 skill 触发执行。
 - `P3`：再进入 memory baseline、memory routing、recommendation、learning 和更广 checkpoint/recovery lifecycle。
 - `P4`：最后进入用户登录、身份、权限、Market 发布/安装/治理和远程分发；没有身份与权限基础前不把 Market 放入 P2 主线。
 

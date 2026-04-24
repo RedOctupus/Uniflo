@@ -11,7 +11,7 @@ This document defines how new P1 module skeletons should refer to roadmap, gover
 - Use [archive](../archive/README.md) only as historical reference material.
 - Mention P2/P3/P4 work only as deferred context unless the current module has a direct contract dependency.
 - Do not introduce detailed Market, Memory, Feedback, Recommendation, or self-learning scope in P1 module skeletons.
-- Treat `P2-6` second-level skill trigger execution as a narrow core automation slice, not as the full Scheduler platform.
+- Treat `P2-7` second-level skill trigger execution as a narrow core automation slice, not as the full Scheduler platform.
 
 ## Deferred Capability Boundary
 

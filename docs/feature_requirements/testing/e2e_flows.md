@@ -27,8 +27,10 @@ Define the minimum P1 end-to-end flows that prove the platform foundation works 
 | Priority | E2E focus | Minimum acceptance |
 | -------- | --------- | ------------------ |
 | `P2-5` | Second-level skill automatic composition and save | Natural language need -> real LLM composition -> first-level skill acquisition/reuse -> second-level definition -> execution verification -> save or explicit save decision. |
-| `P2-6` | Second-level skill trigger execution | Saved second-level skill -> minimal time or condition trigger -> execution through P2-3 path -> run/artifact/history visible -> enable/pause/delete works. |
-| `P2-7` | Local second-level skill retrieval and reuse | Natural language need -> local second-level skill / personal asset metadata retrieval -> hit executes existing skill; miss enters P2-5 creation. |
+| `P2-6A` | Natural-language routing, local second-level retrieval, and P2-5 fallback | User describes a task without skill terminology -> system classifies pure chat / first-level / second-level / clarification -> local second-level or personal asset search -> candidate confirmation gate or local miss falls back to P2-5. Completed in `016`; confirmation execution remains P2-6B. |
+| `P2-6B` | Parameter confirmation and execution | Matched or newly created second-level skill -> extract provided inputs -> ask for missing inputs -> user confirms or edits -> execute through P2-3 path. |
+| `P2-6C` | Save or adjust after execution | Execution result shown -> user saves, declines, or asks to adjust -> adjusted skill is revalidated and can be saved. |
+| `P2-7` | Second-level skill trigger execution | Saved second-level skill -> minimal time or condition trigger -> execution through P2-3 path -> run/artifact/history visible -> enable/pause/delete works. |
 | `P3` | Memory baseline and routing | Conversation and global cross-conversation memory can be extracted, retrieved, injected, disabled, and explained without silently changing user intent. |
 | `P4` | Identity and Market | Login/permission exists before publish/install/governance market e2e is treated as mainline. |
 
@@ -44,7 +46,7 @@ Define the minimum P1 end-to-end flows that prove the platform foundation works 
 
 ## What is deferred
 
-- Complete Scheduler platform lifecycle e2e beyond `P2-6` minimal second-level triggers.
+- Complete Scheduler platform lifecycle e2e beyond `P2-7` minimal second-level triggers.
 - Memory-driven personalization e2e until `P3`.
 - Feedback, recommendation, and self-learning e2e until `P3`.
 - Complete market lifecycle e2e until `P4` identity and permission are available.

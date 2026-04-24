@@ -9,6 +9,7 @@ from modules.orchestration.runtime.tools.ask_human import AskHuman
 from modules.data_ingest.tools.xhs_mediacrawler import XhsMediaCrawlerTool
 from modules.orchestration.runtime.tools.lark_cli_tool import LarkCliTool
 from modules.orchestration.runtime.tools.skill_registry import (
+    NaturalLanguageInteractionRouteTool,
     SkillFactoryCreateTool,
     SkillRegistryListTool,
 )
@@ -57,6 +58,7 @@ class Manus(ToolCallAgent):
             DataNormalizeTool(),
             SkillEngineExecuteTool(),
             SkillEngineParseTool(),
+            NaturalLanguageInteractionRouteTool(),
             SkillFactoryCreateTool(),
             SkillRegistryListTool(),
             CommandExecute(),

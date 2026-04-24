@@ -23,6 +23,11 @@ if TYPE_CHECKING:
         SecondLevelAutoCompositionRequest,
         SecondLevelAutoCompositionResult,
     )
+    from shared.schemas.natural_language_routing import (
+        NaturalLanguageRouteFailure,
+        NaturalLanguageRouteRequest,
+        NaturalLanguageRouteResult,
+    )
     from shared.schemas.skill_acquisition import (
         SkillAcquisitionRequest,
         SkillAcquisitionResult,
@@ -117,6 +122,17 @@ async def auto_compose_second_level_skill(
     )
 
     return await second_level_auto_composition_service.auto_compose(request)
+
+
+async def route_natural_language_interaction(
+    request: "NaturalLanguageRouteRequest | dict[str, Any]",
+) -> "NaturalLanguageRouteResult | NaturalLanguageRouteFailure":
+    """Run P2-6A natural-language main interaction routing."""
+    from modules.skill_lifecycle.skill_registry.natural_language_routing_service import (
+        natural_language_routing_service,
+    )
+
+    return await natural_language_routing_service.route(request)
 
 
 CURRENT_ENTRYPOINTS = (

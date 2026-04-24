@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成二级 skill 自动编排创建保存；后续继续完善触发执行、本地检索复用。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用和未命中回退 P2-5；后续优先完善参数确认执行和保存/调整闭环，再做触发执行。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -60,7 +60,7 @@ P1 不包含：
 | Skill Supply | `P2` 已完成基础 | 一级 skill creation / acquisition / remote verification 已形成可复用供给链。 |
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
-| Core Automation | `P2` 已完成自动创建保存 | 触发执行、本地检索复用仍是后续 Uniflo 核心能力。 |
+| Core Interaction | `P2` 已完成 P2-6A 主交互路由 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建已具备；参数确认执行和保存/调整闭环是下一阶段核心能力。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
 
@@ -86,9 +86,78 @@ P1 不包含：
 - 不做 recommendation / learning。
 - 不把自动编排扩成自学习系统。
 
-### 2. `P2-6` 二级 Skill 触发执行
+### 2. `P2-6A` 自然语言主交互路由 + 本地二级 Skill 检索 + 未命中回退 P2-5 - 已完成
 
-目标：让已保存的二级 skill 能被定时或特定条件触发执行。
+目标：用户只需要描述需求，系统自动判断是否需要 skill；如果需要二级 skill，先查本地二级 skill / personal space，命中则让用户确认，未命中则回退 `P2-5` 自动编排创建。用户不需要说“创建 skill”“二级 skill”“自动编排”等专业术语。
+
+`016` 已完成：
+
+- 对自然语言输入返回 `chat_only` / `first_level_route` / `second_level_route` / `clarification_required` 结构化判断。
+- 纯聊天和简单一级 skill 输入不会进入二级 skill 创建。
+- 二级 skill 需求先查 personal space 资产，再查本地 `skills/second_level` definition。
+- 候选返回匹配分数、匹配理由、输入要求、能力摘要、输入输出摘要和 pending confirmation gate。
+- 本地未命中跳过 Market 和远程二级检索，回退调用 P2-5 `auto_compose_second_level_skill`。
+- 新增 public API、runtime tool、主 agent tool collection 注册、prompt guidance 和 `POST /api/interaction/route` 主交互验证入口。
+
+必须包含：
+
+- 对用户自然语言输入做任务类型判断：纯聊天、只需一级 skill、需要二级 skill、需要澄清。
+- 纯聊天不进入 skill。
+- 一级 skill 足够时走 `P2-2` / 已有一级 skill 执行路径，不强行创建二级 skill。
+- 复杂或可复用任务先检索个人空间二级 skill asset。
+- 检索本地二级 skill definition 的 `name / description / user_goal / intent / tags / capability summary`。
+- 输出候选匹配解释、能力说明和需要的输入参数。
+- 命中时让用户确认是否使用该二级 skill。
+- 未命中时跳过 Market，并回退 `P2-5` 自动编排创建。
+- `P2-5` 创建后展示计划、步骤、输入要求、风险和预期输出，等待用户确认。
+
+边界：
+
+- 不做 Market 检索；Market 等 `P4`。
+- 不引入 memory 作为检索前置；参数预填等 `P3`。
+- 不做推荐排序或学习。
+- 不做定时或条件触发。
+- 不要求用户理解 skill 专业术语。
+
+### 3. `P2-6B` 二级 Skill 命中后的参数补全、确认、执行体验
+
+目标：当本地二级 skill 命中或 `P2-5` 创建出新二级 skill 后，系统能用自然语言/少量按钮完成参数收集、确认和执行。
+
+必须包含：
+
+- 根据二级 skill input contract 抽取用户已提供参数。
+- 对缺失参数进行自然语言追问。
+- 展示待执行参数，让用户确认、修改或取消。
+- 用户确认后通过 `P2-3` execution path 执行二级 skill。
+- 执行结果可解释地返回给用户。
+
+边界：
+
+- 不做 memory 参数预填；`P3-2` 再接入 memory routing。
+- 不做复杂表单系统。
+- 不做自动触发任务。
+
+### 4. `P2-6C` 执行后保存 / 不满意后调整二级 Skill
+
+目标：执行完成后，系统能让用户通过自然语言决定是否保存、是否调整当前二级 skill。
+
+必须包含：
+
+- 对未保存的成功二级 skill，询问用户是否保存到 personal space。
+- 用户确认后复用 `P2-4` 保存能力。
+- 用户不满意时，支持自然语言提出调整要求。
+- 调整后重新验证、执行，并再次进入保存决策。
+- 保留调整原因、版本/来源说明和执行验证结果。
+
+边界：
+
+- 不做 Market 发布。
+- 不做自动学习权重调整。
+- 不做 memory 写回；`P3` 再处理历史沉淀。
+
+### 5. `P2-7` 二级 Skill 触发执行
+
+目标：让已保存的二级 skill 能被定时或特定条件触发执行。该能力服务于已有二级 skill 的自动运行，不是用户即时自然语言任务主链路的前置。
 
 必须包含：
 
@@ -104,24 +173,6 @@ P1 不包含：
 - 不做 Market。
 - 不做长期自动恢复策略。
 - 不做 recommendation / learning 驱动的主动触发。
-
-### 3. `P2-7` 本地二级 Skill 检索与复用
-
-目标：用户提出需求时，先查本地是否已有二级 skill 能满足需求；没有则进入 `P2-5` 自动创建。
-
-必须包含：
-
-- 检索个人空间二级 skill asset。
-- 检索本地二级 skill definition 的 `name / description / user_goal / intent / tags / capability summary`。
-- 输出候选匹配解释。
-- 命中时执行已存在二级 skill。
-- 未命中时直接进入自动编排创建。
-
-边界：
-
-- 不引入 memory 作为检索前置。
-- 不做 Market 检索。
-- 不做推荐排序或学习。
 
 ## P3 正确顺序
 
@@ -228,8 +279,8 @@ P1 不包含：
 | Second-level Skill Minimum Assembly | `modules/skill_lifecycle` second-level service | 组装与执行交互面 | second-level assembly contracts | assembly/execution tests | `P2-3-complete` |
 | Personal Space Minimum | `modules/personal_space` save/list/detail/update/disable/delete/execute | 个人空间与最小保存复用面 | personal-space contracts | asset lifecycle tests | `P2-4-complete` |
 | Second-level Automatic Composition And Save | `modules/skill_lifecycle` 自动编排创建、验证、保存 service | 自动创建/保存交互面 | auto-composition + save contracts | auto-compose + save tests | `P2-5-complete` |
-| Second-level Trigger Execution | trigger service / run bridge | 触发任务管理与历史 | trigger contracts | trigger execution e2e | `P2-6` |
-| Local Second-level Retrieval | 本地二级 skill / personal asset retrieval service | 需求命中与复用解释 | second-level retrieval contracts | retrieval/reuse tests | `P2-7` |
+| Natural-language Main Interaction Routing | chat/API/CLI routing + second-level retrieval + P2-5 fallback | 需求判断、候选确认 gate 已完成；参数追问、执行/保存/调整交互后续 | main interaction / retrieval / confirmation contracts | real natural-language mainline e2e | `P2-6A-complete; P2-6B/C-next` |
+| Second-level Trigger Execution | trigger service / run bridge | 触发任务管理与历史 | trigger contracts | trigger execution e2e | `P2-7` |
 | Memory Baseline / Routing | memory extraction/store/retrieval/injection | memory 管理与解释 | memory contracts | memory retrieval/injection tests | `P3-1/2` |
 | Recommendation / Learning | recommendation/feedback/quality services | 推荐与反馈交互 | feedback/recommendation contracts | recommendation/learning eval | `P3-3/4` |
 | Identity / Market | auth / market services | login / market UI | identity / market contracts | market governance tests | `P4` |
@@ -240,9 +291,9 @@ P1 不包含：
 
 - 不应再把未完成的 skill 平台化目标误算成 `P1` 未完成。
 - Market 已后置到 `P4`，因为它依赖用户登录、身份、权限和发布治理。
-- `P2` 后续应优先补 Uniflo 核心能力：二级 skill 自动编排创建保存、触发执行、本地检索复用。
+- `P2` 后续应优先补 Uniflo 自然语言主交互剩余能力：参数补全、确认后执行、执行后保存/调整。
 - `P3` 才进入 memory、recommendation、learning 和更广恢复策略。
-- 本地二级 skill 检索应先基于 skill 自身 metadata，不应把 memory 作为前置依赖。
+- 本地二级 skill 检索应先基于 skill 自身 metadata，不应把 memory 作为前置依赖；Market 检索在 P4 前跳过。
 
 ## Follow-up 关系
 

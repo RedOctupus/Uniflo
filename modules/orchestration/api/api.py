@@ -72,6 +72,10 @@ from shared.schemas.background_jobs import BackgroundJob
 from shared.schemas.market import MarketItem
 from shared.schemas.personal_space import PersonalAssetFailure
 from shared.schemas.run import CheckpointRecoveryRequest, PlanActionRequest, RunState
+from shared.schemas.natural_language_routing import (
+    NaturalLanguageRouteFailure,
+    NaturalLanguageRouteRequest,
+)
 from shared.schemas.second_level_auto_composition import (
     SecondLevelAutoCompositionFailure,
     SecondLevelAutoCompositionRequest,
@@ -540,6 +544,21 @@ def _auto_composition_response(result):
     if isinstance(result, SecondLevelAutoCompositionFailure):
         raise HTTPException(status_code=400, detail=result.model_dump(mode="json"))
     return result.model_dump(mode="json")
+
+
+def _natural_language_route_response(result):
+    if isinstance(result, NaturalLanguageRouteFailure):
+        raise HTTPException(status_code=400, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json")
+
+
+@app.post("/api/interaction/route")
+async def route_natural_language_interaction(
+    request: NaturalLanguageRouteRequest,
+):
+    return _natural_language_route_response(
+        await skill_lifecycle_api.route_natural_language_interaction(request)
+    )
 
 
 @app.post("/second-level-skills/auto-compose")

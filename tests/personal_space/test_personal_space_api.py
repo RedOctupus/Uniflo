@@ -20,6 +20,12 @@ from shared.schemas.personal_space import (
     PersonalAssetStatus,
     PersonalSpaceSecondLevelSkillAsset,
 )
+from shared.schemas.natural_language_routing import (
+    NaturalLanguageNextAction,
+    NaturalLanguageRouteResult,
+    NaturalLanguageRouteStatus,
+    NaturalLanguageRouteType,
+)
 from shared.schemas.second_level_skill import SecondLevelSkillExecutionResult
 from shared.schemas.second_level_auto_composition import (
     SecondLevelAutoCompositionResult,
@@ -263,3 +269,31 @@ def test_auto_compose_api_delegates_to_skill_lifecycle(monkeypatch):
     assert payload["status"] == "completed"
     assert payload["definition"]["second_level_skill_id"] == "sls_auto_api"
     assert calls[0].user_need == "Create a reusable weather skill"
+
+
+def test_natural_language_route_api_delegates_to_skill_lifecycle(monkeypatch):
+    calls = []
+
+    async def fake_route(request):
+        calls.append(request)
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.CHAT_ONLY,
+            next_action=NaturalLanguageNextAction.CHAT_ONLY,
+            classification_reason="chat only",
+        )
+
+    monkeypatch.setattr(
+        api.skill_lifecycle_api,
+        "route_natural_language_interaction",
+        fake_route,
+    )
+
+    response = client.post(
+        "/api/interaction/route",
+        json={"user_input": "你好", "user_id": "user_api"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["route_type"] == "chat_only"
+    assert calls[0].user_input == "你好"
