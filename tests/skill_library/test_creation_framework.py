@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from modules.data_ingest.skill_registry.creation_service import SkillCreationService
-from modules.data_ingest.skill_registry.factory import SkillFactory
-from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
-from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
+from modules.skill_lifecycle.skill_registry.creation_service import SkillCreationService
+from modules.skill_lifecycle.skill_registry.factory import SkillFactory
+from modules.skill_lifecycle.skill_registry.registry import LocalSkillLibrary
+from modules.skill_lifecycle.skill_registry.sources.local import LocalSkillSource
 from modules.orchestration.runtime.tools.base import ToolResult
 from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection

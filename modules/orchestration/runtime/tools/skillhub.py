@@ -1,7 +1,7 @@
 import json
 from typing import Any, Dict, Optional
 
-from modules.data_ingest.skill_registry.sources.skillhub import SkillHubSource
+from modules.skill_lifecycle.skill_registry.sources.skillhub import SkillHubSource
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 
 

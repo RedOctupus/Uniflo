@@ -306,7 +306,7 @@ class SkillResolutionService:
 
     @staticmethod
     def _create_local_skill(capability: CapabilityRequirement) -> SkillManifest:
-        from modules.data_ingest.skill_registry import skill_factory
+        from modules.skill_lifecycle.skill_registry import skill_factory
         try:
             bundle = skill_factory.create_skill(
                 platform=capability.platform,

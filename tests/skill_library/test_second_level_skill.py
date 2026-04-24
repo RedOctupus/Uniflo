@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 from modules.audit_trace.store.run_store import RunStore
-from modules.data_ingest.skill_registry.factory import SkillFactory
-from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
-from modules.data_ingest.skill_registry.second_level_service import SecondLevelSkillService
-from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
+from modules.skill_lifecycle.skill_registry.factory import SkillFactory
+from modules.skill_lifecycle.skill_registry.registry import LocalSkillLibrary
+from modules.skill_lifecycle.skill_registry.second_level_service import SecondLevelSkillService
+from modules.skill_lifecycle.skill_registry.sources.local import LocalSkillSource
 from modules.orchestration.runtime.tools.skill_registry import (
     SecondLevelSkillAssembleTool,
     SecondLevelSkillExecuteTool,

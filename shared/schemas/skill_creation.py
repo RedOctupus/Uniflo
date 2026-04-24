@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from modules.data_ingest.skill_registry.models import SkillCapabilityManifest, SkillManifest
+from shared.schemas.skill_manifest import SkillCapabilityManifest, SkillManifest
 from shared.schemas.skill_source import EligibilityCheckSchema
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from modules.data_ingest import (
+from modules.skill_lifecycle.public_api import (
     acquire_first_level_skill,
     assemble_second_level_skill,
     create_skill,

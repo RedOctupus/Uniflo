@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
-from modules.data_ingest.skill_registry.models import ParsedSkill, SkillParameterSpec, SkillStepSpec
+from modules.skill_lifecycle.skill_registry.models import ParsedSkill, SkillParameterSpec, SkillStepSpec
 
 class StepStatus(str, Enum):
     PENDING = "pending"

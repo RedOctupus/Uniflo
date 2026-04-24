@@ -4,12 +4,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from modules.data_ingest.skill_registry.parser import parse_skill_markdown
-from modules.data_ingest.skill_registry.parser_utils import extract_cli_commands_from_skill_md
-from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
-from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
-from modules.data_ingest.skill_registry.sources.manager import skill_source_manager
-from modules.data_ingest.skill_registry.sources.skillsmp import SkillsMPSource
+from modules.skill_lifecycle.skill_registry.parser import parse_skill_markdown
+from modules.skill_lifecycle.skill_registry.parser_utils import extract_cli_commands_from_skill_md
+from modules.skill_lifecycle.skill_registry.registry import LocalSkillLibrary
+from modules.skill_lifecycle.skill_registry.sources.local import LocalSkillSource
+from modules.skill_lifecycle.skill_registry.sources.manager import skill_source_manager
+from modules.skill_lifecycle.skill_registry.sources.skillsmp import SkillsMPSource
 from modules.orchestration.runtime.tools.base import ToolResult
 from shared.schemas.skill_source import (
     EligibilityCheckSchema,
@@ -133,7 +133,7 @@ async def test_github_skill_source_schemas():
     assert isinstance(res, SearchResultSchema)
 
     with patch(
-        "modules.data_ingest.providers.skillsmp_client.load_skill_md_from_github"
+        "modules.skill_lifecycle.providers.skillsmp_client.load_skill_md_from_github"
     ) as mock_load:
         mock_load.return_value = (
             "---\nname: Test\ndescription: Test Desc\n---\n```bash\necho hi\n```"
@@ -160,7 +160,7 @@ async def test_skillsmp_skill_source_schemas():
     assert source.source_type == SkillSourceType.SKILLSMP
 
     with patch(
-        "modules.data_ingest.skill_registry.sources.skillsmp.skillsmp_request_json",
+        "modules.skill_lifecycle.skill_registry.sources.skillsmp.skillsmp_request_json",
     ) as mock_search:
         mock_search.return_value = {
             "data": {
@@ -218,7 +218,7 @@ async def test_skillsmp_install_prefers_skill_named_by_source_ref(tmp_path):
         }
 
     with patch(
-        "modules.data_ingest.providers.skillsmp_client.install_skill_zip",
+        "modules.skill_lifecycle.providers.skillsmp_client.install_skill_zip",
         side_effect=fake_install_skill_zip,
     ):
         manifest = await library.install_remote_skill(
@@ -253,7 +253,7 @@ async def test_skillsmp_source_install_uses_injected_target_library(tmp_path):
         return {"skills": [{"name": "weather", "skillDir": str(weather)}]}
 
     with patch(
-        "modules.data_ingest.providers.skillsmp_client.install_skill_zip",
+        "modules.skill_lifecycle.providers.skillsmp_client.install_skill_zip",
         side_effect=fake_install_skill_zip,
     ):
         install = await SkillsMPSource().install(
@@ -340,7 +340,7 @@ async def test_skillhub_skill_source_schemas():
         )
         mock_get.return_value = mock_resp
         with patch("shutil.unpack_archive") as mock_unpack, patch(
-            "modules.data_ingest.skill_registry.registry.skill_library.import_skill_from_path"
+            "modules.skill_lifecycle.skill_registry.registry.skill_library.import_skill_from_path"
         ) as mock_import:
 
             def side_effect_unpack(filename, extract_dir):
@@ -363,7 +363,7 @@ async def test_skillhub_skill_source_schemas():
 
     # Mock check_eligibility
     with patch(
-        "modules.data_ingest.skill_registry.registry.skill_library.list_manifests"
+        "modules.skill_lifecycle.skill_registry.registry.skill_library.list_manifests"
     ) as mock_list:
 
         class FakeManifest:

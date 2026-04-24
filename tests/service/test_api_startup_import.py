@@ -4,6 +4,18 @@ def test_skill_runtime_tools_imports_without_cycle():
     assert SkillEngineExecuteTool is not None
 
 
+def test_skill_lifecycle_and_compatibility_imports_without_cycle():
+    import modules.data_ingest
+    import modules.data_ingest.skill_registry
+    import modules.orchestration.runtime.tools.skill_registry
+    import modules.skill_lifecycle.public_api
+
+    assert modules.skill_lifecycle.public_api is not None
+    assert modules.data_ingest is not None
+    assert modules.data_ingest.skill_registry is not None
+    assert modules.orchestration.runtime.tools.skill_registry is not None
+
+
 def test_apps_api_main_imports_without_cycle():
     from apps.api.main import main
 

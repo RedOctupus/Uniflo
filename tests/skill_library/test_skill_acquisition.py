@@ -5,12 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from modules.data_ingest.skill_registry.acquisition_service import SkillAcquisitionService
-from modules.data_ingest.skill_registry.creation_service import SkillCreationService
-from modules.data_ingest.skill_registry.factory import SkillFactory
-from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
-from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
-from modules.data_ingest.skill_registry.usability import SkillUsabilityVerifier
+from modules.skill_lifecycle.skill_registry.acquisition_service import SkillAcquisitionService
+from modules.skill_lifecycle.skill_registry.creation_service import SkillCreationService
+from modules.skill_lifecycle.skill_registry.factory import SkillFactory
+from modules.skill_lifecycle.skill_registry.registry import LocalSkillLibrary
+from modules.skill_lifecycle.skill_registry.sources.local import LocalSkillSource
+from modules.skill_lifecycle.skill_registry.usability import SkillUsabilityVerifier
 from modules.orchestration.runtime.tools.base import ToolResult
 from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.skill_registry import SkillFirstLevelAcquireTool
@@ -582,7 +582,7 @@ agent-browser --version
         return original_which(binary)
 
     monkeypatch.setattr(
-        "modules.data_ingest.skill_registry.usability.shutil.which", fake_which
+        "modules.skill_lifecycle.skill_registry.usability.shutil.which", fake_which
     )
     remote = FakeRemoteSource(
         library=None,
@@ -674,7 +674,7 @@ async def test_dependency_confirmation_confirm_installs_allowlisted_dependency(
         return original_which(binary)
 
     monkeypatch.setattr(
-        "modules.data_ingest.skill_registry.usability.shutil.which", fake_which
+        "modules.skill_lifecycle.skill_registry.usability.shutil.which", fake_which
     )
     command_tool = FakeCommandTool(installed)
     verifier = SkillUsabilityVerifier(

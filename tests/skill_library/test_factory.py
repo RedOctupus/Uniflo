@@ -1,6 +1,7 @@
 import json
 
-from modules.data_ingest.skill_registry import LocalSkillLibrary, SkillFactory
+from modules.skill_lifecycle.skill_registry import LocalSkillLibrary, SkillFactory
+from modules.skill_lifecycle.public_api import list_skill_manifests, load_skill_bundle
 from shared.schemas.skill_manifest import SkillCapabilityManifest
 
 
@@ -27,6 +28,24 @@ def test_skill_factory_persists_bundle(tmp_path):
     loaded = library.load_bundle(bundle.manifest.skill_id)
     assert loaded.manifest.output_schema == "DataResult@v1"
     assert loaded.manifest.capabilities is None
+
+
+def test_skill_lifecycle_public_api_uses_registry_singleton():
+    manifests = list_skill_manifests()
+
+    assert isinstance(manifests, list)
+    if manifests:
+        bundle = load_skill_bundle(manifests[0].skill_id)
+        assert bundle.manifest.skill_id == manifests[0].skill_id
+
+
+def test_data_ingest_compatibility_forwards_to_skill_lifecycle():
+    from modules.data_ingest import list_skill_manifests as compat_list_skill_manifests
+    from modules.data_ingest.skill_registry import skill_library as compat_skill_library
+    from modules.skill_lifecycle.skill_registry import skill_library
+
+    assert compat_list_skill_manifests() == list_skill_manifests()
+    assert compat_skill_library is skill_library
 
 
 def test_skill_factory_can_build_controlled_bundle_without_persisting(tmp_path):

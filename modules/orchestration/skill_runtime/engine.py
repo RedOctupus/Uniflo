@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from modules.orchestration.runtime.tools.base import ToolResult
-from modules.data_ingest.skill_registry.models import ParsedSkill, SkillStepSpec
+from modules.skill_lifecycle.skill_registry.models import ParsedSkill, SkillStepSpec
 from modules.orchestration.skill_runtime.models import ExecutionReport, StepRunRecord, StepStatus
 from modules.orchestration.skill_runtime.registry import SkillToolRegistry
 from shared.config.backend_config import WORKSPACE_ROOT

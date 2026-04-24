@@ -9,7 +9,7 @@
 - `apps/`
   - 运行入口层，只负责启动 API、CLI、MCP 等入口，不承载核心业务实现。
 - `modules/`
-  - 核心业务实现层，5 个模块的主要代码都应放在这里。
+  - 核心业务实现层，业务模块的主要代码都应放在这里。
 
 ### 2. 跨模块公共层
 
@@ -39,10 +39,10 @@
 - `workspace/`、`logs/`
   - 运行产物目录，不放源码。
 
-## Five Modules
+## Core Modules
 
 1. `modules/data_ingest`
-   - 平台 connector、adapter、采集 skill、`DataResult`
+   - 平台 connector、adapter、`DataResult`、数据获取
    - 相关链接：
      - [模块 README](../../modules/data_ingest/README.md)
      - [接口清单](../../modules/data_ingest/public_api.py)
@@ -58,8 +58,14 @@
      - [接口说明](./module_public_interfaces.md)
      - [中间结果契约](../../shared/schemas/normalized_result.py)
      - [最终结果契约](../../shared/schemas/final_result.py)
-3. `modules/orchestration`
-   - agent/runtime、workflow、task worker、API、skill factory
+3. `modules/skill_lifecycle`
+   - skill registry、local library、creation、acquisition、remote source/provider、usability verifier、second-level skill definition lifecycle
+   - 相关链接：
+     - [模块 README](../../modules/skill_lifecycle/README.md)
+     - [接口清单](../../modules/skill_lifecycle/public_api.py)
+     - [接口说明](./module_public_interfaces.md)
+4. `modules/orchestration`
+   - agent/runtime、workflow、task worker、API、runtime tool 调用；不拥有 skill 资产生命周期
    - 相关链接：
      - [模块 README](../../modules/orchestration/README.md)
      - [接口清单](../../modules/orchestration/public_api.py)
@@ -67,7 +73,7 @@
      - [接口说明](./module_public_interfaces.md)
      - [workflow 状态契约](../../shared/schemas/workflow_state.py)
      - [API 入口](../../apps/api/main.py)
-4. `modules/audit_trace`
+5. `modules/audit_trace`
    - task/trace store、查询、回放结构
    - 相关链接：
      - [模块 README](../../modules/audit_trace/README.md)
@@ -75,7 +81,7 @@
      - [功能拆解](./feature_breakdown_by_module.md)
      - [接口说明](./module_public_interfaces.md)
      - [trace 契约](../../shared/schemas/trace_record.py)
-5. `modules/frontend_client`
+6. `modules/frontend_client`
    - 前端页面、状态管理、API 对接
    - 相关链接：
      - [模块 README](../../modules/frontend_client/README.md)
@@ -107,6 +113,11 @@
 
 - `data_ingest` 负责的数据输出契约在：
   - `shared/schemas/data_result.py`
+- `skill_lifecycle` 负责的共享 skill 契约在：
+  - `shared/schemas/skill_manifest.py`
+  - `shared/schemas/skill_creation.py`
+  - `shared/schemas/skill_acquisition.py`
+  - `shared/schemas/second_level_skill.py`
 - `business_logic` 负责的中间结果和最终结果契约在：
   - `shared/schemas/normalized_result.py`
   - `shared/schemas/final_result.py`
@@ -168,8 +179,8 @@
 
 具体例子：
 
-- `data_ingest` 负责人主要负责：
-  - skill 如何被扫描、加载、注册、创建
+- `skill_lifecycle` 负责人主要负责：
+  - skill 如何被扫描、加载、注册、创建、获取、验证，以及二级定义如何组装/执行
 - `orchestration` 负责人主要负责：
   - 什么时候选择 skill、执行 skill、补齐 skill
 
@@ -234,7 +245,9 @@
 ## 给模块负责人的一句话说明
 
 - `data_ingest` 负责人
-  - 你主负责 `modules/data_ingest`，同时要对 `shared` 里的 `DataResult/SkillManifest` 契约、`skills/` 里的 skill 资产可用性，以及对应测试负责。
+  - 你主负责 `modules/data_ingest`，同时要对 `shared` 里的 `DataResult` 契约以及对应测试负责。
+- `skill_lifecycle` 负责人
+  - 你主负责 `modules/skill_lifecycle`，同时要对 `shared` 里的 skill 契约、`skills/` 里的 skill 资产可用性，以及 P2-1/P2-2/P2-3 回归测试负责。
 - `business_logic` 负责人
   - 你主负责 `modules/business_logic`，同时要维护 `NormalizedResult/FinalResult` 这类共享结果契约，并保证前后模块能稳定消费。
 - `orchestration` 负责人

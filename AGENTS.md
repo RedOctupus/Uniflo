@@ -32,5 +32,5 @@ Do not commit `.env`, API keys, generated logs, or workspace artifacts. Start fr
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/010-second-level-skill-minimum-assembly-execution/plan.md`
+`specs/012-skill-lifecycle-boundary/plan.md`
 <!-- SPECKIT END -->

@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from modules.audit_trace import get_task, list_traces, submit_task
 from modules.audit_trace.store import workflow_store
 from modules.audit_trace.store.run_store import RunStore
-from modules.data_ingest.skill_registry import skill_factory, skill_library
+from modules.skill_lifecycle.skill_registry import skill_factory, skill_library
 from modules.orchestration.api.asset_models import (
     AssetResponse,
     ListSecondLevelSkillAssetsResponse,

@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from modules.data_ingest.providers.skillsmp_client import load_skill_md_from_github
-from modules.data_ingest.skill_registry.registry import skill_library
-from modules.data_ingest.skill_registry.parser import parse_skill_markdown
+from modules.skill_lifecycle.providers.skillsmp_client import load_skill_md_from_github
+from modules.skill_lifecycle.skill_registry.registry import skill_library
+from modules.skill_lifecycle.skill_registry.parser import parse_skill_markdown
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.skill_runtime.engine import SkillExecutionEngine

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from modules.data_ingest.skill_registry.sources.manager import skill_source_manager
+from modules.skill_lifecycle.skill_registry.sources.manager import skill_source_manager
 from shared.schemas.skill_source import (
     EligibilityCheckSchema,
     InspectResultSchema,
