@@ -46,3 +46,23 @@
 - 二级 skill 检索
 - 资产化 / 个人空间 / Market / Scheduler 扩展
 - 自动编排 / memory / feedback / recommendation / learning
+
+## P2-2 First-level Skill Retrieval And Acquisition
+
+`P2-2` 现在为一级 skill 供给建立正式闭环：
+
+1. 先检索本地 runnable 一级 skill
+2. 本地 miss 后检索远程一级 skill
+3. 远程 hit 后安装并注册到本地 skill library
+4. 远程也无法提供 runnable skill 时，复用 `P2-1` controlled creation framework 创建本地一级 skill
+5. 返回结构化 explanation，覆盖 `local_hit`、`local_miss`、`remote_hit`、`remote_install`、`remote_miss`、`local_create_fallback`、`failure`
+
+正式入口：
+
+- `modules/data_ingest/skill_registry/acquisition_service.py`
+- `modules/data_ingest/public_api.py::acquire_first_level_skill`
+- runtime tool: `skill_first_level_acquire`
+
+默认远程顺序是 `skillsmp -> skillhub`。`github` 只在调用方提供显式 source ref / URL 时参与。
+
+本切片仍不包含二级 skill 组装、二级 skill 检索、资产化、Market/Scheduler 或 P3 自动编排能力。

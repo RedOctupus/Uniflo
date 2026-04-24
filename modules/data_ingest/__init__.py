@@ -2,6 +2,7 @@
 """Data ingest module."""
 
 from modules.data_ingest.public_api import (
+    acquire_first_level_skill,
     fetch,
     list_skill_manifests,
     load_skill_bundle,
@@ -10,6 +11,7 @@ from modules.data_ingest.public_api import (
 )
 
 __all__ = [
+    "acquire_first_level_skill",
     "fetch",
     "list_skill_manifests",
     "load_skill_bundle",

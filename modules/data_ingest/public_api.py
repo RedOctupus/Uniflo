@@ -18,6 +18,10 @@ if TYPE_CHECKING:
         SkillCreationRequest,
         SkillCreationResult,
     )
+    from shared.schemas.skill_acquisition import (
+        SkillAcquisitionRequest,
+        SkillAcquisitionResult,
+    )
     from shared.schemas.data_result import DataResult
     from shared.schemas.skill_manifest import SkillManifest
 
@@ -86,6 +90,15 @@ async def create_skill_with_framework(
     from modules.data_ingest.skill_registry import skill_creation_service
 
     return await skill_creation_service.create_skill(request)
+
+
+async def acquire_first_level_skill(
+    request: "SkillAcquisitionRequest | dict[str, Any]",
+) -> "SkillAcquisitionResult":
+    """Recommended first-level skill retrieval/acquisition entry."""
+    from modules.data_ingest.skill_registry import skill_acquisition_service
+
+    return await skill_acquisition_service.acquire_first_level_skill(request)
 
 
 INTERNALS_NOT_RECOMMENDED = (

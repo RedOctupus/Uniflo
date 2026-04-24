@@ -10,12 +10,14 @@ from modules.data_ingest.skill_registry.sources.manager import skill_source_mana
 
 __all__ = [
     "LocalSkillLibrary",
+    "SkillAcquisitionService",
     "SkillCapabilityManifest",
     "SkillBundle",
     "SkillCreationService",
     "SkillFactory",
     "SkillManifest",
     "SkillStatus",
+    "skill_acquisition_service",
     "skill_creation_service",
     "skill_factory",
     "skill_library",
@@ -24,6 +26,15 @@ __all__ = [
 
 
 def __getattr__(name: str):
+    if name in {"SkillAcquisitionService", "skill_acquisition_service"}:
+        from modules.data_ingest.skill_registry.acquisition_service import (
+            SkillAcquisitionService,
+            skill_acquisition_service,
+        )
+
+        if name == "SkillAcquisitionService":
+            return SkillAcquisitionService
+        return skill_acquisition_service
     if name in {"SkillCreationService", "skill_creation_service"}:
         from modules.data_ingest.skill_registry.creation_service import (
             SkillCreationService,

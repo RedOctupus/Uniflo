@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from modules.data_ingest import create_skill, list_skill_manifests
+from modules.data_ingest import (
+    acquire_first_level_skill,
+    create_skill,
+    list_skill_manifests,
+)
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 
 
@@ -78,4 +82,59 @@ class SkillRegistryListTool(BaseTool):
         )
 
 
-__all__ = ["SkillFactoryCreateTool", "SkillRegistryListTool"]
+class SkillFirstLevelAcquireTool(BaseTool):
+    name: str = "skill_first_level_acquire"
+    description: str = (
+        "Acquire a first-level skill through local search, remote install, or controlled local creation fallback."
+    )
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "platform": {"type": "string"},
+            "category": {"type": "string"},
+            "limit": {"type": "integer", "default": 5},
+            "remote_sources": {
+                "type": "array",
+                "items": {"type": "string"},
+                "default": ["skillsmp", "skillhub"],
+            },
+            "remote_source_ref": {"type": "string"},
+            "allow_create_fallback": {"type": "boolean", "default": True},
+            "creation_request": {"type": "object"},
+        },
+        "required": ["query"],
+    }
+
+    async def execute(
+        self,
+        query: str,
+        platform: str = "",
+        category: str = "",
+        limit: int = 5,
+        remote_sources: Optional[list[str]] = None,
+        remote_source_ref: str = "",
+        allow_create_fallback: bool = True,
+        creation_request: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = await acquire_first_level_skill(
+            {
+                "query": query,
+                "platform": platform or None,
+                "category": category or None,
+                "limit": limit,
+                "remote_sources": remote_sources or ["skillsmp", "skillhub"],
+                "remote_source_ref": remote_source_ref,
+                "allow_create_fallback": allow_create_fallback,
+                "creation_request": creation_request,
+            }
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
+__all__ = [
+    "SkillFactoryCreateTool",
+    "SkillFirstLevelAcquireTool",
+    "SkillRegistryListTool",
+]

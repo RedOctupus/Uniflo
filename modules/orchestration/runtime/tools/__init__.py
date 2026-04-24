@@ -12,6 +12,7 @@ __all__ = [
     "Crawl4aiTool",
     "StrReplaceEditor",
     "SkillFactoryCreateTool",
+    "SkillFirstLevelAcquireTool",
     "SkillRegistryListTool",
     "SkillHubSearchTool",
     "SkillHubInspectTool",
@@ -89,6 +90,12 @@ def __getattr__(name: str):
         )
 
         return SkillFactoryCreateTool
+    if name == "SkillFirstLevelAcquireTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            SkillFirstLevelAcquireTool,
+        )
+
+        return SkillFirstLevelAcquireTool
     if name == "SkillRegistryListTool":
         from modules.orchestration.runtime.tools.skill_registry import (
             SkillRegistryListTool,
