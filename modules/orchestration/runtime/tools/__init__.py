@@ -15,6 +15,7 @@ __all__ = [
     "SkillFirstLevelAcquireTool",
     "SkillRegistryListTool",
     "SecondLevelSkillAssembleTool",
+    "SecondLevelSkillAutoComposeCreateTool",
     "SecondLevelSkillExecuteTool",
     "SkillHubSearchTool",
     "SkillHubInspectTool",
@@ -116,6 +117,12 @@ def __getattr__(name: str):
         )
 
         return SecondLevelSkillExecuteTool
+    if name == "SecondLevelSkillAutoComposeCreateTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            SecondLevelSkillAutoComposeCreateTool,
+        )
+
+        return SecondLevelSkillAutoComposeCreateTool
     if name == "SkillHubSearchTool":
         from modules.orchestration.runtime.tools.skillhub import SkillHubSearchTool
 

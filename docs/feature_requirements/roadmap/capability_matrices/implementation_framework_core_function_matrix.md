@@ -5,10 +5,9 @@
 ## 当前解释边界
 
 - `P1` 已完成并已正式收口，不应再把 skill 平台化对象体系误读为 `P1` 未完成项。
-- `P2` 已完成 `P2-1` 到 `P2-4`，后续正确顺序是：
-  1. `P2-5`：二级 Skill 自动编排创建保存
-  2. `P2-6`：二级 Skill 触发执行
-  3. `P2-7`：本地二级 Skill 检索与复用
+- `P2` 已完成 `P2-1` 到 `P2-5`，后续正确顺序是：
+  1. `P2-6`：二级 Skill 触发执行
+  2. `P2-7`：本地二级 Skill 检索与复用
 - `P3` 才进入 memory baseline、memory routing、recommendation、learning 和更广 checkpoint/recovery lifecycle。
 - `P4` 才进入用户登录、身份、权限、Market 发布/安装/治理和远程分发。
 
@@ -27,7 +26,7 @@
 | Second-level Skill | Minimum Execution Contract | 二级 skill 的最小执行契约与 source run / artifact / audit 关联 | `P2-Platform Expansion` | 让二级 skill 可引用、可运行、可解释 | `已完成` | `010` 已提供执行入口、artifact refs 与 audit relation refs，并按声明顺序调用显式 refs | 自动编排创建保存留给 P2-5 |
 | Skill Lifecycle Boundary | Module Ownership | skill registry/local library/parser/factory、creation、acquisition、second-level assembly 归入 `modules/skill_lifecycle` | `P2-Platform Expansion` | 避免 skill 生命周期能力混入 data source 模块 | `已完成` | `012` 已完成模块边界调整并保留 compatibility forwarders | 后续新 skill lifecycle 能力应默认进入 `modules/skill_lifecycle` |
 | Asset Lifecycle | Personal Space Minimum | 保存、列表、详情、update、disable/delete、execute | `P2-Platform Expansion` | 只保存已有明确复用语义的二级 skill 对象 | `已完成` | `013` 已提供 `modules/personal_space` 和 runtime/API adapter | 完整历史视图和依赖展示留给后续 |
-| Orchestration | Second-level Automatic Composition And Save | 从自然语言需求自动拆解、选择/获取一级 skill、生成二级 skill definition、验证并保存 | `P2-Core Automation` | 让 Uniflo 核心能力从“手动显式 refs”升级为“自动创建可复用二级 skill” | `未开始` | 已具备 P2-1/P2-2/P2-3/P2-4 基础 | 缺 composition contract、planner bridge、save decision、真实 LLM 验收 |
+| Orchestration | Second-level Automatic Composition And Save | 从自然语言需求自动拆解、选择/获取一级 skill、生成二级 skill definition、验证并保存 | `P2-Core Automation` | 让 Uniflo 核心能力从“手动显式 refs”升级为“自动创建可复用二级 skill” | `已完成` | `015` 已提供 auto-composition contract、LLM planner bridge、P2-2 acquisition reuse、P2-3 validation、P2-4 save decision/result 和解释链 | 后续不在此切片扩展触发、本地二级检索、memory 或 Market |
 | Triggering | Second-level Trigger Execution | 对已保存二级 skill 建立最小定时或条件触发任务 | `P2-Core Automation` | 让可复用二级 skill 能在用户指定时间或条件下运行 | `未开始` | P2-3 execution 和 P2-4 personal space 可作为执行目标 | 缺 trigger contract、最小运行历史、失败状态和控制面 |
 | Second-level Skill | Local Retrieval And Reuse | 基于本地二级 skill definition 和个人空间 asset metadata 命中需求，命中则执行，未命中则创建 | `P2-Core Automation` | 用户主交互先复用本地二级 skill，避免重复创建 | `未开始` | 具备本地二级 skill 对象和个人空间资产池 | 缺 retrieval contract、metadata index、解释链和 miss-to-create choreography |
 | Intelligence | Memory Baseline / Routing | conversation memory、global cross-conversation memory、抽取、检索、注入、路由 | `P3-Intelligence` | 让系统跨对话复用历史需求、参数、事实和成功经验 | `未开始` | 当前仅有文档目标 | 缺 memory schema、store、治理、注入边界 |
@@ -41,8 +40,8 @@
 2. `P2-2` 的一级 skill 检索与获取闭环已经由 `009` 完成。
 3. `P2-3` 的二级 skill 最小组装 / 执行闭环已经由 `010` 完成，让二级 skill 先成为真正对象；三来源验证使用显式 refs，不做自动选择或拆任务。
 4. `P2-4A` 已完成 skill lifecycle 模块边界调整，`P2-4` 已完成个人空间最小资产化。
-5. 下一步进入 `P2-5` 二级 skill 自动编排创建保存，因为这是 Uniflo 核心能力从“可手动组装”走向“可自动生成复用对象”的关键缺口。
-6. `P2-6` 再做二级 skill 触发执行，复用 P2-4 中保存的二级 skill 对象。
+5. `P2-5` 已完成二级 skill 自动编排创建保存，让 Uniflo 核心能力从“可手动组装”走向“可自动生成复用对象”。
+6. 下一步 `P2-6` 做二级 skill 触发执行，复用 P2-4/P2-5 中保存的二级 skill 对象。
 7. `P2-7` 再做本地二级 skill 检索与复用；本地检索先基于二级 skill 自身 metadata，不以 memory 为前置。
 8. `P3` 才进入 memory、recommendation、learning 和更广 recovery。
 9. `P4` 最后进入 identity 和 Market，避免在登录、权限、发布治理未完成前提前建设市场主线。

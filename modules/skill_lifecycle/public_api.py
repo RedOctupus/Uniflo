@@ -18,6 +18,11 @@ if TYPE_CHECKING:
         SecondLevelSkillExecutionResult,
         SecondLevelSkillFailure,
     )
+    from shared.schemas.second_level_auto_composition import (
+        SecondLevelAutoCompositionFailure,
+        SecondLevelAutoCompositionRequest,
+        SecondLevelAutoCompositionResult,
+    )
     from shared.schemas.skill_acquisition import (
         SkillAcquisitionRequest,
         SkillAcquisitionResult,
@@ -101,6 +106,17 @@ async def execute_second_level_skill(
     from modules.skill_lifecycle.skill_registry import second_level_skill_service
 
     return await second_level_skill_service.execute(request)
+
+
+async def auto_compose_second_level_skill(
+    request: "SecondLevelAutoCompositionRequest | dict[str, Any]",
+) -> "SecondLevelAutoCompositionResult | SecondLevelAutoCompositionFailure":
+    """Run P2-5 second-level skill automatic composition, validation, and save."""
+    from modules.skill_lifecycle.skill_registry.auto_composition_service import (
+        second_level_auto_composition_service,
+    )
+
+    return await second_level_auto_composition_service.auto_compose(request)
 
 
 CURRENT_ENTRYPOINTS = (

@@ -6,12 +6,11 @@
 
 - `P1` 已完成，用户已可走通：
   `create -> plan -> auto skill select/bind -> approve -> execute -> checkpoint query -> recover`
-- `P2` 已完成从 skill 供给到个人空间的基础链路，后续核心是完善 Uniflo 的二级 skill 主交互：
+- `P2` 已完成从 skill 供给到个人空间和自动创建保存的基础链路，后续核心是完善 Uniflo 的二级 skill 主交互：
   - 先有 creation framework
   - 再完成一级 skill 检索与获取
   - 再让二级 skill 可组装、可执行
   - 再保存和管理，形成本地资产池
-  - 再自动编排创建保存二级 skill
   - 再让二级 skill 支持定时或条件触发执行
   - 再把本地二级 skill 检索补到用户交互最前面
 - `P3` 才做 memory、recommendation、learning 和更广恢复。
@@ -39,7 +38,7 @@
 | P2-2 | 一级 skill 获取解释 | `P2-Platform Expansion` | 用户能看到为什么命中、为什么没命中、为什么下载或创建 | `已完成` | 二级 retrieval explanation 留给 P2-7 |
 | P2-3 | 二级 skill 最小组装 / 执行 | `P2-Platform Expansion` | 让二级 skill 先成为真正可运行对象，而不是运行记录；支持显式三来源 refs 顺序执行 | `已完成` | 自动创建留给 P2-5 |
 | P2-4 | 保存为二级 skill / 个人空间管理 | `P2-Platform Expansion` | 只有当 skill 已明确可复用时才保存，并可 list/detail/update/disable/delete/execute | `已完成` | 完整历史视图和依赖展示留给后续 |
-| P2-5 | 二级 skill 自动编排创建保存 | `P2-Core Automation` | 用户只给自然语言需求，系统自动拆解、选择/获取一级 skill、生成二级 skill、验证并保存 | `未开始` | 缺真实 LLM 驱动的 composition、contract、保存决策和真实场景验收 |
+| P2-5 | 二级 skill 自动编排创建保存 | `P2-Core Automation` | 用户只给自然语言需求，系统自动拆解、选择/获取一级 skill、生成二级 skill、验证并保存 | `已完成` | 后续不在此切片扩展触发、本地二级检索、memory 或 Market |
 | P2-6 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时或按最小条件触发执行 | `未开始` | 缺 trigger contract、运行历史、启停删除控制 |
 | P2-7 | 本地二级 skill 检索与复用 | `P2-Core Automation` | 用户主交互最前面先检索本地二级 skill/个人空间资产，未命中再自动创建 | `未开始` | 缺 metadata index、匹配解释和 miss-to-create choreography |
 | P3 | Memory Baseline / Routing | `P3-Intelligence` | 对话内摘要、全局跨对话历史、记忆抽取/检索/注入和路由 | `未开始` | 依赖 P2 本地对象稳定，不作为 P2-7 检索前置 |
@@ -52,8 +51,8 @@
 2. `P2-2` 已把一级 skill 的本地检索、远程检索/安装、创建 fallback 串成正式闭环。
 3. `P2-3` 已让二级 skill 先成为最小可运行对象，并可执行调用方显式提供的三来源一级 skill refs。
 4. `P2-4A` 已完成 skill lifecycle 边界调整，`P2-4` 已完成保存、个人空间与最小复用。
-5. 下一步 `P2-5` 做二级 skill 自动编排创建保存，这是核心能力缺口。
-6. `P2-6` 做二级 skill 触发执行，让已保存对象可以按时间或条件运行。
+5. `P2-5` 已完成二级 skill 自动编排创建保存，补齐从自然语言需求到可复用二级 skill 资产的最小闭环。
+6. 下一步 `P2-6` 做二级 skill 触发执行，让已保存对象可以按时间或条件运行。
 7. `P2-7` 把本地二级 skill 检索放到用户主交互最前面；本地检索先查二级 skill 自身 metadata，不依赖 memory。
 8. `P3` 才进入 memory、recommendation、learning 和更广恢复。
 9. `P4` 最后进入 identity 和 Market。

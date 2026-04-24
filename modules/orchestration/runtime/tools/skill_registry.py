@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 from modules.skill_lifecycle.public_api import (
     acquire_first_level_skill,
     assemble_second_level_skill,
+    auto_compose_second_level_skill,
     create_skill,
     execute_second_level_skill,
     list_skill_manifests,
@@ -310,11 +311,81 @@ class PersonalSpaceSecondLevelSkillExecuteTool(BaseTool):
         return self.success_response(result.model_dump(mode="json"))
 
 
+class SecondLevelSkillAutoComposeCreateTool(BaseTool):
+    name: str = "second_level_skill_auto_compose_create"
+    description: str = (
+        "Automatically compose, validate, and optionally save a reusable second-level skill from a natural-language need."
+    )
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "user_need": {"type": "string"},
+            "user_id": {"type": "string"},
+            "validation_inputs": {"type": "object"},
+            "auto_save": {"type": "boolean", "default": True},
+            "display_name": {"type": "string"},
+            "description": {"type": "string"},
+            "tags": {"type": "array", "items": {"type": "string"}},
+            "allow_local_search": {"type": "boolean", "default": True},
+            "allow_remote_search": {"type": "boolean", "default": True},
+            "allow_create_fallback": {"type": "boolean", "default": True},
+            "remote_sources": {
+                "type": "array",
+                "items": {"type": "string"},
+                "default": ["skillsmp", "skillhub"],
+            },
+            "remote_source_ref": {"type": "string"},
+            "max_first_level_skills": {"type": "integer", "default": 3},
+            "source_run_id": {"type": "string"},
+        },
+        "required": ["user_need", "user_id"],
+    }
+
+    async def execute(
+        self,
+        user_need: str,
+        user_id: str,
+        validation_inputs: Optional[Dict[str, Any]] = None,
+        auto_save: bool = True,
+        display_name: str = "",
+        description: str = "",
+        tags: Optional[list[str]] = None,
+        allow_local_search: bool = True,
+        allow_remote_search: bool = True,
+        allow_create_fallback: bool = True,
+        remote_sources: Optional[list[str]] = None,
+        remote_source_ref: str = "",
+        max_first_level_skills: int = 3,
+        source_run_id: str = "",
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = await auto_compose_second_level_skill(
+            {
+                "user_need": user_need,
+                "user_id": user_id,
+                "validation_inputs": validation_inputs or {},
+                "auto_save": auto_save,
+                "display_name": display_name,
+                "description": description,
+                "tags": tags or [],
+                "allow_local_search": allow_local_search,
+                "allow_remote_search": allow_remote_search,
+                "allow_create_fallback": allow_create_fallback,
+                "remote_sources": remote_sources or ["skillsmp", "skillhub"],
+                "remote_source_ref": remote_source_ref,
+                "max_first_level_skills": max_first_level_skills,
+                "source_run_id": source_run_id or None,
+            }
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
 __all__ = [
     "SkillFactoryCreateTool",
     "SkillFirstLevelAcquireTool",
     "SkillRegistryListTool",
     "SecondLevelSkillAssembleTool",
+    "SecondLevelSkillAutoComposeCreateTool",
     "SecondLevelSkillExecuteTool",
     "PersonalSpaceSecondLevelSkillExecuteTool",
 ]

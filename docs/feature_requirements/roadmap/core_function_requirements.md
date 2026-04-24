@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：优先完善 Uniflo 核心二级 skill 闭环：自动编排创建保存、触发执行、本地检索复用。
+- `P2`：已完成二级 skill 自动编排创建保存；后续继续完善触发执行、本地检索复用。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -50,6 +50,7 @@ P1 不包含：
 | `P2-3` Second-level Minimum Assembly / Execution | `complete` | `010` 已提供正式二级 skill definition、显式一级 refs 组装、本地持久化、执行、artifact/audit 关联。 |
 | `P2-4A` Skill Lifecycle Boundary | `complete` | `012` 已将 skill lifecycle 从 `data_ingest` 拆到 `modules/skill_lifecycle`。 |
 | `P2-4` Personal Space Minimum Assetization | `complete` | `013` 已提供 `modules/personal_space`，可保存、list/detail/update/disable/delete/execute 二级 skill 个人资产。 |
+| `P2-5` Second-level Automatic Composition And Save | `complete` | `015` 已提供从自然语言需求自动生成、执行验证并保存二级 skill 的最小闭环。 |
 
 ## 当前能力域拆分
 
@@ -59,24 +60,24 @@ P1 不包含：
 | Skill Supply | `P2` 已完成基础 | 一级 skill creation / acquisition / remote verification 已形成可复用供给链。 |
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
-| Core Automation | `P2` 剩余主线 | 自动编排创建保存、触发执行、本地检索复用，是下一阶段 Uniflo 核心能力。 |
+| Core Automation | `P2` 已完成自动创建保存 | 触发执行、本地检索复用仍是后续 Uniflo 核心能力。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
 
 ## P2 剩余正确顺序
 
-### 1. `P2-5` 二级 Skill 自动编排创建保存
+### 1. `P2-5` 二级 Skill 自动编排创建保存 - 已完成
 
 目标：让 Uniflo 能从自然语言需求自动生成可复用二级 skill，并保存为可复用对象。
 
-必须包含：
+`015` 已完成：
 
 - 根据用户自然语言需求自动拆解任务。
 - 自动选择或获取所需一级 skill。
 - 自动生成二级 skill definition。
 - 自动建立显式 step、输入输出映射、失败策略和最小执行验证。
 - 执行成功后保存到个人空间，或给出明确保存决策。
-- 支持立即执行。
+- 支持通过生成的二级 skill 和个人空间资产立即执行验证。
 
 边界：
 
@@ -226,7 +227,7 @@ P1 不包含：
 | First-level Skill Retrieval And Acquisition | `modules/skill_lifecycle` acquisition service | 检索/下载/创建解释入口 | retrieval / acquisition contracts | retrieval/acquisition tests | `P2-2-complete` |
 | Second-level Skill Minimum Assembly | `modules/skill_lifecycle` second-level service | 组装与执行交互面 | second-level assembly contracts | assembly/execution tests | `P2-3-complete` |
 | Personal Space Minimum | `modules/personal_space` save/list/detail/update/disable/delete/execute | 个人空间与最小保存复用面 | personal-space contracts | asset lifecycle tests | `P2-4-complete` |
-| Second-level Automatic Composition And Save | 自动编排创建、保存 service | 自动创建/保存交互面 | orchestration + save contracts | auto-compose + save e2e | `P2-5-next` |
+| Second-level Automatic Composition And Save | `modules/skill_lifecycle` 自动编排创建、验证、保存 service | 自动创建/保存交互面 | auto-composition + save contracts | auto-compose + save tests | `P2-5-complete` |
 | Second-level Trigger Execution | trigger service / run bridge | 触发任务管理与历史 | trigger contracts | trigger execution e2e | `P2-6` |
 | Local Second-level Retrieval | 本地二级 skill / personal asset retrieval service | 需求命中与复用解释 | second-level retrieval contracts | retrieval/reuse tests | `P2-7` |
 | Memory Baseline / Routing | memory extraction/store/retrieval/injection | memory 管理与解释 | memory contracts | memory retrieval/injection tests | `P3-1/2` |

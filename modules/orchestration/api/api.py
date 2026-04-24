@@ -14,6 +14,7 @@ from modules.audit_trace import get_task, list_traces, submit_task
 from modules.audit_trace.store import workflow_store
 from modules.audit_trace.store.run_store import RunStore
 from modules.personal_space import public_api as personal_space_api
+from modules.skill_lifecycle import public_api as skill_lifecycle_api
 from modules.skill_lifecycle.skill_registry import skill_factory, skill_library
 from modules.orchestration.api.asset_models import (
     AssetResponse,
@@ -71,6 +72,10 @@ from shared.schemas.background_jobs import BackgroundJob
 from shared.schemas.market import MarketItem
 from shared.schemas.personal_space import PersonalAssetFailure
 from shared.schemas.run import CheckpointRecoveryRequest, PlanActionRequest, RunState
+from shared.schemas.second_level_auto_composition import (
+    SecondLevelAutoCompositionFailure,
+    SecondLevelAutoCompositionRequest,
+)
 
 run_store = RunStore()
 run_engine = RunEngine(run_store)
@@ -529,6 +534,21 @@ def _personal_response(result):
         status_code = 404 if result.stage.value == "asset_not_found" else 400
         raise HTTPException(status_code=status_code, detail=result.model_dump(mode="json"))
     return result.model_dump(mode="json")
+
+
+def _auto_composition_response(result):
+    if isinstance(result, SecondLevelAutoCompositionFailure):
+        raise HTTPException(status_code=400, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json")
+
+
+@app.post("/second-level-skills/auto-compose")
+async def auto_compose_second_level_skill(
+    request: SecondLevelAutoCompositionRequest,
+):
+    return _auto_composition_response(
+        await skill_lifecycle_api.auto_compose_second_level_skill(request)
+    )
 
 
 @app.post("/personal-space/second-level-skills")

@@ -21,6 +21,19 @@ from shared.schemas.personal_space import (
     PersonalSpaceSecondLevelSkillAsset,
 )
 from shared.schemas.second_level_skill import SecondLevelSkillExecutionResult
+from shared.schemas.second_level_auto_composition import (
+    SecondLevelAutoCompositionResult,
+    SecondLevelAutoCompositionStatus,
+    SecondLevelCompositionPlan,
+)
+from shared.schemas.second_level_skill import (
+    SecondLevelExecutionPolicy,
+    SecondLevelExecutionPolicyMode,
+    SecondLevelFirstLevelSkillRef,
+    SecondLevelSkillDefinition,
+)
+from shared.schemas.skill_acquisition import SkillAcquisitionResult, SkillAcquisitionStatus
+from shared.schemas.skill_manifest import SkillManifest
 
 
 client = TestClient(app)
@@ -37,6 +50,65 @@ def make_asset() -> PersonalSpaceSecondLevelSkillAsset:
         source_second_level_skill_id="sls_api",
         source_run_id="run_source",
         assembly_run_id="run_assembly",
+    )
+
+
+def make_auto_compose_result() -> SecondLevelAutoCompositionResult:
+    manifest = SkillManifest(
+        skill_id="weather_forecast",
+        name="Weather Forecast",
+        platform="weather",
+        category="forecast",
+        created_at="2026-04-24T00:00:00Z",
+        updated_at="2026-04-24T00:00:00Z",
+    )
+    policy = SecondLevelExecutionPolicy(
+        mode=SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL,
+        expected_first_level_skill_count=1,
+    )
+    definition = SecondLevelSkillDefinition(
+        second_level_skill_id="sls_auto_api",
+        name="Auto API Skill",
+        description="Auto API description",
+        user_goal="weather",
+        first_level_skill_refs=[
+            SecondLevelFirstLevelSkillRef(
+                skill_id=manifest.skill_id,
+                name=manifest.name,
+                platform=manifest.platform,
+                category=manifest.category,
+            )
+        ],
+        execution_policy=policy,
+    )
+    return SecondLevelAutoCompositionResult(
+        status=SecondLevelAutoCompositionStatus.COMPLETED,
+        plan=SecondLevelCompositionPlan(
+            name="Auto API Skill",
+            description="Auto API description",
+            user_goal="weather",
+            first_level_needs=[{"query": "weather", "platform": "weather", "category": "forecast"}],
+            execution_policy=policy,
+        ),
+        acquisition_results=[
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.LOCAL_HIT,
+                skill_id=manifest.skill_id,
+                manifest=manifest,
+            )
+        ],
+        definition=definition,
+        validation=SecondLevelSkillExecutionResult(
+            second_level_skill_id="sls_auto_api",
+            run_id="run_auto_api",
+        ),
+        save_decision={
+            "status": "saved",
+            "should_save": True,
+            "asset_id": "psa_api",
+            "reason": "saved",
+        },
+        personal_asset=make_asset(),
     )
 
 
@@ -162,3 +234,32 @@ def test_personal_space_api_failure_maps_to_http_error(monkeypatch):
     assert response.status_code == 404
     assert response.json()["detail"]["error_code"] == "PERSONAL_ASSET_NOT_FOUND"
 
+
+def test_auto_compose_api_delegates_to_skill_lifecycle(monkeypatch):
+    calls = []
+
+    async def fake_auto_compose(request):
+        calls.append(request)
+        return make_auto_compose_result()
+
+    monkeypatch.setattr(
+        api.skill_lifecycle_api,
+        "auto_compose_second_level_skill",
+        fake_auto_compose,
+    )
+
+    response = client.post(
+        "/second-level-skills/auto-compose",
+        json={
+            "user_need": "Create a reusable weather skill",
+            "user_id": "user_api",
+            "validation_inputs": {"query": "Shanghai weather"},
+            "auto_save": True,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "completed"
+    assert payload["definition"]["second_level_skill_id"] == "sls_auto_api"
+    assert calls[0].user_need == "Create a reusable weather skill"
