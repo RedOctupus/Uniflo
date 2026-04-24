@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用和未命中回退 P2-5；后续优先完善参数确认执行和保存/调整闭环，再做触发执行。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，以及 LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环；后续优先完善执行后保存/调整闭环，再做触发执行。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -119,9 +119,9 @@ P1 不包含：
 - 不做定时或条件触发。
 - 不要求用户理解 skill 专业术语。
 
-### 3. `P2-6B` 二级 Skill 命中后的参数补全、确认、执行体验
+### 3. `P2-6B` 二级 Skill 命中后的参数补全、确认、执行体验 - 已完成
 
-目标：当本地二级 skill 命中或 `P2-5` 创建出新二级 skill 后，系统能用自然语言/少量按钮完成参数收集、确认和执行。
+目标：当本地二级 skill 命中或 `P2-5` 创建出新二级 skill 后，系统能用自然语言/少量确认动作完成参数收集、确认和执行；同时把 P2-6A 的关键词分类升级为可降级的 LLM/检索辅助分类。
 
 必须包含：
 
@@ -130,6 +130,9 @@ P1 不包含：
 - 展示待执行参数，让用户确认、修改或取消。
 - 用户确认后通过 `P2-3` execution path 执行二级 skill。
 - 执行结果可解释地返回给用户。
+- LLM/检索辅助分类输入包含用户原始输入、一级 skill 摘要、二级 skill definition 摘要、个人空间 asset 摘要和 pending session 摘要。
+- LLM 分类输出经过 schema 校验；无配置、调用失败、低置信度或不可信输出时降级到 deterministic classifier。
+- `first_level_route` 接入 `P2-2` acquisition，并保留远程安装/依赖安装 pending confirmation。
 
 边界：
 

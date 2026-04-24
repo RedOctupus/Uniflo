@@ -13,6 +13,8 @@ from modules.skill_lifecycle.skill_registry.natural_language_routing_service imp
     NaturalLanguageRoutingService,
 )
 from shared.schemas.natural_language_routing import (
+    NaturalLanguageClassificationDecision,
+    NaturalLanguageClassifierSource,
     NaturalLanguageNextAction,
     NaturalLanguageRouteResult,
     NaturalLanguageRouteStatus,
@@ -135,6 +137,123 @@ def make_auto_compose_result() -> SecondLevelAutoCompositionResult:
             "reason": "P2-6A confirmation gate",
         },
     )
+
+
+@pytest.mark.asyncio
+async def test_llm_classifier_success_uses_structured_decision(tmp_path):
+    captured = {}
+
+    async def fake_classifier(request, context):
+        captured["context"] = context
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            confidence=0.91,
+            reason="LLM matched reusable candidate metadata.",
+            candidate_need_summary="reusable weather flow",
+            suggested_required_inputs=["query"],
+            whether_existing_second_level_may_match=True,
+            whether_first_level_is_enough=False,
+        )
+
+    definition = make_definition()
+    write_definition(tmp_path, definition)
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [],
+        llm_classifier=fake_classifier,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route({"user_input": "帮我复用上海天气预报能力", "user_id": "user_a"})
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.classification.classifier_source == NaturalLanguageClassifierSource.LLM
+    assert result.classification.confidence == 0.91
+    assert captured["context"].second_level_definitions
+
+
+@pytest.mark.asyncio
+async def test_invalid_llm_classifier_output_falls_back_to_deterministic(tmp_path):
+    async def invalid_classifier(request, context):
+        return {"route_type": "not_valid", "confidence": 0.9}
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [],
+        llm_classifier=invalid_classifier,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route({"user_input": "你好，今天怎么样？", "user_id": "user_a"})
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.CHAT_ONLY
+    assert result.classification.classifier_source == NaturalLanguageClassifierSource.FALLBACK
+    assert result.classification.fallback_reason.startswith("llm_classifier_failed")
+
+
+@pytest.mark.asyncio
+async def test_llm_classifier_exception_falls_back_to_deterministic(tmp_path):
+    async def broken_classifier(request, context):
+        raise RuntimeError("model down")
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [],
+        llm_classifier=broken_classifier,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route({"user_input": "查一下上海明天天气", "user_id": "user_a"})
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE
+    assert result.classification.classifier_source == NaturalLanguageClassifierSource.FALLBACK
+
+
+@pytest.mark.asyncio
+async def test_capability_context_includes_first_level_second_level_and_personal_assets(tmp_path):
+    definition = make_definition()
+    write_definition(tmp_path, definition)
+    asset = make_asset()
+    manifest = SkillManifest(
+        skill_id="weather_forecast",
+        name="Weather Forecast",
+        platform="weather",
+        category="forecast",
+        created_at="2026-04-25T00:00:00Z",
+        updated_at="2026-04-25T00:00:00Z",
+    )
+    captured = {}
+
+    async def fake_classifier(request, context):
+        captured["context"] = context
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.CHAT_ONLY,
+            confidence=0.95,
+            reason="chat",
+        )
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[asset]),
+        list_skill_manifests=lambda **kwargs: [manifest],
+        llm_classifier=fake_classifier,
+        second_level_root=tmp_path,
+    )
+
+    await service.route(
+        {
+            "user_input": "你好",
+            "user_id": "user_a",
+            "pending_state_summary": {"state_type": "clarification"},
+        }
+    )
+
+    context = captured["context"]
+    assert context.first_level_skills[0].identifier == "weather_forecast"
+    assert context.second_level_definitions[0].identifier == "sls_weather"
+    assert context.personal_space_assets[0].identifier == "psa_weather"
+    assert context.pending_state_summary["state_type"] == "clarification"
 
 
 @pytest.mark.asyncio

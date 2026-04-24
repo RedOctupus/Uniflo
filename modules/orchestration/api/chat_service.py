@@ -4,6 +4,7 @@ import asyncio
 import datetime as dt
 import inspect
 import json
+import re
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
@@ -12,8 +13,23 @@ from fastapi.responses import StreamingResponse
 from modules.audit_trace.store import workflow_store
 from modules.orchestration.agents.uniflo import UniFlo
 from modules.orchestration.run.engine import RunEngine
-from modules.skill_lifecycle.public_api import route_natural_language_interaction
+from modules.skill_lifecycle.public_api import (
+    acquire_first_level_skill,
+    execute_second_level_skill,
+    route_natural_language_interaction,
+)
+from shared.schemas.natural_language_routing import (
+    NaturalLanguagePendingState,
+    NaturalLanguagePendingStateType,
+    NaturalLanguageRouteResult,
+    NaturalLanguageRouteType,
+)
 from shared.schemas.runtime_messages import AgentState, Message
+from shared.schemas.skill_acquisition import (
+    SkillAcquisitionDependencyConfirmation,
+    SkillAcquisitionRemoteConfirmation,
+    SkillAcquisitionStatus,
+)
 
 
 def _utc_now() -> str:
@@ -92,6 +108,36 @@ class ChatAgentRuntime:
 
     def _ensure_session(self, session_id: Optional[str]) -> str:
         return self._store.create_chat_session(session_id)
+
+    def _pending_state(self, session_id: str) -> dict[str, Any]:
+        metadata = self._store.get_chat_session_metadata(session_id)
+        pending = metadata.get("pending_interaction") or {}
+        return pending if isinstance(pending, dict) else {}
+
+    def _save_pending_state(
+        self,
+        session_id: str,
+        pending: NaturalLanguagePendingState | dict[str, Any],
+        *,
+        status: str = "waiting_input",
+    ) -> None:
+        payload = (
+            pending.model_dump(mode="json")
+            if isinstance(pending, NaturalLanguagePendingState)
+            else pending
+        )
+        self._store.update_chat_session_metadata(
+            session_id,
+            updates={"pending_interaction": payload},
+            status=status,
+        )
+
+    def _clear_pending_state(self, session_id: str, *, status: str = "active") -> None:
+        self._store.update_chat_session_metadata(
+            session_id,
+            remove_keys=["pending_interaction"],
+            status=status,
+        )
 
     def _restore_session(self, agent: UniFlo, session_id: str) -> None:
         messages = self._store.get_chat_messages(session_id)
@@ -208,64 +254,37 @@ class ChatAgentRuntime:
                 run = self._run_engine.advance_run(session_id)
             except ValueError:
                 pass
+        resolved_session_id = self._ensure_session(session_id)
+        pending = self._pending_state(resolved_session_id)
+        if pending:
+            return await self._handle_pending_interaction(
+                prompt,
+                resolved_session_id,
+                run_id=session_id,
+                pending=pending,
+            )
         route_result = await route_natural_language_interaction(
             {
                 "user_input": prompt,
                 "user_id": "default_user",
                 "source_run_id": session_id,
+                "pending_state_summary": {},
             }
         )
         if getattr(route_result, "route_type", None) != "chat_only":
-            resolved_session_id = self._ensure_session(session_id)
             self._store.append_chat_message(
                 resolved_session_id,
                 role="user",
                 content=prompt,
                 status="completed",
             )
-            content = json.dumps(route_result.model_dump(mode="json"), ensure_ascii=False)
-            status = (
-                "failed"
-                if getattr(route_result, "status", "") == "failed"
-                else "success"
-            )
-            self._record_assistant_message(
-                resolved_session_id,
-                content=content,
-                status=status,
-                step_count=1,
-                agent_name="P2-6A-router",
-                execution=[
-                    {
-                        "step": 1,
-                        "status": "P2-6A natural-language route completed",
-                        "tools": ["natural_language_interaction_route"],
-                    }
-                ],
-            )
-            self._mark_session_active(
-                resolved_session_id,
-                agent_name="P2-6A-router",
-                step_count=1,
-            )
             self.last_error = ""
-            return {
-                "content": content,
-                "status": status,
-                "session_id": resolved_session_id,
-                "run_id": session_id,
-                "metadata": {
-                    "steps": 1,
-                    "agent": "P2-6A-router",
-                    "timestamp": _utc_now(),
-                    "route_type": getattr(
-                        getattr(route_result, "route_type", None), "value", None
-                    ),
-                    "next_action": getattr(
-                        getattr(route_result, "next_action", None), "value", None
-                    ),
-                },
-            }
+            return await self._handle_route_result(
+                prompt,
+                resolved_session_id,
+                session_id,
+                route_result,
+            )
         async with self._lock:
             async with self._prepare_agent(session_id) as (agent, resolved_session_id):
                 agent.update_memory("user", prompt)
@@ -451,6 +470,609 @@ class ChatAgentRuntime:
                     "timestamp": _utc_now(),
                 },
             }
+
+    async def _handle_route_result(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        route_result: Any,
+    ) -> dict[str, Any]:
+        if not isinstance(route_result, NaturalLanguageRouteResult):
+            content = "自然语言路由失败，请稍后重试。"
+            metadata = {"route_failure": self._dump_model(route_result)}
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="failed",
+                step_count=1,
+                agent_name="P2-6B-router",
+            )
+            return self._chat_return(content, "failed", session_id, run_id, metadata)
+
+        metadata = self._route_metadata(route_result)
+        if route_result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE:
+            if route_result.candidates:
+                candidate = route_result.candidates[0]
+                pending = NaturalLanguagePendingState(
+                    state_type=NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION,
+                    original_user_input=prompt,
+                    route_result=route_result.model_dump(mode="json"),
+                    candidate=candidate.model_dump(mode="json"),
+                    missing_inputs=list(candidate.required_inputs),
+                    metadata=metadata,
+                )
+                self._save_pending_state(session_id, pending)
+                content = self._candidate_prompt(route_result)
+                self._record_assistant_message(
+                    session_id,
+                    content=content,
+                    status="waiting_input",
+                    step_count=1,
+                    agent_name="P2-6B-router",
+                    execution=[
+                        {
+                            "step": 1,
+                            "status": "candidate confirmation pending",
+                            "tools": ["natural_language_interaction_route"],
+                        }
+                    ],
+                )
+                return self._chat_return(
+                    content,
+                    "waiting_input",
+                    session_id,
+                    run_id,
+                    {**metadata, "pending_state": "candidate_confirmation"},
+                    requires_input=True,
+                )
+            return await self._ask_for_clarification(
+                prompt,
+                session_id,
+                run_id,
+                route_result,
+                metadata,
+                "我判断这可能需要可复用能力，但没有找到可确认的候选。请补充目标、输入和期望输出。",
+            )
+
+        if route_result.route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE:
+            return await self._start_first_level_acquisition(
+                route_result.first_level_query or prompt,
+                session_id,
+                run_id,
+                metadata,
+            )
+
+        if route_result.route_type == NaturalLanguageRouteType.CLARIFICATION_REQUIRED:
+            question = " ".join(
+                route_result.clarification_questions
+                or ["请补充具体目标、输入和期望输出。"]
+            )
+            return await self._ask_for_clarification(
+                prompt,
+                session_id,
+                run_id,
+                route_result,
+                metadata,
+                "我还需要更多信息：" + question,
+            )
+
+        content = json.dumps(route_result.model_dump(mode="json"), ensure_ascii=False)
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="completed",
+            step_count=1,
+            agent_name="P2-6B-router",
+        )
+        self._mark_session_active(session_id, agent_name="P2-6B-router", step_count=1)
+        return self._chat_return(content, "success", session_id, run_id, metadata)
+
+    async def _ask_for_clarification(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        route_result: NaturalLanguageRouteResult,
+        metadata: dict[str, Any],
+        content: str,
+    ) -> dict[str, Any]:
+        pending = NaturalLanguagePendingState(
+            state_type=NaturalLanguagePendingStateType.CLARIFICATION,
+            original_user_input=prompt,
+            route_result=route_result.model_dump(mode="json"),
+            metadata=metadata,
+        )
+        self._save_pending_state(session_id, pending)
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-6B-router",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {**metadata, "pending_state": "clarification"},
+            requires_input=True,
+        )
+
+    async def _handle_pending_interaction(
+        self,
+        prompt: str,
+        session_id: str,
+        *,
+        run_id: str,
+        pending: dict[str, Any],
+    ) -> dict[str, Any]:
+        self._store.append_chat_message(
+            session_id,
+            role="user",
+            content=prompt,
+            status="completed",
+        )
+        state_type = pending.get("state_type")
+        if state_type == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value:
+            if self._is_rejection(prompt):
+                self._clear_pending_state(session_id)
+                content = "已取消这个候选。你可以重新描述需求，我会重新判断。"
+                self._record_assistant_message(
+                    session_id,
+                    content=content,
+                    status="completed",
+                    step_count=1,
+                    agent_name="P2-6B-router",
+                )
+                return self._chat_return(
+                    content,
+                    "success",
+                    session_id,
+                    run_id,
+                    {"pending_state": "cancelled"},
+                )
+            if not self._is_confirmation(prompt):
+                content = "请确认是否使用这个候选，或者告诉我取消。"
+                self._record_assistant_message(
+                    session_id,
+                    content=content,
+                    status="waiting_input",
+                    step_count=1,
+                    agent_name="P2-6B-router",
+                )
+                return self._chat_return(
+                    content,
+                    "waiting_input",
+                    session_id,
+                    run_id,
+                    {"pending_state": state_type},
+                    requires_input=True,
+                )
+            return await self._collect_or_confirm_parameters(
+                prompt, session_id, run_id, pending
+            )
+
+        if state_type == NaturalLanguagePendingStateType.INPUT_COMPLETION.value:
+            return await self._collect_or_confirm_parameters(
+                prompt, session_id, run_id, pending
+            )
+
+        if state_type == NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value:
+            if self._is_rejection(prompt):
+                next_pending = dict(pending)
+                next_pending["state_type"] = NaturalLanguagePendingStateType.INPUT_COMPLETION.value
+                self._save_pending_state(session_id, next_pending)
+                content = "好的，请重新提供需要修改的参数。"
+                self._record_assistant_message(
+                    session_id,
+                    content=content,
+                    status="waiting_input",
+                    step_count=1,
+                    agent_name="P2-6B-router",
+                )
+                return self._chat_return(
+                    content,
+                    "waiting_input",
+                    session_id,
+                    run_id,
+                    {"pending_state": "input_completion"},
+                    requires_input=True,
+                )
+            if not self._is_confirmation(prompt):
+                content = "请确认是否按这些参数执行，或说明要修改什么。"
+                self._record_assistant_message(
+                    session_id,
+                    content=content,
+                    status="waiting_input",
+                    step_count=1,
+                    agent_name="P2-6B-router",
+                )
+                return self._chat_return(
+                    content,
+                    "waiting_input",
+                    session_id,
+                    run_id,
+                    {"pending_state": state_type},
+                    requires_input=True,
+                )
+            return await self._execute_pending_second_level(session_id, run_id, pending)
+
+        if state_type in {
+            NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION.value,
+        }:
+            return await self._continue_first_level_acquisition(
+                prompt, session_id, run_id, pending
+            )
+
+        if state_type == NaturalLanguagePendingStateType.CLARIFICATION.value:
+            original = pending.get("original_user_input") or ""
+            combined = f"{original}\n补充信息：{prompt}".strip()
+            route_result = await route_natural_language_interaction(
+                {
+                    "user_input": combined,
+                    "user_id": "default_user",
+                    "source_run_id": run_id,
+                    "pending_state_summary": pending,
+                }
+            )
+            self._clear_pending_state(session_id)
+            return await self._handle_route_result(
+                combined, session_id, run_id, route_result
+            )
+
+        self._clear_pending_state(session_id)
+        content = "当前待处理状态无法继续，我已清除状态。请重新描述需求。"
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="failed",
+            step_count=1,
+            agent_name="P2-6B-router",
+        )
+        return self._chat_return(
+            content, "failed", session_id, run_id, {"pending_state": state_type}
+        )
+
+    async def _collect_or_confirm_parameters(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+    ) -> dict[str, Any]:
+        candidate = pending.get("candidate") or {}
+        required = list(candidate.get("required_inputs") or pending.get("missing_inputs") or ["query"])
+        values = dict(pending.get("collected_inputs") or {})
+        source_text = " ".join([pending.get("original_user_input", ""), prompt])
+        values.update(self._extract_inputs(source_text, required))
+        missing = [key for key in required if not values.get(key)]
+        if missing:
+            next_pending = dict(pending)
+            next_pending.update(
+                {
+                    "state_type": NaturalLanguagePendingStateType.INPUT_COMPLETION.value,
+                    "collected_inputs": values,
+                    "missing_inputs": missing,
+                }
+            )
+            self._save_pending_state(session_id, next_pending)
+            content = f"还需要补充这些参数：{', '.join(missing)}。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="waiting_input",
+                step_count=1,
+                agent_name="P2-6B-router",
+            )
+            return self._chat_return(
+                content,
+                "waiting_input",
+                session_id,
+                run_id,
+                {"pending_state": "input_completion", "missing_inputs": missing},
+                requires_input=True,
+            )
+        next_pending = dict(pending)
+        next_pending.update(
+            {
+                "state_type": NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value,
+                "collected_inputs": values,
+                "missing_inputs": [],
+            }
+        )
+        self._save_pending_state(session_id, next_pending)
+        content = "我将使用这些参数执行：" + json.dumps(values, ensure_ascii=False) + "。请确认是否执行。"
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-6B-router",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {"pending_state": "parameter_confirmation", "inputs": values},
+            requires_input=True,
+        )
+
+    async def _execute_pending_second_level(
+        self, session_id: str, run_id: str, pending: dict[str, Any]
+    ) -> dict[str, Any]:
+        candidate = pending.get("candidate") or {}
+        inputs = pending.get("collected_inputs") or {}
+        result = await execute_second_level_skill(
+            {
+                "second_level_skill_id": candidate.get("second_level_skill_id"),
+                "inputs": inputs,
+                "user_id": "default_user",
+                "source_run_id": run_id,
+            }
+        )
+        self._clear_pending_state(session_id)
+        payload = self._dump_model(result)
+        success = payload.get("status") != "failed"
+        content = (
+            "已执行二级能力，结果摘要："
+            if success
+            else "二级能力执行失败："
+        ) + json.dumps(payload.get("output_summary") or payload, ensure_ascii=False)
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="completed" if success else "failed",
+            step_count=1,
+            agent_name="P2-6B-executor",
+            execution=[
+                {
+                    "step": 1,
+                    "status": "second-level execution completed" if success else "second-level execution failed",
+                    "tools": ["execute_second_level_skill"],
+                }
+            ],
+        )
+        self._mark_session_active(session_id, agent_name="P2-6B-executor", step_count=1)
+        return self._chat_return(
+            content,
+            "success" if success else "failed",
+            session_id,
+            run_id,
+            {"execution": payload},
+        )
+
+    async def _start_first_level_acquisition(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        result = await acquire_first_level_skill(
+            {
+                "query": prompt,
+                "allow_local_search": True,
+                "allow_remote_search": True,
+                "allow_create_fallback": True,
+                "verification_inputs": {"query": prompt},
+            }
+        )
+        return await self._finish_acquisition_result(
+            prompt, session_id, run_id, result, metadata
+        )
+
+    async def _continue_first_level_acquisition(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+    ) -> dict[str, Any]:
+        acquisition_request = dict(pending.get("acquisition_request") or {})
+        if pending.get("state_type") == NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value:
+            acquisition_request["remote_confirmation"] = (
+                SkillAcquisitionRemoteConfirmation.REJECT.value
+                if self._is_rejection(prompt)
+                else SkillAcquisitionRemoteConfirmation.CONFIRM.value
+            )
+        else:
+            acquisition_request["dependency_confirmation"] = (
+                SkillAcquisitionDependencyConfirmation.REJECT.value
+                if self._is_rejection(prompt)
+                else SkillAcquisitionDependencyConfirmation.CONFIRM.value
+            )
+        result = await acquire_first_level_skill(acquisition_request)
+        return await self._finish_acquisition_result(
+            acquisition_request.get("query", prompt),
+            session_id,
+            run_id,
+            result,
+            pending.get("metadata") or {},
+        )
+
+    async def _finish_acquisition_result(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        result: Any,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        payload = self._dump_model(result)
+        status = result.status
+        if status == SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED:
+            pending_candidate = payload.get("pending_remote_candidate") or {}
+            pending = NaturalLanguagePendingState(
+                state_type=NaturalLanguagePendingStateType.REMOTE_CONFIRMATION,
+                original_user_input=prompt,
+                acquisition_request={
+                    "query": prompt,
+                    "remote_confirmation": "none",
+                    "confirmed_source_type": pending_candidate.get("source_type"),
+                    "confirmed_source_ref": pending_candidate.get("source_ref"),
+                    "allow_remote_search": True,
+                    "allow_create_fallback": True,
+                },
+                metadata={**metadata, "acquisition": payload},
+            )
+            self._save_pending_state(session_id, pending)
+            content = f"找到一个需要确认安装的一级能力：{pending_candidate.get('name', '')}。确认后才会下载或安装。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="waiting_input",
+                step_count=1,
+                agent_name="P2-6B-acquisition",
+            )
+            return self._chat_return(
+                content,
+                "waiting_input",
+                session_id,
+                run_id,
+                {"acquisition": payload, "pending_state": "remote_confirmation"},
+                requires_input=True,
+            )
+        if status == SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED:
+            plan = payload.get("pending_dependency_plan") or {}
+            pending = NaturalLanguagePendingState(
+                state_type=NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION,
+                original_user_input=prompt,
+                acquisition_request={
+                    "query": prompt,
+                    "dependency_confirmation": "none",
+                    "confirmed_dependency_plan_id": plan.get("plan_id", ""),
+                    "confirmed_skill_id": payload.get("skill_id", ""),
+                    "allow_dependency_install": True,
+                    "allow_create_fallback": True,
+                },
+                metadata={**metadata, "acquisition": payload},
+            )
+            self._save_pending_state(session_id, pending)
+            content = f"一级能力需要安装依赖后才能验证：{', '.join(plan.get('dependencies') or [])}。请确认是否继续。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="waiting_input",
+                step_count=1,
+                agent_name="P2-6B-acquisition",
+            )
+            return self._chat_return(
+                content,
+                "waiting_input",
+                session_id,
+                run_id,
+                {"acquisition": payload, "pending_state": "dependency_confirmation"},
+                requires_input=True,
+            )
+
+        self._clear_pending_state(session_id)
+        success = status != SkillAcquisitionStatus.FAILED
+        content = (
+            f"已获取一级能力：{payload.get('skill_id', '')}，状态：{status.value}。"
+            if success
+            else f"一级能力获取失败：{payload.get('failure', '')}"
+        )
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="completed" if success else "failed",
+            step_count=1,
+            agent_name="P2-6B-acquisition",
+        )
+        self._mark_session_active(
+            session_id, agent_name="P2-6B-acquisition", step_count=1
+        )
+        return self._chat_return(
+            content,
+            "success" if success else "failed",
+            session_id,
+            run_id,
+            {"acquisition": payload},
+        )
+
+    @staticmethod
+    def _extract_inputs(text: str, required: list[str]) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        for key in required:
+            pattern = rf"{re.escape(key)}\s*[:=：]\s*([^,，\n]+)"
+            match = re.search(pattern, text, flags=re.I)
+            if match:
+                values[key] = match.group(1).strip()
+        if "query" in required and not values.get("query"):
+            values["query"] = text.strip()
+        return values
+
+    @staticmethod
+    def _is_confirmation(text: str) -> bool:
+        normalized = text.strip().lower()
+        return any(
+            term in normalized
+            for term in ["确认", "可以", "就用", "用第", "执行", "yes", "ok", "confirm", "go ahead", "use it"]
+        )
+
+    @staticmethod
+    def _is_rejection(text: str) -> bool:
+        normalized = text.strip().lower()
+        return any(
+            term in normalized
+            for term in ["取消", "不要", "拒绝", "不确认", "no", "cancel", "reject", "stop"]
+        )
+
+    @staticmethod
+    def _candidate_prompt(route_result: NaturalLanguageRouteResult) -> str:
+        lines = ["我找到了可复用的候选能力，请确认是否使用："]
+        for index, candidate in enumerate(route_result.candidates, start=1):
+            summary = candidate.capability_summary.get("name") or candidate.second_level_skill_id
+            lines.append(f"{index}. {summary} - {candidate.why_suitable}")
+        lines.append("你可以回复“用第一个”“确认”或“取消”。")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _route_metadata(route_result: NaturalLanguageRouteResult) -> dict[str, Any]:
+        classification = (
+            route_result.classification.model_dump(mode="json")
+            if route_result.classification
+            else {}
+        )
+        return {
+            "steps": 1,
+            "agent": "P2-6B-router",
+            "timestamp": _utc_now(),
+            "route_type": route_result.route_type.value,
+            "next_action": route_result.next_action.value,
+            "classifier_source": classification.get("classifier_source"),
+            "fallback_reason": classification.get("fallback_reason", ""),
+            "classification": classification,
+        }
+
+    @staticmethod
+    def _dump_model(value: Any) -> dict[str, Any]:
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        return value if isinstance(value, dict) else {}
+
+    @staticmethod
+    def _chat_return(
+        content: str,
+        status: str,
+        session_id: str,
+        run_id: str,
+        metadata: dict[str, Any],
+        *,
+        requires_input: bool = False,
+    ) -> dict[str, Any]:
+        return {
+            "content": content,
+            "status": status,
+            "session_id": session_id,
+            "run_id": run_id,
+            "requires_input": requires_input,
+            "metadata": {**metadata, "timestamp": metadata.get("timestamp") or _utc_now()},
+        }
 
     @staticmethod
     def _uses_legacy_step_protocol(agent: UniFlo) -> bool:

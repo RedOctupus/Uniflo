@@ -78,6 +78,12 @@ class SecondLevelAutoCompositionPlanner:
         data = self._json_object(raw)
         if not data:
             raise ValueError("LLM did not return a JSON object")
+        first_level_needs = data.get("first_level_needs")
+        execution_policy = data.get("execution_policy")
+        if isinstance(first_level_needs, list) and isinstance(execution_policy, dict):
+            expected_count = execution_policy.get("expected_first_level_skill_count")
+            if expected_count is not None and expected_count != len(first_level_needs):
+                data.pop("execution_policy", None)
         plan = SecondLevelCompositionPlan.model_validate(data)
         if len(plan.first_level_needs) > request.max_first_level_skills:
             raise ValueError("LLM plan exceeded max_first_level_skills")

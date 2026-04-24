@@ -30,6 +30,10 @@ class NaturalLanguageNextAction(str, Enum):
     CHAT_ONLY = "chat_only"
     FIRST_LEVEL_CANDIDATE = "first_level_candidate"
     CONFIRM_SECOND_LEVEL_CANDIDATE = "confirm_second_level_candidate"
+    COMPLETE_INPUTS = "complete_inputs"
+    CONFIRM_PARAMETERS = "confirm_parameters"
+    CONFIRM_REMOTE_OR_DEPENDENCY = "confirm_remote_or_dependency"
+    EXECUTE_SECOND_LEVEL = "execute_second_level"
     CLARIFY = "clarify"
     FAILED = "failed"
 
@@ -68,6 +72,96 @@ class NaturalLanguageRouteExplanationStatus(str, Enum):
     FAILED = "failed"
 
 
+class NaturalLanguageClassifierSource(str, Enum):
+    LLM = "llm"
+    DETERMINISTIC = "deterministic"
+    FALLBACK = "fallback"
+
+
+class NaturalLanguagePendingStateType(str, Enum):
+    CANDIDATE_CONFIRMATION = "candidate_confirmation"
+    INPUT_COMPLETION = "input_completion"
+    PARAMETER_CONFIRMATION = "parameter_confirmation"
+    REMOTE_CONFIRMATION = "remote_confirmation"
+    DEPENDENCY_CONFIRMATION = "dependency_confirmation"
+    CLARIFICATION = "clarification"
+
+
+class CapabilitySummary(BaseModel):
+    source: str
+    identifier: str
+    name: str = ""
+    description: str = ""
+    user_goal: str = ""
+    intent: str = ""
+    tags: List[str] = Field(default_factory=list)
+    required_inputs: List[str] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class NaturalLanguageCapabilityContext(BaseModel):
+    first_level_skills: List[CapabilitySummary] = Field(default_factory=list)
+    second_level_definitions: List[CapabilitySummary] = Field(default_factory=list)
+    personal_space_assets: List[CapabilitySummary] = Field(default_factory=list)
+    pending_state_summary: Dict[str, Any] = Field(default_factory=dict)
+
+
+class NaturalLanguageClassificationDecision(BaseModel):
+    route_type: NaturalLanguageRouteType
+    confidence: float = 0.0
+    reason: str = ""
+    candidate_need_summary: str = ""
+    suggested_required_inputs: List[str] = Field(default_factory=list)
+    whether_existing_second_level_may_match: bool = False
+    whether_first_level_is_enough: bool = False
+    classifier_source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC
+    fallback_reason: str = ""
+
+    @field_validator("confidence")
+    @classmethod
+    def _confidence_range(cls, value: float) -> float:
+        if value < 0:
+            return 0.0
+        if value > 1:
+            return 1.0
+        return value
+
+
+class NaturalLanguagePendingState(BaseModel):
+    state_type: NaturalLanguagePendingStateType
+    original_user_input: str = ""
+    route_result: Dict[str, Any] = Field(default_factory=dict)
+    candidate: Dict[str, Any] = Field(default_factory=dict)
+    collected_inputs: Dict[str, Any] = Field(default_factory=dict)
+    missing_inputs: List[str] = Field(default_factory=list)
+    acquisition_request: Dict[str, Any] = Field(default_factory=dict)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class NaturalLanguageParameterExtractionResult(BaseModel):
+    values: Dict[str, Any] = Field(default_factory=dict)
+    missing_inputs: List[str] = Field(default_factory=list)
+    confidence: float = 0.0
+    reason: str = ""
+    source: str = "rule"
+
+    @field_validator("confidence")
+    @classmethod
+    def _param_confidence_range(cls, value: float) -> float:
+        if value < 0:
+            return 0.0
+        if value > 1:
+            return 1.0
+        return value
+
+
+class NaturalLanguageContinuationResult(BaseModel):
+    content: str
+    status: str = "success"
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    pending_state: Optional[NaturalLanguagePendingState] = None
+
+
 class NaturalLanguageRouteRequest(BaseModel):
     user_input: str
     user_id: str = "default_user"
@@ -76,6 +170,7 @@ class NaturalLanguageRouteRequest(BaseModel):
     allow_auto_compose_fallback: bool = True
     auto_compose_validation_inputs: Dict[str, Any] = Field(default_factory=dict)
     source_run_id: Optional[str] = None
+    pending_state_summary: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("user_input", "user_id")
     @classmethod
@@ -148,6 +243,8 @@ class NaturalLanguageRouteResult(BaseModel):
         SecondLevelAutoCompositionResult | SecondLevelAutoCompositionFailure
     ] = None
     explanation: List[NaturalLanguageRouteExplanationStep] = Field(default_factory=list)
+    classification: Optional[NaturalLanguageClassificationDecision] = None
+    capability_context: Optional[NaturalLanguageCapabilityContext] = None
 
 
 class NaturalLanguageRouteFailure(BaseModel):
@@ -166,6 +263,13 @@ __all__ = [
     "NaturalLanguageRouteExplanationStep",
     "NaturalLanguageRouteFailure",
     "NaturalLanguageRouteFailureStage",
+    "NaturalLanguageCapabilityContext",
+    "NaturalLanguageClassificationDecision",
+    "NaturalLanguageClassifierSource",
+    "NaturalLanguageContinuationResult",
+    "NaturalLanguageParameterExtractionResult",
+    "NaturalLanguagePendingState",
+    "NaturalLanguagePendingStateType",
     "NaturalLanguageRouteRequest",
     "NaturalLanguageRouteResult",
     "NaturalLanguageRouteStage",

@@ -9,7 +9,12 @@ from typing import Any, Awaitable, Callable, Iterable, Optional
 from pydantic import ValidationError
 
 from shared.config.backend_config import PROJECT_ROOT
+from shared.config.backend_config import config
 from shared.schemas.natural_language_routing import (
+    CapabilitySummary,
+    NaturalLanguageCapabilityContext,
+    NaturalLanguageClassificationDecision,
+    NaturalLanguageClassifierSource,
     NaturalLanguageNextAction,
     NaturalLanguageRouteExplanationStatus,
     NaturalLanguageRouteExplanationStep,
@@ -42,6 +47,11 @@ from shared.schemas.second_level_skill import (
 
 ListPersonalAssets = Callable[[str], PersonalAssetListResult | PersonalAssetFailure]
 LoadSecondLevelSkill = Callable[[str], SecondLevelSkillDefinition]
+ListSkillManifests = Callable[..., list[Any]]
+LLMClassifier = Callable[
+    [NaturalLanguageRouteRequest, NaturalLanguageCapabilityContext],
+    Awaitable[NaturalLanguageClassificationDecision | dict[str, Any]] | NaturalLanguageClassificationDecision | dict[str, Any],
+]
 AutoComposeSecondLevelSkill = Callable[
     [SecondLevelAutoCompositionRequest], Awaitable[SecondLevelAutoCompositionResult | SecondLevelAutoCompositionFailure]
 ]
@@ -57,6 +67,8 @@ class NaturalLanguageRoutingService:
         list_personal_assets: Optional[ListPersonalAssets] = None,
         load_second_level_skill: Optional[LoadSecondLevelSkill] = None,
         auto_compose_second_level_skill: Optional[AutoComposeSecondLevelSkill] = None,
+        list_skill_manifests: Optional[ListSkillManifests] = None,
+        llm_classifier: Optional[LLMClassifier] = None,
         second_level_root: Path | None = None,
     ) -> None:
         self.list_personal_assets = list_personal_assets or self._default_list_personal_assets
@@ -65,6 +77,8 @@ class NaturalLanguageRoutingService:
             auto_compose_second_level_skill
             or self._default_auto_compose_second_level_skill
         )
+        self.list_skill_manifests = list_skill_manifests or self._default_list_skill_manifests
+        self.llm_classifier = llm_classifier or self._default_llm_classifier
         self.second_level_root = second_level_root or SECOND_LEVEL_ROOT
 
     async def route(
@@ -87,13 +101,21 @@ class NaturalLanguageRoutingService:
                 recoverable=True,
             )
 
-        route_type, reason = self._classify(payload.user_input)
+        capability_context = self._capability_context(payload)
+        decision = await self._classify_with_assistance(payload, capability_context)
+        route_type = decision.route_type
+        reason = decision.reason
         explanation.append(
             self._step(
                 NaturalLanguageRouteStage.CLASSIFICATION,
                 NaturalLanguageRouteExplanationStatus.COMPLETED,
                 reason,
-                {"route_type": route_type.value},
+                {
+                    "route_type": route_type.value,
+                    "classifier_source": decision.classifier_source.value,
+                    "confidence": decision.confidence,
+                    "fallback_reason": decision.fallback_reason,
+                },
             )
         )
 
@@ -104,6 +126,8 @@ class NaturalLanguageRoutingService:
                 next_action=NaturalLanguageNextAction.CHAT_ONLY,
                 classification_reason=reason,
                 explanation=explanation,
+                classification=decision,
+                capability_context=capability_context,
             )
 
         if route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE:
@@ -114,6 +138,8 @@ class NaturalLanguageRoutingService:
                 classification_reason=reason,
                 first_level_query=payload.user_input,
                 explanation=explanation,
+                classification=decision,
+                capability_context=capability_context,
             )
 
         if route_type == NaturalLanguageRouteType.CLARIFICATION_REQUIRED:
@@ -126,6 +152,8 @@ class NaturalLanguageRoutingService:
                     "请补充你希望完成的具体目标、输入信息和期望输出。",
                 ],
                 explanation=explanation,
+                classification=decision,
+                capability_context=capability_context,
             )
 
         candidates = self._search_candidates(payload, explanation)
@@ -140,7 +168,38 @@ class NaturalLanguageRoutingService:
                 classification_reason=reason,
                 candidates=candidates[: payload.candidate_limit],
                 explanation=explanation,
+                classification=decision,
+                capability_context=capability_context,
             )
+
+        if (
+            decision.whether_existing_second_level_may_match
+            and decision.confidence >= 0.7
+            and payload.min_candidate_score > 0
+        ):
+            explanation.append(
+                self._step(
+                    NaturalLanguageRouteStage.LOCAL_DEFINITION_SEARCH,
+                    NaturalLanguageRouteExplanationStatus.COMPLETED,
+                    "LLM classifier indicated an existing second-level skill may match; retried local search with relaxed threshold.",
+                    {"previous_min_candidate_score": payload.min_candidate_score},
+                )
+            )
+            relaxed_payload = payload.model_copy(update={"min_candidate_score": 0.0})
+            relaxed_candidates = self._search_candidates(relaxed_payload, explanation)
+            if isinstance(relaxed_candidates, NaturalLanguageRouteFailure):
+                return relaxed_candidates
+            if relaxed_candidates:
+                return NaturalLanguageRouteResult(
+                    status=NaturalLanguageRouteStatus.CONFIRMATION_REQUIRED,
+                    route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+                    next_action=NaturalLanguageNextAction.CONFIRM_SECOND_LEVEL_CANDIDATE,
+                    classification_reason=reason,
+                    candidates=relaxed_candidates[: payload.candidate_limit],
+                    explanation=explanation,
+                    classification=decision,
+                    capability_context=capability_context,
+                )
 
         if not payload.allow_auto_compose_fallback:
             explanation.append(
@@ -159,9 +218,199 @@ class NaturalLanguageRoutingService:
                     "没有找到本地可复用能力。请确认是否要自动创建新的可复用能力。",
                 ],
                 explanation=explanation,
+                classification=decision,
+                capability_context=capability_context,
             )
 
-        return await self._fallback_auto_compose(payload, reason, explanation)
+        return await self._fallback_auto_compose(payload, reason, explanation, decision, capability_context)
+
+    async def _classify_with_assistance(
+        self,
+        payload: NaturalLanguageRouteRequest,
+        capability_context: NaturalLanguageCapabilityContext,
+    ) -> NaturalLanguageClassificationDecision:
+        deterministic_type, deterministic_reason = self._classify(payload.user_input)
+        fallback = NaturalLanguageClassificationDecision(
+            route_type=deterministic_type,
+            confidence=0.55,
+            reason=deterministic_reason,
+            candidate_need_summary=payload.user_input[:240],
+            suggested_required_inputs=["query"] if deterministic_type != NaturalLanguageRouteType.CHAT_ONLY else [],
+            whether_existing_second_level_may_match=bool(capability_context.second_level_definitions or capability_context.personal_space_assets),
+            whether_first_level_is_enough=deterministic_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            classifier_source=NaturalLanguageClassifierSource.DETERMINISTIC,
+        )
+        try:
+            raw = await self._maybe_await(self.llm_classifier(payload, capability_context))
+            decision = (
+                raw
+                if isinstance(raw, NaturalLanguageClassificationDecision)
+                else NaturalLanguageClassificationDecision.model_validate(raw)
+            )
+        except Exception as exc:
+            return fallback.model_copy(
+                update={
+                    "classifier_source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": f"llm_classifier_failed:{self._safe_error(exc)}",
+                }
+            )
+
+        if decision.confidence < 0.45:
+            return fallback.model_copy(
+                update={
+                    "classifier_source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": "llm_confidence_too_low",
+                }
+            )
+        if (
+            decision.route_type == NaturalLanguageRouteType.CHAT_ONLY
+            and deterministic_type in {
+                NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+                NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            }
+            and decision.confidence < 0.8
+        ):
+            return fallback.model_copy(
+                update={
+                    "classifier_source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": "llm_chat_decision_conflicted_with_task_signal",
+                }
+            )
+        if (
+            decision.route_type == NaturalLanguageRouteType.CLARIFICATION_REQUIRED
+            and deterministic_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+            and not decision.whether_first_level_is_enough
+            and not decision.suggested_required_inputs
+        ):
+            return fallback.model_copy(
+                update={
+                    "classifier_source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": "llm_clarified_existing_capability_gap_for_clear_reusable_task",
+                }
+            )
+        return decision.model_copy(update={"classifier_source": NaturalLanguageClassifierSource.LLM})
+
+    async def _default_llm_classifier(
+        self,
+        payload: NaturalLanguageRouteRequest,
+        capability_context: NaturalLanguageCapabilityContext,
+    ) -> NaturalLanguageClassificationDecision:
+        llm_config = config.llm.get("default")
+        if (
+            not llm_config
+            or not llm_config.model
+            or not llm_config.base_url
+            or (
+                not llm_config.api_key
+                and llm_config.api_type != "aws"
+                and not llm_config.base_url.startswith(("http://127.0.0.1", "http://localhost"))
+            )
+        ):
+            raise RuntimeError("LLM configuration is unavailable")
+
+        from modules.orchestration.runtime.llm_impl import LLM
+
+        prompt = {
+            "user_input": payload.user_input,
+            "capability_context": capability_context.model_dump(mode="json"),
+            "allowed_route_types": [item.value for item in NaturalLanguageRouteType],
+            "output_schema": {
+                "route_type": "chat_only | first_level_route | second_level_route | clarification_required",
+                "confidence": "0..1",
+                "reason": "short user-safe reason",
+                "candidate_need_summary": "short need summary",
+                "suggested_required_inputs": ["query"],
+                "whether_existing_second_level_may_match": False,
+                "whether_first_level_is_enough": False,
+            },
+        }
+        raw = await LLM().ask(
+            [
+                {
+                    "role": "user",
+                    "content": (
+                        "Classify this OpenUniflo natural-language request. "
+                        "Return exactly one JSON object matching output_schema. "
+                        "Do not execute skills, do not use memory/recommendation/learning, "
+                        "If the user clearly asks for a reusable, multi-step, repeated, or workflow-like task "
+                        "and no existing capability matches, choose second_level_route so the P2-5 fallback can create a candidate. "
+                        "Use clarification_required only when the user goal, inputs, or expected output are genuinely missing. "
+                        "and do not include markdown.\n"
+                        + json.dumps(prompt, ensure_ascii=False)
+                    ),
+                }
+            ],
+            stream=False,
+            temperature=0,
+        )
+        data = self._json_object(raw)
+        if not data:
+            raise ValueError("LLM classifier did not return a JSON object")
+        return NaturalLanguageClassificationDecision.model_validate(data)
+
+    def _capability_context(
+        self, payload: NaturalLanguageRouteRequest
+    ) -> NaturalLanguageCapabilityContext:
+        first_level: list[CapabilitySummary] = []
+        try:
+            for manifest in self.list_skill_manifests()[:20]:
+                capabilities = getattr(manifest, "capabilities", None)
+                first_level.append(
+                    CapabilitySummary(
+                        source="local_first_level_manifest",
+                        identifier=getattr(manifest, "skill_id", ""),
+                        name=getattr(manifest, "name", ""),
+                        description=getattr(manifest, "description", ""),
+                        tags=list(getattr(capabilities, "domains", []) or []),
+                        metadata={
+                            "platform": getattr(manifest, "platform", ""),
+                            "category": getattr(manifest, "category", ""),
+                        },
+                    )
+                )
+        except Exception:
+            first_level = []
+
+        second_level = [
+            CapabilitySummary(
+                source="local_second_level_definition",
+                identifier=definition.second_level_skill_id,
+                name=definition.name,
+                description=definition.description,
+                user_goal=definition.user_goal,
+                intent=definition.intent,
+                required_inputs=list(definition.input_contract.required),
+            )
+            for definition in list(self._iter_local_definitions())[:20]
+        ]
+
+        personal_assets: list[CapabilitySummary] = []
+        try:
+            listed = self.list_personal_assets(payload.user_id)
+            if not isinstance(listed, PersonalAssetFailure):
+                for asset in listed.items[:20]:
+                    personal_assets.append(
+                        CapabilitySummary(
+                            source="personal_space_asset",
+                            identifier=asset.asset_id,
+                            name=asset.display_name,
+                            description=asset.description,
+                            tags=asset.tags,
+                            metadata={
+                                "source_second_level_skill_id": asset.source_second_level_skill_id,
+                                "status": asset.status.value,
+                            },
+                        )
+                    )
+        except Exception:
+            personal_assets = []
+
+        return NaturalLanguageCapabilityContext(
+            first_level_skills=first_level,
+            second_level_definitions=second_level,
+            personal_space_assets=personal_assets,
+            pending_state_summary=payload.pending_state_summary,
+        )
 
     def _classify(self, text: str) -> tuple[NaturalLanguageRouteType, str]:
         normalized = text.strip().lower()
@@ -344,6 +593,8 @@ class NaturalLanguageRoutingService:
         payload: NaturalLanguageRouteRequest,
         reason: str,
         explanation: list[NaturalLanguageRouteExplanationStep],
+        decision: NaturalLanguageClassificationDecision | None = None,
+        capability_context: NaturalLanguageCapabilityContext | None = None,
     ) -> NaturalLanguageRouteResult | NaturalLanguageRouteFailure:
         request = SecondLevelAutoCompositionRequest(
             user_need=payload.user_input,
@@ -424,6 +675,8 @@ class NaturalLanguageRoutingService:
             candidates=[candidate],
             fallback_result=result,
             explanation=explanation,
+            classification=decision,
+            capability_context=capability_context,
         )
 
     def _iter_local_definitions(self) -> Iterable[SecondLevelSkillDefinition]:
@@ -543,6 +796,24 @@ class NaturalLanguageRoutingService:
         return value
 
     @staticmethod
+    def _json_object(raw: str) -> dict[str, Any]:
+        text = (raw or "").strip()
+        match = re.search(r"\{.*\}", text, flags=re.S)
+        if match:
+            text = match.group(0)
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @staticmethod
+    def _default_list_skill_manifests(**filters: Any) -> list[Any]:
+        from modules.skill_lifecycle.public_api import list_skill_manifests
+
+        return list_skill_manifests(**filters)
+
+    @staticmethod
     def _default_list_personal_assets(user_id: str) -> PersonalAssetListResult | PersonalAssetFailure:
         from modules.personal_space.public_api import list_second_level_skill_assets
 
@@ -601,4 +872,3 @@ class NaturalLanguageRoutingService:
 
 
 natural_language_routing_service = NaturalLanguageRoutingService()
-
