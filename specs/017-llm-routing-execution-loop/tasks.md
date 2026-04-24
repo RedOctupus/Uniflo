@@ -92,6 +92,17 @@
 
 ---
 
+## Phase 7: Bugfix Closeout - Explicit Confirmation and Stream Parity
+
+- [X] T031 Re-read P2-6B artifacts and confirm this is same-slice closeout on branch 017-llm-routing-execution-loop
+- [X] T032 Add explicit remote/dependency confirmation safety tests in tests/service/test_chat_natural_language_continuation.py
+- [X] T033 Require explicit confirm/reject before continuing remote or dependency acquisition in modules/orchestration/api/chat_service.py
+- [X] T034 Wire streaming /api/chat through the same P2-6B pending-state and assisted-route handler before old chat-agent streaming
+- [X] T035 Add streaming parity regression tests for pending remote safety, clarification continuation, and second-level candidate routing
+- [X] T036 Update docs/architecture/p2_6b_llm_routing_execution_loop.md and specs/017-llm-routing-execution-loop/quickstart.md with closeout behavior and validation evidence
+
+---
+
 ## Dependencies & Execution Order
 
 - Phase 1 before Phase 2.

@@ -19,6 +19,7 @@ from shared.schemas.natural_language_routing import (
 from shared.schemas.runtime_messages import AgentState
 from shared.schemas.second_level_skill import SecondLevelSkillExecutionResult
 from shared.schemas.skill_acquisition import (
+    PendingDependencyPlan,
     PendingRemoteCandidate,
     SkillAcquisitionResult,
     SkillAcquisitionStatus,
@@ -96,6 +97,21 @@ def _candidate_route(required_inputs=None) -> NaturalLanguageRouteResult:
         classification_reason="second-level",
         candidates=[candidate],
     )
+
+
+def _collect_stream_events(response):
+    async def collect():
+        events = []
+        async for chunk in response.body_iterator:
+            text = chunk.decode() if isinstance(chunk, bytes) else chunk
+            for block in text.split("\n\n"):
+                if block.startswith("data: "):
+                    import json
+
+                    events.append(json.loads(block[6:]))
+        return events
+
+    return asyncio.run(collect())
 
 
 def test_chat_only_still_uses_agent_path(tmp_path, monkeypatch):
@@ -245,6 +261,258 @@ def test_first_level_remote_pending_is_not_successful_execution(tmp_path, monkey
     assert result["status"] == "waiting_input"
     assert result["metadata"]["pending_state"] == "remote_confirmation"
     assert "execution" not in result["metadata"]
+
+
+def test_remote_pending_ambiguous_reply_does_not_confirm_or_clear_pending(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="远程能力",
+        )
+
+    async def fake_acquire(request):
+        calls.append(request)
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED,
+            source_type=SkillSourceType.SKILLSMP,
+            source_ref="remote/weather",
+            pending_remote_candidate=PendingRemoteCandidate(
+                source_type=SkillSourceType.SKILLSMP,
+                source_ref="remote/weather",
+                name="Remote Weather",
+            ),
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我获取远程天气能力"))
+    second = asyncio.run(runtime.run("这是什么风险", session_id=first["session_id"]))
+
+    assert len(calls) == 1
+    assert second["status"] == "waiting_input"
+    assert second["metadata"]["pending_state"] == "remote_confirmation"
+    assert second["metadata"]["confirmation_required"] is True
+    assert second["metadata"]["no_execution_until_confirmed"] is True
+    assert runtime._pending_state(first["session_id"])["state_type"] == "remote_confirmation"
+
+
+def test_remote_pending_explicit_confirm_and_reject_continue_safely(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_acquire(request):
+        calls.append(request)
+        if request.get("remote_confirmation") == "confirm":
+            return SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.LOCAL_HIT,
+                skill_id="remote_weather",
+            )
+        if request.get("remote_confirmation") == "reject":
+            return SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.FAILED,
+                failure="remote install rejected",
+            )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED,
+            source_type=SkillSourceType.SKILLSMP,
+            source_ref="remote/weather",
+            pending_remote_candidate=PendingRemoteCandidate(
+                source_type=SkillSourceType.SKILLSMP,
+                source_ref="remote/weather",
+                name="Remote Weather",
+            ),
+        )
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="远程能力",
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我获取远程天气能力"))
+    confirmed = asyncio.run(runtime.run("确认安装", session_id=first["session_id"]))
+
+    assert confirmed["status"] == "success"
+    assert calls[-1]["remote_confirmation"] == "confirm"
+
+    other = _runtime(tmp_path / "reject")
+    rejected_first = asyncio.run(other.run("帮我获取远程天气能力"))
+    rejected = asyncio.run(other.run("取消", session_id=rejected_first["session_id"]))
+
+    assert rejected["status"] == "failed"
+    assert calls[-1]["remote_confirmation"] == "reject"
+
+
+def test_dependency_pending_ambiguous_reply_does_not_confirm_or_clear_pending(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="依赖能力",
+        )
+
+    async def fake_acquire(request):
+        calls.append(request)
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED,
+            skill_id="weather_forecast",
+            pending_dependency_plan=PendingDependencyPlan(
+                plan_id="plan_1",
+                skill_id="weather_forecast",
+                dependencies=["requests"],
+            ),
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我验证依赖能力"))
+    second = asyncio.run(runtime.run("等等，为什么需要这个", session_id=first["session_id"]))
+
+    assert len(calls) == 1
+    assert second["status"] == "waiting_input"
+    assert second["metadata"]["pending_state"] == "dependency_confirmation"
+    assert second["metadata"]["confirmation_required"] is True
+    assert second["metadata"]["no_execution_until_confirmed"] is True
+    assert runtime._pending_state(first["session_id"])["state_type"] == "dependency_confirmation"
+
+
+def test_dependency_pending_explicit_confirm_and_reject_continue_safely(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_acquire(request):
+        calls.append(request)
+        if request.get("dependency_confirmation") == "confirm":
+            return SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.LOCAL_HIT,
+                skill_id="weather_forecast",
+            )
+        if request.get("dependency_confirmation") == "reject":
+            return SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.FAILED,
+                failure="dependency install rejected",
+            )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED,
+            skill_id="weather_forecast",
+            pending_dependency_plan=PendingDependencyPlan(
+                plan_id="plan_1",
+                skill_id="weather_forecast",
+                dependencies=["requests"],
+            ),
+        )
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="依赖能力",
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我验证依赖能力"))
+    confirmed = asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+
+    assert confirmed["status"] == "success"
+    assert calls[-1]["dependency_confirmation"] == "confirm"
+
+    other = _runtime(tmp_path / "reject_dependency")
+    rejected_first = asyncio.run(other.run("帮我验证依赖能力"))
+    rejected = asyncio.run(other.run("不要", session_id=rejected_first["session_id"]))
+
+    assert rejected["status"] == "failed"
+    assert calls[-1]["dependency_confirmation"] == "reject"
+
+
+def test_stream_uses_p2_6b_for_remote_pending_safety(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="远程能力",
+        )
+
+    async def fake_acquire(request):
+        calls.append(request)
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED,
+            source_type=SkillSourceType.SKILLSMP,
+            source_ref="remote/weather",
+            pending_remote_candidate=PendingRemoteCandidate(
+                source_type=SkillSourceType.SKILLSMP,
+                source_ref="remote/weather",
+                name="Remote Weather",
+            ),
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    runtime = _runtime(tmp_path)
+
+    first_events = _collect_stream_events(
+        asyncio.run(runtime.stream("帮我获取远程天气能力"))
+    )
+    session_id = first_events[-1]["session_id"]
+    second_events = _collect_stream_events(
+        asyncio.run(runtime.stream("这是什么", session_id=session_id))
+    )
+
+    assert [event["type"] for event in first_events] == ["start", "requires_input"]
+    assert second_events[-1]["type"] == "requires_input"
+    assert second_events[-1]["metadata"]["pending_state"] == "remote_confirmation"
+    assert len(calls) == 1
+
+
+def test_stream_uses_p2_6b_for_second_level_and_clarification(tmp_path, monkeypatch):
+    requests = []
+
+    async def fake_route(request):
+        requests.append(request)
+        if "帮我处理一下" in request["user_input"] and len(requests) == 1:
+            return NaturalLanguageRouteResult(
+                status=NaturalLanguageRouteStatus.CLARIFICATION_REQUIRED,
+                route_type=NaturalLanguageRouteType.CLARIFICATION_REQUIRED,
+                next_action=NaturalLanguageNextAction.CLARIFY,
+                clarification_questions=["请补充目标。"],
+            )
+        return _candidate_route()
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    runtime = _runtime(tmp_path)
+
+    first_events = _collect_stream_events(asyncio.run(runtime.stream("帮我处理一下")))
+    session_id = first_events[-1]["session_id"]
+    second_events = _collect_stream_events(
+        asyncio.run(runtime.stream("整理天气信息", session_id=session_id))
+    )
+
+    assert first_events[-1]["type"] == "requires_input"
+    assert first_events[-1]["metadata"]["pending_state"] == "clarification"
+    assert second_events[-1]["type"] == "requires_input"
+    assert second_events[-1]["metadata"]["pending_state"] == "candidate_confirmation"
+    assert requests[1]["pending_state_summary"]["state_type"] == "clarification"
 
 
 def test_clarification_continuation_reroutes_with_pending_context(tmp_path, monkeypatch):

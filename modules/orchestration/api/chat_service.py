@@ -255,36 +255,13 @@ class ChatAgentRuntime:
             except ValueError:
                 pass
         resolved_session_id = self._ensure_session(session_id)
-        pending = self._pending_state(resolved_session_id)
-        if pending:
-            return await self._handle_pending_interaction(
-                prompt,
-                resolved_session_id,
-                run_id=session_id,
-                pending=pending,
-            )
-        route_result = await route_natural_language_interaction(
-            {
-                "user_input": prompt,
-                "user_id": "default_user",
-                "source_run_id": session_id,
-                "pending_state_summary": {},
-            }
+        p2_6b_result = await self._handle_p2_6b_interaction(
+            prompt,
+            resolved_session_id,
+            run_id=session_id,
         )
-        if getattr(route_result, "route_type", None) != "chat_only":
-            self._store.append_chat_message(
-                resolved_session_id,
-                role="user",
-                content=prompt,
-                status="completed",
-            )
-            self.last_error = ""
-            return await self._handle_route_result(
-                prompt,
-                resolved_session_id,
-                session_id,
-                route_result,
-            )
+        if p2_6b_result is not None:
+            return p2_6b_result
         async with self._lock:
             async with self._prepare_agent(session_id) as (agent, resolved_session_id):
                 agent.update_memory("user", prompt)
@@ -470,6 +447,45 @@ class ChatAgentRuntime:
                     "timestamp": _utc_now(),
                 },
             }
+
+    async def _handle_p2_6b_interaction(
+        self,
+        prompt: str,
+        session_id: str,
+        *,
+        run_id: str,
+    ) -> Optional[dict[str, Any]]:
+        pending = self._pending_state(session_id)
+        if pending:
+            return await self._handle_pending_interaction(
+                prompt,
+                session_id,
+                run_id=run_id,
+                pending=pending,
+            )
+        route_result = await route_natural_language_interaction(
+            {
+                "user_input": prompt,
+                "user_id": "default_user",
+                "source_run_id": run_id,
+                "pending_state_summary": {},
+            }
+        )
+        if getattr(route_result, "route_type", None) == "chat_only":
+            return None
+        self._store.append_chat_message(
+            session_id,
+            role="user",
+            content=prompt,
+            status="completed",
+        )
+        self.last_error = ""
+        return await self._handle_route_result(
+            prompt,
+            session_id,
+            run_id,
+            route_result,
+        )
 
     async def _handle_route_result(
         self,
@@ -873,18 +889,39 @@ class ChatAgentRuntime:
         pending: dict[str, Any],
     ) -> dict[str, Any]:
         acquisition_request = dict(pending.get("acquisition_request") or {})
-        if pending.get("state_type") == NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value:
-            acquisition_request["remote_confirmation"] = (
-                SkillAcquisitionRemoteConfirmation.REJECT.value
-                if self._is_rejection(prompt)
-                else SkillAcquisitionRemoteConfirmation.CONFIRM.value
-            )
+        state_type = pending.get("state_type")
+        if state_type == NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value:
+            if self._is_rejection(prompt):
+                acquisition_request["remote_confirmation"] = (
+                    SkillAcquisitionRemoteConfirmation.REJECT.value
+                )
+            elif self._is_confirmation(prompt):
+                acquisition_request["remote_confirmation"] = (
+                    SkillAcquisitionRemoteConfirmation.CONFIRM.value
+                )
+            else:
+                return self._continue_waiting_for_explicit_acquisition_confirmation(
+                    session_id,
+                    run_id,
+                    pending,
+                    "远程能力安装需要明确确认。请回复确认/取消。",
+                )
         else:
-            acquisition_request["dependency_confirmation"] = (
-                SkillAcquisitionDependencyConfirmation.REJECT.value
-                if self._is_rejection(prompt)
-                else SkillAcquisitionDependencyConfirmation.CONFIRM.value
-            )
+            if self._is_rejection(prompt):
+                acquisition_request["dependency_confirmation"] = (
+                    SkillAcquisitionDependencyConfirmation.REJECT.value
+                )
+            elif self._is_confirmation(prompt):
+                acquisition_request["dependency_confirmation"] = (
+                    SkillAcquisitionDependencyConfirmation.CONFIRM.value
+                )
+            else:
+                return self._continue_waiting_for_explicit_acquisition_confirmation(
+                    session_id,
+                    run_id,
+                    pending,
+                    "依赖安装需要明确确认。请回复确认/取消。",
+                )
         result = await acquire_first_level_skill(acquisition_request)
         return await self._finish_acquisition_result(
             acquisition_request.get("query", prompt),
@@ -892,6 +929,35 @@ class ChatAgentRuntime:
             run_id,
             result,
             pending.get("metadata") or {},
+        )
+
+    def _continue_waiting_for_explicit_acquisition_confirmation(
+        self,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+        content: str,
+    ) -> dict[str, Any]:
+        state_type = pending.get("state_type") or ""
+        self._save_pending_state(session_id, pending)
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-6B-acquisition",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {
+                "pending_state": state_type,
+                "confirmation_required": True,
+                "no_execution_until_confirmed": True,
+            },
+            requires_input=True,
         )
 
     async def _finish_acquisition_result(
@@ -933,7 +999,12 @@ class ChatAgentRuntime:
                 "waiting_input",
                 session_id,
                 run_id,
-                {"acquisition": payload, "pending_state": "remote_confirmation"},
+                {
+                    "acquisition": payload,
+                    "pending_state": "remote_confirmation",
+                    "confirmation_required": True,
+                    "no_execution_until_confirmed": True,
+                },
                 requires_input=True,
             )
         if status == SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED:
@@ -965,7 +1036,12 @@ class ChatAgentRuntime:
                 "waiting_input",
                 session_id,
                 run_id,
-                {"acquisition": payload, "pending_state": "dependency_confirmation"},
+                {
+                    "acquisition": payload,
+                    "pending_state": "dependency_confirmation",
+                    "confirmation_required": True,
+                    "no_execution_until_confirmed": True,
+                },
                 requires_input=True,
             )
 
@@ -1099,6 +1175,35 @@ class ChatAgentRuntime:
                 pass
 
         async def event_stream() -> AsyncIterator[str]:
+            resolved_session_id = self._ensure_session(session_id)
+            start = {
+                "type": "start",
+                "content": f"Start processing: {prompt[:80]}",
+                "session_id": resolved_session_id,
+                "timestamp": _utc_now(),
+            }
+            yield f"data: {json.dumps(start, ensure_ascii=False)}\n\n"
+            try:
+                p2_6b_result = await self._handle_p2_6b_interaction(
+                    prompt,
+                    resolved_session_id,
+                    run_id=session_id,
+                )
+            except Exception as exc:
+                self.last_error = str(exc)
+                error_event = {
+                    "type": "error",
+                    "content": f"Processing failed: {str(exc)}",
+                    "step": 1,
+                    "session_id": resolved_session_id,
+                    "timestamp": _utc_now(),
+                }
+                yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+                return
+            if p2_6b_result is not None:
+                yield self._chat_result_to_sse(p2_6b_result)
+                return
+
             async with self._lock:
                 async with self._prepare_agent(session_id) as (
                     agent,
@@ -1114,13 +1219,6 @@ class ChatAgentRuntime:
                     step_count = 0
                     thinking_log: list[str] = []
                     execution_log: list[dict[str, Any]] = []
-                    start = {
-                        "type": "start",
-                        "content": f"Start processing: {prompt[:80]}",
-                        "session_id": resolved_session_id,
-                        "timestamp": _utc_now(),
-                    }
-                    yield f"data: {json.dumps(start, ensure_ascii=False)}\n\n"
 
                     agent.update_memory("user", prompt)
                     max_steps = getattr(agent, "max_steps", 20)
@@ -1369,6 +1467,25 @@ class ChatAgentRuntime:
                 "X-Accel-Buffering": "no",
             },
         )
+
+    @staticmethod
+    def _chat_result_to_sse(result: dict[str, Any]) -> str:
+        status = result.get("status")
+        event_type = "complete"
+        if result.get("requires_input") or status == "waiting_input":
+            event_type = "requires_input"
+        elif status in {"failed", "error"}:
+            event_type = "error"
+        event = {
+            "type": event_type,
+            "content": result.get("content", ""),
+            "step": result.get("metadata", {}).get("steps", 1),
+            "session_id": result.get("session_id"),
+            "run_id": result.get("run_id"),
+            "metadata": result.get("metadata", {}),
+            "timestamp": _utc_now(),
+        }
+        return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     @staticmethod
     def _extract_fallback_result(agent: UniFlo) -> Optional[str]:
