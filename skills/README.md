@@ -5,6 +5,7 @@
 当前策略：
 - `skills/default/`：仓库默认提供的内置 skill。当前只有 `meituan-travel`。
 - `skills/user/`：用户个人安装、导入或通过 Skill Factory 生成的 skill。
+- `skills/second_level/`：P2-3 本地二级 skill 定义。这里保存 `definition.json`，不是一级 skill bundle，也不是个人空间 asset。
 - `modules/data_ingest/skill_registry/registry.py` 默认把新建/导入的 skill 写入 `skills/user/`，并在查询时同时扫描 `skills/user/` 与 `skills/default/`。
 
 ## P2-1 Skill Creation Framework
@@ -71,3 +72,30 @@
 远程安装成功不等于直接可用。`P2-2` 的 usability gate 会检查外部命令依赖并执行最小 smoke verification。初始可确认安装的外部依赖 allowlist 只包含 `agent-browser`，安装前必须由用户确认；非 allowlist 依赖缺失或执行验证失败不会被伪装成 `remote_install`。
 
 本切片仍不包含二级 skill 组装、二级 skill 检索、资产化、Market/Scheduler 或 P3 自动编排能力。
+
+## P2-3 Second-level Skill Minimum Assembly / Execution
+
+`P2-3` 现在为二级 skill 建立最小正式对象闭环：
+
+1. 输入一个已存在 runnable 一级 skill id，或 P2-2 成功产出的 `SkillAcquisitionResult`
+2. 组装一个 `SecondLevelSkillDefinition`
+3. 保存到 `skills/second_level/<second_level_skill_id>/definition.json`
+4. 通过 `second_level_skill_execute` 或 public API 执行
+5. 执行时调用底层一级 skill
+6. 写入 execution run、result artifact 和 audit relation refs
+
+正式入口：
+
+- `modules/data_ingest/skill_registry/second_level_service.py`
+- `modules/data_ingest/public_api.py::assemble_second_level_skill`
+- `modules/data_ingest/public_api.py::execute_second_level_skill`
+- runtime tools: `second_level_skill_assemble`, `second_level_skill_execute`
+
+二级 skill 定义与其他对象边界如下：
+
+- 不是一级 skill：一级 skill 仍是 `SKILL.md` / `skill.json` / `manifest.json` bundle。
+- 不是普通 run：run 是一次执行记录，二级 skill 是可复用定义。
+- 不是 workflow record：P2-3 不做 pipeline 或自动编排。
+- 不是个人空间 asset：保存、列表、详情和复用管理属于后续最小资产化。
+
+本切片仍不包含完整二级 skill 检索、Market、Scheduler、多 skill pipeline、自动拆任务、memory、recommendation、feedback 或 learning。

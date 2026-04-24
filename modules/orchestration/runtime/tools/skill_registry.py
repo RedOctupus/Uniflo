@@ -4,7 +4,9 @@ from typing import Any, Dict, Optional
 
 from modules.data_ingest import (
     acquire_first_level_skill,
+    assemble_second_level_skill,
     create_skill,
+    execute_second_level_skill,
     list_skill_manifests,
 )
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
@@ -171,8 +173,101 @@ class SkillFirstLevelAcquireTool(BaseTool):
         return self.success_response(result.model_dump(mode="json"))
 
 
+class SecondLevelSkillAssembleTool(BaseTool):
+    name: str = "second_level_skill_assemble"
+    description: str = (
+        "Assemble exactly one runnable first-level skill into a local executable second-level skill definition."
+    )
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "description": {"type": "string"},
+            "user_goal": {"type": "string"},
+            "intent": {"type": "string"},
+            "first_level_skill_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "acquisition_result": {"type": "object"},
+            "input_contract": {"type": "object"},
+            "output_contract": {"type": "object"},
+            "created_by": {"type": "string"},
+            "source_run_id": {"type": "string"},
+        },
+        "required": ["name", "description", "user_goal"],
+    }
+
+    async def execute(
+        self,
+        name: str,
+        description: str,
+        user_goal: str,
+        intent: str = "",
+        first_level_skill_ids: Optional[list[str]] = None,
+        acquisition_result: Optional[Dict[str, Any]] = None,
+        input_contract: Optional[Dict[str, Any]] = None,
+        output_contract: Optional[Dict[str, Any]] = None,
+        created_by: str = "runtime_tool",
+        source_run_id: str = "",
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = await assemble_second_level_skill(
+            {
+                "name": name,
+                "description": description,
+                "user_goal": user_goal,
+                "intent": intent,
+                "first_level_skill_ids": first_level_skill_ids or [],
+                "acquisition_result": acquisition_result,
+                "input_contract": input_contract or {"required": ["query"]},
+                "output_contract": output_contract or {"schema": "DataResult@v1"},
+                "created_by": created_by,
+                "source_run_id": source_run_id or None,
+            }
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
+class SecondLevelSkillExecuteTool(BaseTool):
+    name: str = "second_level_skill_execute"
+    description: str = (
+        "Execute a local second-level skill by invoking its referenced first-level skill."
+    )
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "second_level_skill_id": {"type": "string"},
+            "inputs": {"type": "object"},
+            "user_id": {"type": "string"},
+            "source_run_id": {"type": "string"},
+        },
+        "required": ["second_level_skill_id", "inputs"],
+    }
+
+    async def execute(
+        self,
+        second_level_skill_id: str,
+        inputs: Dict[str, Any],
+        user_id: str = "",
+        source_run_id: str = "",
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = await execute_second_level_skill(
+            {
+                "second_level_skill_id": second_level_skill_id,
+                "inputs": inputs,
+                "user_id": user_id or None,
+                "source_run_id": source_run_id or None,
+            }
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
 __all__ = [
     "SkillFactoryCreateTool",
     "SkillFirstLevelAcquireTool",
     "SkillRegistryListTool",
+    "SecondLevelSkillAssembleTool",
+    "SecondLevelSkillExecuteTool",
 ]

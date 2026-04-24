@@ -22,6 +22,14 @@ if TYPE_CHECKING:
         SkillAcquisitionRequest,
         SkillAcquisitionResult,
     )
+    from shared.schemas.second_level_skill import (
+        SecondLevelSkillAssemblyRequest,
+        SecondLevelSkillAssemblyResult,
+        SecondLevelSkillDefinition,
+        SecondLevelSkillExecutionRequest,
+        SecondLevelSkillExecutionResult,
+        SecondLevelSkillFailure,
+    )
     from shared.schemas.data_result import DataResult
     from shared.schemas.skill_manifest import SkillManifest
 
@@ -99,6 +107,33 @@ async def acquire_first_level_skill(
     from modules.data_ingest.skill_registry import skill_acquisition_service
 
     return await skill_acquisition_service.acquire_first_level_skill(request)
+
+
+async def assemble_second_level_skill(
+    request: "SecondLevelSkillAssemblyRequest | dict[str, Any]",
+) -> "SecondLevelSkillAssemblyResult | SecondLevelSkillFailure":
+    """Recommended second-level minimum assembly entry."""
+    from modules.data_ingest.skill_registry import second_level_skill_service
+
+    return await second_level_skill_service.assemble(request)
+
+
+def load_second_level_skill(
+    second_level_skill_id: str,
+) -> "SecondLevelSkillDefinition":
+    """Load a local executable second-level skill definition."""
+    from modules.data_ingest.skill_registry import second_level_skill_service
+
+    return second_level_skill_service.load(second_level_skill_id)
+
+
+async def execute_second_level_skill(
+    request: "SecondLevelSkillExecutionRequest | dict[str, Any]",
+) -> "SecondLevelSkillExecutionResult | SecondLevelSkillFailure":
+    """Execute a local second-level skill through its minimum execution entry."""
+    from modules.data_ingest.skill_registry import second_level_skill_service
+
+    return await second_level_skill_service.execute(request)
 
 
 INTERNALS_NOT_RECOMMENDED = (

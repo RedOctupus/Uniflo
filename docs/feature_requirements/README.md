@@ -28,5 +28,5 @@
 当前三层优先级的事实边界应理解为：
 
 - `P1` 已完成并已在 `docs/architecture/p1_closeout_and_acceptance.md` 中正式收口。
-- `P2` 按顺序推进：通用 skill creation framework 与最小样例、一级 skill 检索与获取、二级 skill 最小组装/执行、二级 skill 检索与获取、最小资产化、Market / Scheduler 最小扩展。
+- `P2` 按顺序推进：通用 skill creation framework 与最小样例、一级 skill 检索与获取、二级 skill 最小组装/执行、最小资产化、Market / Scheduler 最小扩展、完整二级 skill 检索与获取闭环。
 - `P3` 再处理二级 skill 自动编排、长期运行、记忆、推荐与学习闭环。

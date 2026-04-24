@@ -21,7 +21,7 @@
 `007` 完成后，本目录中的优先级应按当前事实解释为：
 
 - `P1`：run-owned 主链已完成并已收口。
-- `P2`：先做通用 skill creation framework 与最小样例，再做一级 skill 检索与获取、二级 skill 最小组装/执行、二级 skill 检索与获取，然后才进入资产化与平台扩展。
+- `P2`：先做通用 skill creation framework 与最小样例，再做一级 skill 检索与获取、二级 skill 最小组装/执行；完整二级 skill 检索必须等待本地资产池和 Market 能力具备后再做，因此后续顺序为最小资产化、Market / Scheduler 最小扩展、完整二级 skill 检索与获取闭环。
 - `P3`：再进入二级 skill 自动编排、长期恢复策略、memory / feedback / recommendation / learning。
 
 ## 历史参考

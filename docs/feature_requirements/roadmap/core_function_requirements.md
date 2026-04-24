@@ -45,7 +45,7 @@ P1 不包含：
 | --- | --- | --- |
 | Run Mainline | `P1` 已完成 | 以 run 为主对象的 create/plan/approve/execute/checkpoint/recover 主链已经成立。 |
 | Skill Routing Baseline | `P1` 已完成 | 单 skill 自动选择、capability-driven routing、最小解释与审计已在运行时成立。 |
-| Skill Reuse And Supply | `P2` 主线 | 需要补齐 skill 创建底座、一级 skill 获取闭环、二级 skill 组装、二级 skill 检索与最小资产化。 |
+| Skill Reuse And Supply | `P2` 主线 | 需要补齐 skill 创建底座、一级 skill 获取闭环、二级 skill 组装、最小资产化、Market/Scheduler 基础与完整二级 skill 检索。 |
 | Platform Expansion | `P2` 后段 | Market / Scheduler 进入最小平台扩展，但不应先于 skill 复用闭环。 |
 | Orchestration And Intelligence | `P3` | 二级 skill 自动编排、更广恢复策略、memory、recommendation、learning。 |
 
@@ -70,15 +70,16 @@ P2 不应再被理解为“先资产化”或“先做大市场扩展”。当�
 3. **二级 Skill 最小组装 / 执行闭环**
    - 将已有一级 skill 组装为最小可执行的二级 skill
    - 建立最小输入输出契约、执行入口、source run / artifact / audit 关联
-4. **二级 Skill 检索与获取闭环**
+4. **最小资产化 / 个人空间**
+   - 只有当二级 skill 已具备明确可复用语义时，保存才有意义
+5. **Market / Scheduler 最小扩展**
+   - 作为 P2 后段平台扩展，而不是前段前置条件
+6. **完整二级 Skill 检索与获取闭环**
    - 用户需求先尝试直接命中二级 skill
    - 未命中时再回退到一级 skill 检索与获取闭环
    - 使用一级 skill 组装二级 skill 完成任务
    - 任务完成后再询问是否保存
-5. **最小资产化 / 个人空间**
-   - 只有当二级 skill 已具备明确可复用语义时，保存才有意义
-6. **Market / Scheduler 最小扩展**
-   - 作为 P2 后段平台扩展，而不是前段前置条件
+   - 该链路必须等待本地资产池和 Market 能力具备后再做，避免只做本地一半检索
 
 ## P3 的正确顺序
 
@@ -99,9 +100,9 @@ P3 在 P2 skill 对象稳定后，再进入更复杂的自动化与智能化：
 | Skill Creation Framework | skill creator / registry / validation 基础 | 最小创建样例入口 | skill creation contracts | framework + sample tests | `P2-1-complete` |
 | First-level Skill Retrieval And Acquisition | local/remote retrieval, install, create fallback | 检索/下载/创建解释入口 | retrieval / acquisition contracts | retrieval/acquisition tests | `P2-2-complete` |
 | Second-level Skill Minimum Assembly | second-level assembly / execution entry | 组装与执行交互面 | second-level assembly contracts | assembly/execution tests | `P2-3` |
-| Second-level Skill Retrieval | second-level retrieval / fallback to first-level chain | 需求先命中二级 skill 的交互面 | second-level retrieval contracts | second-level retrieval tests | `P2-4` |
-| Asset Lifecycle Minimum | personal space / save / list / detail | 个人空间与最小保存复用面 | asset minimum contracts | asset lifecycle tests | `P2-5` |
-| Market / Scheduler Minimum | market / scheduler minimal services | market / scheduler UI | market / scheduler contracts | market / scheduler tests | `P2-6` |
+| Asset Lifecycle Minimum | personal space / save / list / detail | 个人空间与最小保存复用面 | asset minimum contracts | asset lifecycle tests | `P2-4` |
+| Market / Scheduler Minimum | market / scheduler minimal services | market / scheduler UI | market / scheduler contracts | market / scheduler tests | `P2-5` |
+| Second-level Skill Retrieval | second-level retrieval / fallback to first-level chain | 需求先命中二级 skill 的交互面 | second-level retrieval contracts | second-level retrieval tests | `P2-6` |
 | Orchestration / Memory / Recommendation | orchestration / memory / learning | orchestration / recommendation UI | orchestration / memory contracts | orchestration / learning tests | `P3` |
 
 ## 当前开发判断
@@ -109,8 +110,8 @@ P3 在 P2 skill 对象稳定后，再进入更复杂的自动化与智能化：
 对当前仓库，最重要的事实边界是：
 
 - 不应再把未完成的 skill 平台化目标误算成 `P1` 未完成
-- `P2` 不应直接跳到资产化，也不应直接跳到二级 skill 自动编排
-- `P2` 应围绕“先 creation framework，再一级 retrieval/acquisition，再二级 assembly，再二级 retrieval，再 assetization”的闭环推进
+- `P2` 不应直接跳到二级 skill 自动编排，也不应做只有本地半链路的二级检索
+- `P2` 应围绕“先 creation framework，再一级 retrieval/acquisition，再二级 assembly，再 assetization，再 Market/Scheduler 基础，最后完整二级 retrieval/acquisition”的闭环推进
 - `P3` 才负责真正的自动编排与智能演化
 
 ## Follow-up 关系
