@@ -32,5 +32,5 @@ Do not commit `.env`, API keys, generated logs, or workspace artifacts. Start fr
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/017-llm-routing-execution-loop/plan.md`
+`specs/018-post-execution-review/plan.md`
 <!-- SPECKIT END -->

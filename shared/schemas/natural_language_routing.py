@@ -85,6 +85,8 @@ class NaturalLanguagePendingStateType(str, Enum):
     REMOTE_CONFIRMATION = "remote_confirmation"
     DEPENDENCY_CONFIRMATION = "dependency_confirmation"
     CLARIFICATION = "clarification"
+    POST_EXECUTION_REVIEW = "post_execution_review"
+    ADJUSTMENT_REQUEST = "adjustment_request"
 
 
 class CapabilitySummary(BaseModel):

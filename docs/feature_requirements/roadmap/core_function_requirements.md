@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，以及 LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环；后续优先完善执行后保存/调整闭环，再做触发执行。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，以及执行后保存/调整闭环；后续优先做触发执行。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -60,7 +60,7 @@ P1 不包含：
 | Skill Supply | `P2` 已完成基础 | 一级 skill creation / acquisition / remote verification 已形成可复用供给链。 |
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
-| Core Interaction | `P2` 已完成 P2-6A 主交互路由 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建已具备；参数确认执行和保存/调整闭环是下一阶段核心能力。 |
+| Core Interaction | `P2` 已完成 P2-6A/B/C 主交互路由、执行与保存/调整闭环 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、参数确认执行、执行后保存和不满意调整已具备；触发执行是下一阶段核心能力。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
 
@@ -144,7 +144,7 @@ P1 不包含：
 
 目标：执行完成后，系统能让用户通过自然语言决定是否保存、是否调整当前二级 skill。
 
-必须包含：
+`018` 已完成：
 
 - 对未保存的成功二级 skill，询问用户是否保存到 personal space。
 - 用户确认后复用 `P2-4` 保存能力。
@@ -282,7 +282,7 @@ P1 不包含：
 | Second-level Skill Minimum Assembly | `modules/skill_lifecycle` second-level service | 组装与执行交互面 | second-level assembly contracts | assembly/execution tests | `P2-3-complete` |
 | Personal Space Minimum | `modules/personal_space` save/list/detail/update/disable/delete/execute | 个人空间与最小保存复用面 | personal-space contracts | asset lifecycle tests | `P2-4-complete` |
 | Second-level Automatic Composition And Save | `modules/skill_lifecycle` 自动编排创建、验证、保存 service | 自动创建/保存交互面 | auto-composition + save contracts | auto-compose + save tests | `P2-5-complete` |
-| Natural-language Main Interaction Routing | chat/API/CLI routing + second-level retrieval + P2-5 fallback | 需求判断、候选确认 gate 已完成；参数追问、执行/保存/调整交互后续 | main interaction / retrieval / confirmation contracts | real natural-language mainline e2e | `P2-6A-complete; P2-6B/C-next` |
+| Natural-language Main Interaction Routing | chat/API/CLI routing + second-level retrieval + P2-5 fallback | 需求判断、候选确认 gate、参数追问、执行、执行后保存/调整已完成；触发执行后续 | main interaction / retrieval / confirmation / post-execution contracts | real natural-language mainline e2e | `P2-6A/B/C-complete; P2-7-next` |
 | Second-level Trigger Execution | trigger service / run bridge | 触发任务管理与历史 | trigger contracts | trigger execution e2e | `P2-7` |
 | Memory Baseline / Routing | memory extraction/store/retrieval/injection | memory 管理与解释 | memory contracts | memory retrieval/injection tests | `P3-1/2` |
 | Recommendation / Learning | recommendation/feedback/quality services | 推荐与反馈交互 | feedback/recommendation contracts | recommendation/learning eval | `P3-3/4` |
@@ -294,7 +294,7 @@ P1 不包含：
 
 - 不应再把未完成的 skill 平台化目标误算成 `P1` 未完成。
 - Market 已后置到 `P4`，因为它依赖用户登录、身份、权限和发布治理。
-- `P2` 后续应优先补 Uniflo 自然语言主交互剩余能力：参数补全、确认后执行、执行后保存/调整。
+- `P2` 后续应优先补 Uniflo 二级 skill 触发执行；自然语言主交互的参数补全、确认后执行、执行后保存/调整已完成最小闭环。
 - `P3` 才进入 memory、recommendation、learning 和更广恢复策略。
 - 本地二级 skill 检索应先基于 skill 自身 metadata，不应把 memory 作为前置依赖；Market 检索在 P4 前跳过。
 

@@ -6,6 +6,7 @@ from modules.orchestration.runtime.tools.skill_registry import (
     SecondLevelSkillAutoComposeCreateTool,
 )
 from modules.skill_lifecycle.skill_registry.auto_composition_service import (
+    SecondLevelAutoCompositionPlanner,
     SecondLevelAutoCompositionService,
 )
 from shared.schemas.personal_space import (
@@ -52,6 +53,31 @@ class FakePlanner:
         if self.exc:
             raise self.exc
         return self._plan
+
+
+def test_llm_plan_normalization_drops_inconsistent_execution_policy():
+    data = {
+        "name": "广州天气调整",
+        "user_goal": "整理广州天气并给出风险等级",
+        "first_level_needs": [
+            {"query": "weather forecast"},
+            {"query": "risk summary"},
+        ],
+        "execution_policy": {
+            "mode": "single_first_level_skill",
+            "expected_first_level_skill_count": "1",
+        },
+    }
+
+    normalized = SecondLevelAutoCompositionPlanner._normalize_llm_plan_data(data)
+    plan = SecondLevelCompositionPlan.model_validate(normalized)
+
+    assert "execution_policy" not in normalized
+    assert plan.execution_policy.expected_first_level_skill_count == 2
+    assert (
+        plan.execution_policy.mode
+        == SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS
+    )
 
 
 def make_plan(count: int = 1) -> SecondLevelCompositionPlan:

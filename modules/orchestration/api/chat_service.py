@@ -15,9 +15,11 @@ from modules.orchestration.agents.uniflo import UniFlo
 from modules.orchestration.run.engine import RunEngine
 from modules.skill_lifecycle.public_api import (
     acquire_first_level_skill,
+    auto_compose_second_level_skill,
     execute_second_level_skill,
     route_natural_language_interaction,
 )
+from modules.personal_space.public_api import save_second_level_skill_asset
 from shared.schemas.natural_language_routing import (
     NaturalLanguagePendingState,
     NaturalLanguagePendingStateType,
@@ -739,6 +741,11 @@ class ChatAgentRuntime:
                 combined, session_id, run_id, route_result
             )
 
+        if state_type == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value:
+            return await self._handle_post_execution_review(
+                prompt, session_id, run_id, pending
+            )
+
         self._clear_pending_state(session_id)
         content = "当前待处理状态无法继续，我已清除状态。请重新描述需求。"
         self._record_assistant_message(
@@ -830,18 +837,46 @@ class ChatAgentRuntime:
                 "source_run_id": run_id,
             }
         )
-        self._clear_pending_state(session_id)
         payload = self._dump_model(result)
         success = payload.get("status") != "failed"
+        execution_summary = payload.get("output_summary") or {
+            "status": payload.get("status", ""),
+            "error_code": payload.get("error_code", ""),
+            "message": payload.get("message", ""),
+            "details": payload.get("details", {}),
+        }
+        review_metadata = {
+            **(pending.get("metadata") or {}),
+            "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
+            "second_level_skill_id": candidate.get("second_level_skill_id"),
+            "candidate_source": candidate.get("source", ""),
+            "source_run_id": run_id,
+            "execution_run_id": payload.get("run_id"),
+            "execution_status": payload.get("status", "completed" if success else "failed"),
+            "execution_summary": execution_summary,
+            "execution": payload,
+            "auto_composition": candidate.get("auto_composition") or {},
+        }
+        review_pending = dict(pending)
+        review_pending.update(
+            {
+                "state_type": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
+                "collected_inputs": inputs,
+                "missing_inputs": [],
+                "metadata": review_metadata,
+            }
+        )
+        self._save_pending_state(session_id, review_pending)
         content = (
             "已执行二级能力，结果摘要："
             if success
             else "二级能力执行失败："
-        ) + json.dumps(payload.get("output_summary") or payload, ensure_ascii=False)
+        ) + json.dumps(execution_summary, ensure_ascii=False)
+        content += "\n是否保存这个可复用能力到个人空间？如果不满意，也可以直接说明希望如何调整；如果不需要保存，可以回复“结束”或“不保存”。"
         self._record_assistant_message(
             session_id,
             content=content,
-            status="completed" if success else "failed",
+            status="waiting_input",
             step_count=1,
             agent_name="P2-6B-executor",
             execution=[
@@ -852,13 +887,253 @@ class ChatAgentRuntime:
                 }
             ],
         )
-        self._mark_session_active(session_id, agent_name="P2-6B-executor", step_count=1)
         return self._chat_return(
             content,
-            "success" if success else "failed",
+            "waiting_input",
             session_id,
             run_id,
-            {"execution": payload},
+            {
+                "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
+                "execution": payload,
+            },
+            requires_input=True,
+        )
+
+    async def _handle_post_execution_review(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+    ) -> dict[str, Any]:
+        if self._is_adjustment_intent(prompt):
+            return await self._start_post_execution_adjustment(
+                prompt, session_id, run_id, pending
+            )
+        if self._is_end_review_intent(prompt) or self._is_rejection(prompt):
+            self._clear_pending_state(session_id)
+            content = "好的，本次执行结果不会保存为个人空间能力。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="completed",
+                step_count=1,
+                agent_name="P2-6C-review",
+            )
+            return self._chat_return(
+                content,
+                "success",
+                session_id,
+                run_id,
+                {"pending_state": "post_execution_review_cleared"},
+            )
+        if self._is_save_intent(prompt):
+            return await self._save_post_execution_asset(session_id, run_id, pending)
+
+        content = "请回复“保存”将这个能力加入个人空间，或说明希望如何调整；如果不需要保存，可以回复“结束”。"
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-6C-review",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {"pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value},
+            requires_input=True,
+        )
+
+    async def _save_post_execution_asset(
+        self, session_id: str, run_id: str, pending: dict[str, Any]
+    ) -> dict[str, Any]:
+        candidate = pending.get("candidate") or {}
+        metadata = pending.get("metadata") or {}
+        request = {
+            "user_id": "default_user",
+            "source_second_level_skill_id": candidate.get("second_level_skill_id")
+            or metadata.get("second_level_skill_id"),
+            "display_name": self._candidate_display_name(candidate),
+            "description": self._candidate_description(candidate),
+            "tags": self._candidate_tags(candidate),
+            "source_run_id": metadata.get("source_run_id") or run_id,
+            "assembly_run_id": self._candidate_assembly_run_id(candidate),
+        }
+        result = save_second_level_skill_asset(request)
+        payload = self._dump_model(result)
+        if payload.get("status") == "failed":
+            content = "保存到个人空间失败：" + json.dumps(payload, ensure_ascii=False)
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="failed",
+                step_count=1,
+                agent_name="P2-6C-review",
+            )
+            return self._chat_return(
+                content,
+                "failed",
+                session_id,
+                run_id,
+                {"save_failure": payload},
+            )
+
+        self._clear_pending_state(session_id)
+        asset = payload.get("asset") or {}
+        content = (
+            "已保存到个人空间："
+            + (asset.get("display_name") or request["display_name"])
+            + f"（asset_id: {asset.get('asset_id', '')}）。"
+        )
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="completed",
+            step_count=1,
+            agent_name="P2-6C-review",
+        )
+        return self._chat_return(
+            content,
+            "success",
+            session_id,
+            run_id,
+            {"personal_asset": asset},
+        )
+
+    async def _start_post_execution_adjustment(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+    ) -> dict[str, Any]:
+        candidate = pending.get("candidate") or {}
+        metadata = pending.get("metadata") or {}
+        original = pending.get("original_user_input") or ""
+        inputs = pending.get("collected_inputs") or {}
+        execution_summary = metadata.get("execution_summary") or {}
+        validation_inputs = self._adjustment_validation_inputs(
+            original, prompt, inputs
+        )
+        user_need = "\n".join(
+            [
+                f"原始需求：{original}",
+                f"原候选能力：{self._candidate_display_name(candidate)}",
+                "已确认输入：" + json.dumps(inputs, ensure_ascii=False),
+                "上次执行摘要：" + json.dumps(execution_summary, ensure_ascii=False),
+                f"用户调整要求：{prompt.strip()}",
+            ]
+        )
+        request = {
+            "user_need": user_need,
+            "user_id": "default_user",
+            "validation_inputs": validation_inputs,
+            "auto_save": False,
+            "allow_local_search": True,
+            "allow_remote_search": False,
+            "allow_create_fallback": True,
+            "max_first_level_skills": 1,
+            "source_run_id": run_id,
+        }
+        result = await auto_compose_second_level_skill(request)
+        payload = self._dump_model(result)
+        if payload.get("status") == "failed":
+            content = "调整候选生成失败：" + json.dumps(payload, ensure_ascii=False)
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="failed",
+                step_count=1,
+                agent_name="P2-6C-adjustment",
+            )
+            return self._chat_return(
+                content,
+                "failed",
+                session_id,
+                run_id,
+                {"adjustment_failure": payload},
+            )
+
+        definition = payload.get("definition") or {}
+        plan = payload.get("plan") or {}
+        required_inputs = (
+            definition.get("input_contract", {}).get("required")
+            if isinstance(definition.get("input_contract"), dict)
+            else []
+        ) or ["query"]
+        adjusted_candidate = {
+            "candidate_id": definition.get("second_level_skill_id", ""),
+            "source": "auto_composed",
+            "score": 1.0,
+            "match_reasons": ["Generated from post-execution adjustment request."],
+            "why_suitable": plan.get("rationale")
+            or "已根据你的调整要求生成新的候选能力。",
+            "required_inputs": required_inputs,
+            "capability_summary": {
+                "name": definition.get("name") or "调整后的候选能力",
+                "description": definition.get("description", ""),
+            },
+            "input_output_summary": {},
+            "second_level_skill_id": definition.get("second_level_skill_id", ""),
+            "definition": definition,
+            "auto_composition": payload,
+            "adjustment_note": prompt.strip(),
+            "confirmation": {
+                "status": "pending_confirmation",
+                "reason": "Adjusted candidate requires user confirmation before execution.",
+                "required_inputs": required_inputs,
+                "next_phase": "P2-6B",
+            },
+        }
+        next_pending = NaturalLanguagePendingState(
+            state_type=NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION,
+            original_user_input=original,
+            route_result={
+                "status": "confirmation_required",
+                "route_type": "second_level_route",
+                "next_action": "confirm_second_level_candidate",
+            },
+            candidate=adjusted_candidate,
+            collected_inputs={
+                key: value
+                for key, value in validation_inputs.items()
+                if key in required_inputs
+            },
+            missing_inputs=list(required_inputs),
+            metadata={
+                "pending_state": "candidate_confirmation",
+                "adjustment_from": metadata.get("second_level_skill_id")
+                or candidate.get("second_level_skill_id"),
+                "adjustment_note": prompt.strip(),
+                "adjustment_context": user_need,
+            },
+        )
+        self._save_pending_state(session_id, next_pending)
+        content = (
+            "我已根据你的调整要求生成新的候选能力："
+            + (definition.get("name") or adjusted_candidate["candidate_id"])
+            + "。请确认是否使用这个调整后的候选。"
+        )
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-6C-adjustment",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {
+                "pending_state": "candidate_confirmation",
+                "adjustment_candidate": adjusted_candidate,
+            },
+            requires_input=True,
         )
 
     async def _start_first_level_acquisition(
@@ -1097,6 +1372,131 @@ class ChatAgentRuntime:
             term in normalized
             for term in ["取消", "不要", "拒绝", "不确认", "no", "cancel", "reject", "stop"]
         )
+
+    @staticmethod
+    def _is_save_intent(text: str) -> bool:
+        normalized = text.strip().lower()
+        if any(term in normalized for term in ["不保存", "别保存", "don't save", "do not save"]):
+            return False
+        return any(
+            term in normalized
+            for term in [
+                "保存",
+                "加入我的空间",
+                "加到我的空间",
+                "以后复用",
+                "以后用",
+                "save it",
+                "save",
+                "reuse",
+            ]
+        )
+
+    @staticmethod
+    def _is_end_review_intent(text: str) -> bool:
+        normalized = text.strip().lower()
+        return any(
+            term in normalized
+            for term in [
+                "不保存",
+                "不用保存",
+                "别保存",
+                "结束",
+                "不用了",
+                "就这样",
+                "no save",
+                "don't save",
+                "do not save",
+                "finish",
+                "done",
+            ]
+        )
+
+    @staticmethod
+    def _is_adjustment_intent(text: str) -> bool:
+        normalized = text.strip().lower()
+        return any(
+            term in normalized
+            for term in [
+                "不满意",
+                "调整",
+                "改成",
+                "修改",
+                "重试",
+                "再试",
+                "结果不对",
+                "需要增加",
+                "加上",
+                "不对",
+                "adjust",
+                "change",
+                "revise",
+                "retry",
+                "not satisfied",
+                "wrong",
+            ]
+        )
+
+    @staticmethod
+    def _candidate_display_name(candidate: dict[str, Any]) -> str:
+        summary = candidate.get("capability_summary") or {}
+        definition = candidate.get("definition") or {}
+        return (
+            summary.get("name")
+            or definition.get("name")
+            or candidate.get("candidate_id")
+            or candidate.get("second_level_skill_id")
+            or "可复用二级能力"
+        )
+
+    @staticmethod
+    def _candidate_description(candidate: dict[str, Any]) -> str:
+        summary = candidate.get("capability_summary") or {}
+        definition = candidate.get("definition") or {}
+        return (
+            summary.get("description")
+            or candidate.get("why_suitable")
+            or definition.get("description")
+            or definition.get("user_goal")
+            or ""
+        )
+
+    @staticmethod
+    def _candidate_tags(candidate: dict[str, Any]) -> list[str]:
+        tags: list[str] = []
+        source = candidate.get("source")
+        if source:
+            tags.append(str(source))
+        definition = candidate.get("definition") or {}
+        intent = definition.get("intent")
+        if intent:
+            tags.append(str(intent))
+        return tags[:8]
+
+    @staticmethod
+    def _candidate_assembly_run_id(candidate: dict[str, Any]) -> str | None:
+        auto = candidate.get("auto_composition") or {}
+        validation = auto.get("validation") or {}
+        return validation.get("run_id")
+
+    @staticmethod
+    def _adjustment_validation_inputs(
+        original: str, adjustment: str, inputs: dict[str, Any]
+    ) -> dict[str, Any]:
+        text = f"{original} {adjustment}".strip()
+        values = dict(inputs)
+        values.setdefault("query", text or original or adjustment)
+        if "city" not in values:
+            for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
+                if city in text:
+                    values["city"] = city
+                    break
+        if "date_range" not in values:
+            if any(term in text for term in ["每周", "一周", "未来一周", "7天", "七天"]):
+                values["date_range"] = "weekly"
+            elif any(term in text for term in ["每天", "每日", "明天"]):
+                values["date_range"] = "daily"
+        return values
 
     @staticmethod
     def _candidate_prompt(route_result: NaturalLanguageRouteResult) -> str:

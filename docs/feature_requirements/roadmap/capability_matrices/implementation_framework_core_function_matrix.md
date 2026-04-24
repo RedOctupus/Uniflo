@@ -31,7 +31,7 @@
 | Orchestration | Second-level Automatic Composition And Save | 从自然语言需求自动拆解、选择/获取一级 skill、生成二级 skill definition、验证并保存 | `P2-Core Automation` | 让 Uniflo 核心能力从“手动显式 refs”升级为“自动创建可复用二级 skill” | `已完成` | `015` 已提供 auto-composition contract、LLM planner bridge、P2-2 acquisition reuse、P2-3 validation、P2-4 save decision/result 和解释链 | 后续不在此切片扩展触发、本地二级检索、memory 或 Market |
 | Main Interaction | Natural-language Routing And Local Retrieval | 判断纯聊天/一级 skill/二级 skill/澄清；本地二级 skill / personal asset 检索；未命中回退 P2-5 | `P2-Core Interaction` | 用户只描述需求，不需要理解 skill 专业术语 | `已完成` | `016` 已提供 main interaction router、metadata search、候选解释、confirmation gate 和 miss-to-P2-5 choreography | 参数补全、确认执行和执行后保存/调整留给 P2-6B/C |
 | Main Interaction | Parameter Confirmation And Execution | LLM/检索辅助分类；根据 input contract 抽取/追问参数，用户确认后执行二级 skill | `P2-Core Interaction` | 把命中或新建的二级 skill 变成自然语言可执行体验 | `已完成` | `017` 已提供 schema-validated assisted classifier、deterministic fallback、pending state、候选确认、补参、参数确认、P2-3 执行和 P2-2 first-level acquisition 接线 | 执行后保存/调整留给 P2-6C |
-| Main Interaction | Save Or Adjust After Execution | 执行后询问保存；不满意时自然语言调整二级 skill 并重新验证 | `P2-Core Interaction` | 让可复用二级 skill 在用户满意后沉淀 | `未开始` | P2-4 save 和 P2-5 creation 可复用 | 缺调整 contract、版本/来源说明、重新验证流程 |
+| Main Interaction | Save Or Adjust After Execution | 执行后询问保存；不满意时自然语言调整二级 skill 并重新验证 | `P2-Core Interaction` | 让可复用二级 skill 在用户满意后沉淀 | `已完成` | `018` 已提供 post-execution review pending state、personal-space save、no-save/end、P2-5 adjustment candidate 和 streaming parity | 复杂版本管理、diff UI、自动学习不在 P2-6C |
 | Triggering | Second-level Trigger Execution | 对已保存二级 skill 建立最小定时或条件触发任务 | `P2-Core Automation` | 让可复用二级 skill 能在用户指定时间或条件下运行 | `未开始` | P2-3 execution 和 P2-4 personal space 可作为执行目标 | 缺 trigger contract、最小运行历史、失败状态和控制面 |
 | Intelligence | Memory Baseline / Routing | conversation memory、global cross-conversation memory、抽取、检索、注入、路由 | `P3-Intelligence` | 让系统跨对话复用历史需求、参数、事实和成功经验 | `未开始` | 当前仅有文档目标 | 缺 memory schema、store、治理、注入边界 |
 | Intelligence | Recommendation / Learning | 推荐、反馈、排序调整、质量趋势 | `P3-Intelligence` | 长期智能化与经验积累 | `未开始` | 当前仅有文档目标 | 缺评估、反馈治理和行为边界 |
@@ -46,7 +46,8 @@
 4. `P2-4A` 已完成 skill lifecycle 模块边界调整，`P2-4` 已完成个人空间最小资产化。
 5. `P2-5` 已完成二级 skill 自动编排创建保存，让 Uniflo 核心能力从“可手动组装”走向“可自动生成复用对象”。
 6. `P2-6A` 已完成自然语言主交互路由、本地二级 skill 检索、命中确认 gate 和未命中回退 P2-5；本地检索先基于二级 skill 自身 metadata，不以 memory 为前置。
-7. `P2-6B` 已完成 LLM/检索辅助分类、参数补全、确认执行和 first-level acquisition 接线；下一步 `P2-6C` 做执行后保存/调整。
-8. `P2-7` 再做二级 skill 触发执行，复用 P2-4/P2-5/P2-6 中保存和确认过的二级 skill 对象。
+7. `P2-6B` 已完成 LLM/检索辅助分类、参数补全、确认执行和 first-level acquisition 接线。
+8. `P2-6C` 已完成执行后保存/调整闭环。
+9. `P2-7` 再做二级 skill 触发执行，复用 P2-4/P2-5/P2-6 中保存和确认过的二级 skill 对象。
 8. `P3` 才进入 memory、recommendation、learning 和更广 recovery。
 9. `P4` 最后进入 identity 和 Market，避免在登录、权限、发布治理未完成前提前建设市场主线。

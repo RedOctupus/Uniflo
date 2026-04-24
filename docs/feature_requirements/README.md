@@ -28,6 +28,6 @@
 当前三层优先级的事实边界应理解为：
 
 - `P1` 已完成并已在 `docs/architecture/p1_closeout_and_acceptance.md` 中正式收口。
-- `P2` 已完成基础 skill 供给、二级 skill 最小组装/执行、个人空间最小资产化、二级 skill 自动编排创建保存、自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，以及 P2-6B 的 LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环；后续优先推进执行后保存/调整，再推进二级 skill 触发执行。
+- `P2` 已完成基础 skill 供给、二级 skill 最小组装/执行、个人空间最小资产化、二级 skill 自动编排创建保存、自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，P2-6B 的 LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，以及 P2-6C 的执行后保存/调整闭环；后续优先推进二级 skill 触发执行。
 - `P3` 再处理 memory baseline、memory routing、recommendation、learning 和更广 checkpoint/recovery lifecycle。
 - `P4` 最后处理用户登录、身份、权限、Market 发布/安装/治理和远程分发。

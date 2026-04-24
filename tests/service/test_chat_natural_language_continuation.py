@@ -10,14 +10,37 @@ from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.natural_language_routing import (
     NaturalLanguageNextAction,
+    NaturalLanguagePendingStateType,
     NaturalLanguageRouteResult,
     NaturalLanguageRouteStatus,
     NaturalLanguageRouteType,
     SecondLevelCandidateSource,
     SecondLevelRouteCandidate,
 )
+from shared.schemas.personal_space import (
+    PersonalAssetFailure,
+    PersonalAssetFailureStage,
+    PersonalAssetResult,
+    PersonalAssetStatus,
+    PersonalSpaceSecondLevelSkillAsset,
+)
 from shared.schemas.runtime_messages import AgentState
-from shared.schemas.second_level_skill import SecondLevelSkillExecutionResult
+from shared.schemas.second_level_auto_composition import (
+    SecondLevelAutoCompositionFailure,
+    SecondLevelAutoCompositionFailureStage,
+    SecondLevelAutoCompositionResult,
+    SecondLevelAutoCompositionStatus,
+    SecondLevelCompositionPlan,
+)
+from shared.schemas.second_level_skill import (
+    SecondLevelExecutionPolicy,
+    SecondLevelExecutionPolicyMode,
+    SecondLevelFailureStage,
+    SecondLevelFirstLevelSkillRef,
+    SecondLevelSkillDefinition,
+    SecondLevelSkillExecutionResult,
+    SecondLevelSkillFailure,
+)
 from shared.schemas.skill_acquisition import (
     PendingDependencyPlan,
     PendingRemoteCandidate,
@@ -99,6 +122,81 @@ def _candidate_route(required_inputs=None) -> NaturalLanguageRouteResult:
     )
 
 
+def _definition(second_level_skill_id: str = "sls_adjusted") -> SecondLevelSkillDefinition:
+    return SecondLevelSkillDefinition(
+        second_level_skill_id=second_level_skill_id,
+        name="调整后的天气能力",
+        description="根据用户反馈调整后的天气处理能力。",
+        user_goal="按用户调整要求处理天气信息",
+        intent="weather_adjusted",
+        first_level_skill_refs=[
+            SecondLevelFirstLevelSkillRef(
+                skill_id="weather_forecast",
+                name="Weather Forecast",
+                platform="weather",
+                category="forecast",
+                source_type="local_factory",
+            )
+        ],
+        execution_policy=SecondLevelExecutionPolicy(
+            mode=SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL,
+            expected_first_level_skill_count=1,
+        ),
+    )
+
+
+def _auto_compose_result(second_level_skill_id: str = "sls_adjusted") -> SecondLevelAutoCompositionResult:
+    definition = _definition(second_level_skill_id)
+    return SecondLevelAutoCompositionResult(
+        status=SecondLevelAutoCompositionStatus.VALIDATED_NOT_SAVED,
+        plan=SecondLevelCompositionPlan(
+            name=definition.name,
+            description=definition.description,
+            user_goal=definition.user_goal,
+            intent=definition.intent,
+            rationale="用户要求调整执行方式。",
+            first_level_needs=[{"query": "weather adjustment"}],
+            execution_policy=definition.execution_policy,
+        ),
+        acquisition_results=[
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.LOCAL_HIT,
+                skill_id="weather_forecast",
+                manifest=SkillManifest(
+                    skill_id="weather_forecast",
+                    name="Weather Forecast",
+                    platform="weather",
+                    category="forecast",
+                    created_at="2026-04-25T00:00:00Z",
+                    updated_at="2026-04-25T00:00:00Z",
+                ),
+            )
+        ],
+        definition=definition,
+        validation=SecondLevelSkillExecutionResult(
+            second_level_skill_id=definition.second_level_skill_id,
+            run_id="run_adjusted_validation",
+        ),
+        save_decision={
+            "status": "not_requested",
+            "should_save": False,
+            "reason": "adjustment candidate",
+        },
+    )
+
+
+def _asset(asset_id: str = "psa_saved") -> PersonalSpaceSecondLevelSkillAsset:
+    return PersonalSpaceSecondLevelSkillAsset(
+        asset_id=asset_id,
+        user_id="default_user",
+        display_name="天气判断",
+        description="适合复用天气判断能力。",
+        tags=["local_second_level_definition"],
+        status=PersonalAssetStatus.ACTIVE,
+        source_second_level_skill_id="sls_weather",
+    )
+
+
 def _collect_stream_events(response):
     async def collect():
         events = []
@@ -162,9 +260,14 @@ def test_second_level_candidate_confirmation_missing_input_and_execution(tmp_pat
     assert third["metadata"]["pending_state"] == "parameter_confirmation"
 
     final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
-    assert final["status"] == "success"
+    assert final["status"] == "waiting_input"
+    assert final["requires_input"] is True
+    assert final["metadata"]["pending_state"] == "post_execution_review"
     assert calls[0]["second_level_skill_id"] == "sls_weather"
     assert calls[0]["inputs"]["destination"] == "上海"
+    pending = runtime._pending_state(first["session_id"])
+    assert pending["state_type"] == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value
+    assert pending["metadata"]["second_level_skill_id"] == "sls_weather"
 
 
 def test_p2_5_fallback_candidate_uses_same_confirmation_loop(tmp_path, monkeypatch):
@@ -189,7 +292,229 @@ def test_p2_5_fallback_candidate_uses_same_confirmation_loop(tmp_path, monkeypat
     final = asyncio.run(runtime.run("确认", session_id=first["session_id"]))
 
     assert second["metadata"]["pending_state"] == "parameter_confirmation"
+    assert final["metadata"]["pending_state"] == "post_execution_review"
     assert final["metadata"]["execution"]["second_level_skill_id"] == "sls_weather"
+
+
+def _install_executing_second_level(monkeypatch, execute_result=None):
+    calls = []
+
+    async def fake_route(_request):
+        return _candidate_route()
+
+    async def fake_execute(request):
+        calls.append(request)
+        if execute_result is not None:
+            return execute_result
+        return SecondLevelSkillExecutionResult(
+            second_level_skill_id=request["second_level_skill_id"],
+            run_id="run_exec",
+            output_summary={"ok": True},
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "execute_second_level_skill", fake_execute)
+    return calls
+
+
+def _reach_post_execution_review(runtime: ChatAgentRuntime):
+    first = asyncio.run(runtime.run("帮我安排周末天气判断"))
+    asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+    final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
+    return first, final
+
+
+def test_structured_execution_failure_enters_post_execution_review(tmp_path, monkeypatch):
+    _install_executing_second_level(
+        monkeypatch,
+        SecondLevelSkillFailure(
+            stage=SecondLevelFailureStage.EXECUTION_FAILED,
+            error_code="EXEC_FAILED",
+            message="execution failed",
+            details={"reason": "bad provider"},
+            recoverable=True,
+            run_id="run_failed",
+        ),
+    )
+    runtime = _runtime(tmp_path)
+
+    first, final = _reach_post_execution_review(runtime)
+
+    assert final["status"] == "waiting_input"
+    assert final["metadata"]["pending_state"] == "post_execution_review"
+    pending = runtime._pending_state(first["session_id"])
+    assert pending["metadata"]["execution_status"] == "failed"
+    assert pending["metadata"]["execution_summary"]["error_code"] == "EXEC_FAILED"
+
+
+def test_post_execution_save_calls_personal_space_and_clears_pending(tmp_path, monkeypatch):
+    _install_executing_second_level(monkeypatch)
+    save_calls = []
+
+    def fake_save(request):
+        save_calls.append(request)
+        return PersonalAssetResult(asset=_asset())
+
+    monkeypatch.setattr(chat_module, "save_second_level_skill_asset", fake_save)
+    runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+
+    saved = asyncio.run(runtime.run("保存，以后复用", session_id=first["session_id"]))
+
+    assert saved["status"] == "success"
+    assert saved["metadata"]["personal_asset"]["asset_id"] == "psa_saved"
+    assert save_calls[0]["source_second_level_skill_id"] == "sls_weather"
+    assert save_calls[0]["user_id"] == "default_user"
+    assert runtime._pending_state(first["session_id"]) == {}
+
+
+def test_post_execution_save_failure_is_structured(tmp_path, monkeypatch):
+    _install_executing_second_level(monkeypatch)
+
+    def fake_save(_request):
+        return PersonalAssetFailure(
+            stage=PersonalAssetFailureStage.SECOND_LEVEL_VALIDATION_FAILED,
+            error_code="SECOND_LEVEL_SKILL_NOT_REUSABLE",
+            message="not reusable",
+            details={"status": "disabled"},
+            recoverable=True,
+        )
+
+    monkeypatch.setattr(chat_module, "save_second_level_skill_asset", fake_save)
+    runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+
+    saved = asyncio.run(runtime.run("save it", session_id=first["session_id"]))
+
+    assert saved["status"] == "failed"
+    assert saved["metadata"]["save_failure"]["error_code"] == "SECOND_LEVEL_SKILL_NOT_REUSABLE"
+    assert runtime._pending_state(first["session_id"])["state_type"] == "post_execution_review"
+
+
+def test_post_execution_no_save_clears_pending_without_asset(tmp_path, monkeypatch):
+    _install_executing_second_level(monkeypatch)
+    save_calls = []
+    monkeypatch.setattr(
+        chat_module,
+        "save_second_level_skill_asset",
+        lambda request: save_calls.append(request) or PersonalAssetResult(asset=_asset()),
+    )
+    runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+
+    ended = asyncio.run(runtime.run("不保存，结束", session_id=first["session_id"]))
+
+    assert ended["status"] == "success"
+    assert save_calls == []
+    assert runtime._pending_state(first["session_id"]) == {}
+
+
+def test_post_execution_adjustment_generates_candidate_confirmation(tmp_path, monkeypatch):
+    _install_executing_second_level(monkeypatch)
+    adjust_calls = []
+
+    async def fake_auto_compose(request):
+        adjust_calls.append(request)
+        return _auto_compose_result()
+
+    monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
+    runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+
+    adjusted = asyncio.run(runtime.run("不满意，改成同时给出穿衣建议", session_id=first["session_id"]))
+
+    assert adjusted["status"] == "waiting_input"
+    assert adjusted["metadata"]["pending_state"] == "candidate_confirmation"
+    assert "穿衣建议" in adjust_calls[0]["user_need"]
+    assert adjust_calls[0]["max_first_level_skills"] == 1
+    assert adjust_calls[0]["validation_inputs"]["query"]
+    pending = runtime._pending_state(first["session_id"])
+    assert pending["candidate"]["second_level_skill_id"] == "sls_adjusted"
+    assert pending["candidate"]["source"] == "auto_composed"
+
+
+def test_adjusted_candidate_confirmation_continues_to_execution(tmp_path, monkeypatch):
+    execute_calls = _install_executing_second_level(monkeypatch)
+
+    async def fake_auto_compose(_request):
+        return _auto_compose_result()
+
+    monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
+    runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+    asyncio.run(runtime.run("调整一下，增加穿衣建议", session_id=first["session_id"]))
+    confirmed = asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+    executed = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
+
+    assert confirmed["metadata"]["pending_state"] == "parameter_confirmation"
+    assert execute_calls[-1]["second_level_skill_id"] == "sls_adjusted"
+    assert executed["metadata"]["pending_state"] == "post_execution_review"
+
+
+def test_adjustment_generation_failure_is_structured(tmp_path, monkeypatch):
+    _install_executing_second_level(monkeypatch)
+
+    async def fake_auto_compose(_request):
+        return SecondLevelAutoCompositionFailure(
+            stage=SecondLevelAutoCompositionFailureStage.LLM_UNAVAILABLE,
+            error_code="LLM_UNAVAILABLE",
+            message="LLM unavailable",
+            recoverable=True,
+        )
+
+    monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
+    runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+
+    adjusted = asyncio.run(runtime.run("不满意，调整一下", session_id=first["session_id"]))
+
+    assert adjusted["status"] == "failed"
+    assert adjusted["metadata"]["adjustment_failure"]["error_code"] == "LLM_UNAVAILABLE"
+    assert runtime._pending_state(first["session_id"])["state_type"] == "post_execution_review"
+
+
+def test_saved_asset_can_be_listed_and_routed_from_personal_space(tmp_path):
+    from modules.personal_space.service import PersonalSpaceService
+    from modules.personal_space.store import PersonalSpaceStore
+    from modules.skill_lifecycle.skill_registry.natural_language_routing_service import (
+        NaturalLanguageRoutingService,
+    )
+
+    definition = _definition("sls_weather")
+    service = PersonalSpaceService(
+        store=PersonalSpaceStore(tmp_path / "personal_space.db"),
+        load_second_level_skill=lambda _skill_id: definition,
+    )
+    saved = service.save_second_level_skill_asset(
+        {
+            "user_id": "default_user",
+            "source_second_level_skill_id": "sls_weather",
+            "display_name": "天气判断",
+            "description": "复用天气判断能力",
+            "tags": ["天气"],
+        }
+    )
+    listed = service.list_second_level_skill_assets("default_user")
+    detailed = service.get_second_level_skill_asset(saved.asset.asset_id, "default_user")
+    routing = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: service.list_second_level_skill_assets(user_id),
+        load_second_level_skill=lambda _skill_id: definition,
+        second_level_root=tmp_path / "empty_second_level",
+    )
+
+    result = asyncio.run(
+        routing.route(
+                {
+                    "user_input": "帮我复用天气判断能力并给建议",
+                "user_id": "default_user",
+                "allow_auto_compose_fallback": False,
+            }
+        )
+    )
+
+    assert listed.items[0].asset_id == saved.asset.asset_id
+    assert detailed.asset.source_second_level_skill_id == "sls_weather"
+    assert result.candidates[0].source == SecondLevelCandidateSource.PERSONAL_SPACE_ASSET
 
 
 def test_first_level_route_calls_acquisition(tmp_path, monkeypatch):
@@ -513,6 +838,26 @@ def test_stream_uses_p2_6b_for_second_level_and_clarification(tmp_path, monkeypa
     assert second_events[-1]["type"] == "requires_input"
     assert second_events[-1]["metadata"]["pending_state"] == "candidate_confirmation"
     assert requests[1]["pending_state_summary"]["state_type"] == "clarification"
+
+
+def test_stream_supports_post_execution_review_and_end(tmp_path, monkeypatch):
+    _install_executing_second_level(monkeypatch)
+    runtime = _runtime(tmp_path)
+
+    first_events = _collect_stream_events(asyncio.run(runtime.stream("帮我安排周末天气判断")))
+    session_id = first_events[-1]["session_id"]
+    _collect_stream_events(asyncio.run(runtime.stream("确认", session_id=session_id)))
+    execution_events = _collect_stream_events(
+        asyncio.run(runtime.stream("确认执行", session_id=session_id))
+    )
+    end_events = _collect_stream_events(
+        asyncio.run(runtime.stream("不保存，结束", session_id=session_id))
+    )
+
+    assert execution_events[-1]["type"] == "requires_input"
+    assert execution_events[-1]["metadata"]["pending_state"] == "post_execution_review"
+    assert end_events[-1]["type"] == "complete"
+    assert runtime._pending_state(session_id) == {}
 
 
 def test_clarification_continuation_reroutes_with_pending_context(tmp_path, monkeypatch):

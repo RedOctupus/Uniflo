@@ -78,16 +78,41 @@ class SecondLevelAutoCompositionPlanner:
         data = self._json_object(raw)
         if not data:
             raise ValueError("LLM did not return a JSON object")
-        first_level_needs = data.get("first_level_needs")
-        execution_policy = data.get("execution_policy")
-        if isinstance(first_level_needs, list) and isinstance(execution_policy, dict):
-            expected_count = execution_policy.get("expected_first_level_skill_count")
-            if expected_count is not None and expected_count != len(first_level_needs):
-                data.pop("execution_policy", None)
+        data = self._normalize_llm_plan_data(data)
         plan = SecondLevelCompositionPlan.model_validate(data)
         if len(plan.first_level_needs) > request.max_first_level_skills:
             raise ValueError("LLM plan exceeded max_first_level_skills")
         return plan
+
+    @staticmethod
+    def _normalize_llm_plan_data(data: dict[str, Any]) -> dict[str, Any]:
+        first_level_needs = data.get("first_level_needs")
+        execution_policy = data.get("execution_policy")
+        if isinstance(first_level_needs, list) and isinstance(execution_policy, dict):
+            expected_count_raw = execution_policy.get("expected_first_level_skill_count")
+            try:
+                expected_count = (
+                    int(expected_count_raw)
+                    if expected_count_raw is not None
+                    else None
+                )
+            except (TypeError, ValueError):
+                expected_count = None
+            mode = execution_policy.get("mode")
+            if (
+                expected_count is None
+                or expected_count != len(first_level_needs)
+                or (
+                    mode == "single_first_level_skill"
+                    and len(first_level_needs) != 1
+                )
+                or (
+                    mode == "explicit_sequential_first_level_skills"
+                    and len(first_level_needs) < 2
+                )
+            ):
+                data.pop("execution_policy", None)
+        return data
 
     @staticmethod
     def _json_object(raw: str) -> dict[str, Any]:

@@ -43,8 +43,8 @@
 | P2-4 | 保存为二级 skill / 个人空间管理 | `P2-Platform Expansion` | 只有当 skill 已明确可复用时才保存，并可 list/detail/update/disable/delete/execute | `已完成` | 完整历史视图和依赖展示留给后续 |
 | P2-5 | 二级 skill 自动编排创建保存 | `P2-Core Automation` | 用户只给自然语言需求，系统自动拆解、选择/获取一级 skill、生成二级 skill、验证并保存 | `已完成` | 后续不在此切片扩展触发、本地二级检索、memory 或 Market |
 | P2-6A | 自然语言主交互路由 + 本地二级 skill 检索 + 未命中回退 P2-5 | `P2-Core Interaction` | 用户只描述需求；系统判断是否需要 skill，先查本地二级 skill，未命中跳过 Market 并回退 P2-5 | `已完成` | 已形成 main interaction router、metadata search、候选解释和 pending confirmation gate；参数补全/确认执行留给 P2-6B |
-| P2-6B | LLM/检索辅助分类 + 参数补全、确认、执行体验 | `P2-Core Interaction` | 用户通过自然语言/少量确认动作完成分类、候选确认、补参数、确认执行、修改或取消 | `已完成` | 执行后保存和不满意调整留给 P2-6C |
-| P2-6C | 执行后保存 / 不满意后调整二级 skill | `P2-Core Interaction` | 执行后询问保存；用户不满意时可调整二级 skill 并重新验证 | `未开始` | 缺调整 contract、重新验证流程、版本/来源说明 |
+| P2-6B | LLM/检索辅助分类 + 参数补全、确认、执行体验 | `P2-Core Interaction` | 用户通过自然语言/少量确认动作完成分类、候选确认、补参数、确认执行、修改或取消 | `已完成` | 执行后保存和不满意调整已由 P2-6C 补齐 |
+| P2-6C | 执行后保存 / 不满意后调整二级 skill | `P2-Core Interaction` | 执行后询问保存；用户不满意时可调整二级 skill 并重新验证 | `已完成` | 复杂版本管理、diff UI、自动学习不在本切片 |
 | P2-7 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时或按最小条件触发执行 | `未开始` | 缺 trigger contract、运行历史、启停删除控制 |
 | P3 | Memory Baseline / Routing | `P3-Intelligence` | 对话内摘要、全局跨对话历史、记忆抽取/检索/注入和路由 | `未开始` | 依赖 P2 本地对象稳定，不作为 P2-6A 检索前置 |
 | P3 | Recommendation / Learning | `P3-Intelligence` | 推荐、反馈、排序调整、质量趋势 | `未开始` | 缺评估、治理和用户可控边界 |
@@ -58,7 +58,8 @@
 4. `P2-4A` 已完成 skill lifecycle 边界调整，`P2-4` 已完成保存、个人空间与最小复用。
 5. `P2-5` 已完成二级 skill 自动编排创建保存，补齐从自然语言需求到可复用二级 skill 资产的最小闭环。
 6. `P2-6A` 已把自然语言主交互路由放到用户任务入口：先判断是否需要 skill，再检索本地二级 skill，命中形成确认 gate，未命中回退 P2-5；本地检索先查二级 skill 自身 metadata，不依赖 memory。
-7. `P2-6B` 已补 LLM/检索辅助分类、参数确认执行和 first-level acquisition 接线；下一步 `P2-6C` 补执行后保存/调整。
-8. `P2-7` 再做二级 skill 触发执行，让已保存对象可以按时间或条件运行。
+7. `P2-6B` 已补 LLM/检索辅助分类、参数确认执行和 first-level acquisition 接线。
+8. `P2-6C` 已补执行后保存/调整闭环。
+9. `P2-7` 再做二级 skill 触发执行，让已保存对象可以按时间或条件运行。
 8. `P3` 才进入 memory、recommendation、learning 和更广恢复。
 9. `P4` 最后进入 identity 和 Market。
