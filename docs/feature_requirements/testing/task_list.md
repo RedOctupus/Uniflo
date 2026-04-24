@@ -6,15 +6,17 @@
 >
 > 当前 post-P1 的测试顺序应以 roadmap 文档为准：
 >
-> 1. 通用 skill creation framework + 最小创建样例
-> 2. 一级 skill 检索与获取闭环
-> 3. 二级 skill 最小组装 / 执行闭环
-> 4. 二级 skill 检索与获取闭环
-> 5. 资产化与个人空间
-> 6. Market / Scheduler 最小扩展
-> 7. 自动编排、memory、recommendation、learning
+> 1. 已完成：通用 skill creation framework + 最小创建样例
+> 2. 已完成：一级 skill 检索与获取闭环
+> 3. 已完成：二级 skill 最小组装 / 执行闭环
+> 4. 已完成：skill lifecycle 模块边界和个人空间最小资产化
+> 5. 下一步：二级 skill 自动编排创建保存
+> 6. 随后：二级 skill 触发执行
+> 7. 随后：本地二级 skill 检索与复用
+> 8. P3：memory、recommendation、learning、更广 recovery
+> 9. P4：identity、permission、Market
 
-当前状态：`008` 已覆盖 creation framework；`009` 已覆盖一级 skill 本地命中、远程安装、创建 fallback、blocked install 与 runtime tool 序列化。下一步测试重点应进入 P2-3 二级 skill 最小组装 / 执行。
+当前状态：`008` 已覆盖 creation framework；`009` 与 `014` 已覆盖一级 skill acquisition 和远程 usability hardening；`010` 已覆盖二级 skill 最小组装 / 执行；`013` 已覆盖个人空间最小资产化。下一步测试重点应进入 `P2-5` 二级 skill 自动编排创建保存，必须包含真实大模型和真实场景验证。
 
 ## P1 测试入口
 
@@ -54,7 +56,7 @@ Testing doc: [e2e_flows.md](./e2e_flows.md)
 
 ## Deferred
 
-- Market publish/install/governance tests.
-- Scheduler recurring execution and recovery tests.
-- Memory, feedback, recommendation, and self-learning tests.
+- 完整 Scheduler recurring execution and recovery tests；`P2-6` 只覆盖二级 skill 最小触发执行。
+- `P3` memory、feedback、recommendation、self-learning tests。
+- `P4` identity、permission、Market publish/install/governance tests。
 - Long-term asset analytics tests.

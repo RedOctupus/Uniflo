@@ -6,15 +6,18 @@
 >
 > 当前 post-P1 的后续顺序应以 roadmap 文档为准：
 >
-> 1. 通用 skill creation framework + 最小创建样例
-> 2. 一级 skill 检索与获取闭环（local -> remote -> create）
-> 3. 二级 skill 最小组装 / 执行闭环
-> 4. 二级 skill 检索与获取闭环
-> 5. 最小资产化
-> 6. Market / Scheduler 最小扩展
-> 7. 二级 skill 自动编排与长期学习
+> 1. 已完成：通用 skill creation framework + 最小创建样例
+> 2. 已完成：一级 skill 检索与获取闭环（local -> remote -> create）
+> 3. 已完成：二级 skill 最小组装 / 执行闭环
+> 4. 已完成：skill lifecycle 模块边界调整
+> 5. 已完成：最小资产化 / 个人空间
+> 6. 下一步：二级 skill 自动编排创建保存
+> 7. 随后：二级 skill 触发执行
+> 8. 随后：本地二级 skill 检索与复用
+> 9. P3：memory / recommendation / learning / 更广 recovery
+> 10. P4：用户登录 / 身份 / 权限 / Market
 
-当前状态：`P2-1` 已由 `008` 完成，`P2-2` 已由 `009` 完成。下一切片应从 `P2-3` 二级 skill 最小组装 / 执行闭环开始。
+当前状态：`P2-1` 到 `P2-4` 已完成，`014` 已完成远程 skill usability hardening。下一切片应进入 `P2-5` 二级 skill 自动编排创建保存。
 
 ## P1 模块入口
 
@@ -66,7 +69,7 @@ Module doc: [audit_trace_and_artifacts.md](./modules/audit_trace_and_artifacts.m
 
 ## Deferred
 
-- Market publish/install/governance services.
-- Scheduler recurring job execution and recovery policy.
-- Memory, feedback, recommendation, and self-learning services.
-- Full asset lifecycle management beyond P1 skill/run/artifact references.
+- `P2-6` 之外的完整 Scheduler 平台和长期 recovery policy。
+- `P3` memory baseline/routing、feedback、recommendation、self-learning services。
+- `P4` user login、identity、permission、Market publish/install/governance services。
+- Personal space 的完整历史视图、依赖展示和资产分析。

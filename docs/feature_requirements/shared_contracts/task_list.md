@@ -6,15 +6,17 @@
 >
 > 当前 post-P1 的 shared contract 顺序应以 roadmap 文档为准：
 >
-> 1. skill creation framework contracts
-> 2. first-level skill retrieval / acquisition contracts
-> 3. second-level skill minimum assembly / execution contracts
-> 4. second-level skill retrieval / acquisition contracts
-> 5. asset lifecycle minimum contracts
-> 6. market / scheduler contracts
-> 7. orchestration / memory / recommendation contracts
+> 1. 已完成：skill creation framework contracts
+> 2. 已完成：first-level skill retrieval / acquisition contracts
+> 3. 已完成：second-level skill minimum assembly / execution contracts
+> 4. 已完成：personal space minimum asset contracts
+> 5. 下一步：second-level automatic composition / save contracts
+> 6. 随后：second-level trigger execution contracts
+> 7. 随后：local second-level retrieval / reuse contracts
+> 8. P3：memory / recommendation / learning contracts
+> 9. P4：identity / permission / market contracts
 
-当前状态：`SkillCreationRequest/Result/Failure` 已由 `008` 完成；`SkillAcquisitionRequest/Result/ExplanationStep` 已由 `009` 完成。下一步 shared contract 重点应进入 second-level skill minimum assembly / execution。
+当前状态：`008` 已完成 creation contracts，`009` 已完成 acquisition contracts，`010` 已完成 second-level minimum assembly / execution contracts，`013` 已完成 personal space minimum asset contracts。下一步 shared contract 重点应进入 `P2-5` second-level automatic composition / save。
 
 ## P1 Schema 入口
 
@@ -37,6 +39,6 @@ Schema doc: [run_plan_event.md](./schemas/run_plan_event.md)
 
 ## Deferred
 
-- Market item, publish request, install request, review state, trust marker.
-- Scheduler job, recurring run, recovery policy.
-- User memory, asset memory, memory pack, feedback, recommendation, self-learning update.
+- `P2-6` 之外的完整 Scheduler job、recurring run、长期 recovery policy。
+- `P3` conversation memory、global cross-conversation memory、memory pack、feedback、recommendation、self-learning update。
+- `P4` identity、permission、Market item、publish request、install request、review state、trust marker。

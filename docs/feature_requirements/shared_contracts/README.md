@@ -15,4 +15,4 @@
 
 ## 当前边界
 
-本轮只迁移共享契约任务入口，不展开完整 schema 文档。后续可按 run/plan/event、skill/asset/market、memory/feedback、audit/artifact/relation 等分组继续拆分。
+本轮只迁移共享契约任务入口，不展开完整 schema 文档。后续可按 run/plan/event、skill lifecycle、personal space、trigger execution、local second-level retrieval、memory/feedback、audit/artifact/relation 等分组继续拆分；identity/market contracts 后置到 P4。

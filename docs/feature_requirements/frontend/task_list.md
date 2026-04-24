@@ -6,13 +6,12 @@
 >
 > 当前 post-P1 的前端优先顺序应以 roadmap 文档为准：
 >
-> 1. 通用 skill creation framework 的最小样例可见入口
-> 2. 一级 skill 检索与获取闭环的交互面（local -> remote -> create）
-> 3. 二级 skill 最小组装 / 执行闭环的交互面
-> 4. 二级 skill 检索与获取闭环的交互面
-> 5. 个人空间与最小资产化
-> 6. Market / Scheduler
-> 7. 二级 skill 自动编排与长期记忆/推荐交互
+> 1. 已完成基础：creation、一级 skill 获取、二级 skill 最小组装/执行、个人空间最小资产化
+> 2. 下一步：二级 skill 自动编排创建保存的交互面
+> 3. 随后：二级 skill 触发执行的交互面
+> 4. 随后：本地二级 skill 检索与复用的交互面
+> 5. P3：memory、recommendation、learning 交互
+> 6. P4：登录、身份、权限、Market 交互
 
 ## P1 模块入口
 
@@ -51,7 +50,7 @@ Module doc: [run_timeline_and_audit.md](./modules/run_timeline_and_audit.md)
 
 ## Deferred
 
-- Market page, install/publish flow, market trust UI.
-- Scheduler management and recurring task history UI.
-- Memory, feedback, recommendation, and self-learning UI.
-- Full personal space asset management beyond P1 run/skill references.
+- 完整 Scheduler 管理台和长期恢复 UI；`P2-6` 仅覆盖二级 skill 最小触发执行交互。
+- `P3` memory、feedback、recommendation、self-learning UI。
+- `P4` login、permission、Market page、install/publish flow、market trust UI。
+- Personal space 的完整运行历史、依赖展示和资产分析 UI。

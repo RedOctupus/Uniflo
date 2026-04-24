@@ -1,6 +1,6 @@
 # 后端需求入口
 
-本目录用于承接后端侧的功能需求和改造任务，目标是让运行内核、API、业务逻辑、资产、市场、调度、记忆和审计等模块可以并行拆分推进。
+本目录用于承接后端侧的功能需求和改造任务，目标是让运行内核、API、业务逻辑、skill lifecycle、个人空间、触发执行、记忆和审计等模块可以并行拆分推进。
 
 ## 当前入口
 
@@ -15,4 +15,4 @@
 
 ## 当前边界
 
-本轮只迁移后端任务入口，不展开完整模块文档。后续可按 run kernel、chat/run API、planning、skill、asset、market、scheduler、memory、audit 等模块继续拆分。
+本轮只迁移后端任务入口，不展开完整模块文档。后续可按 run kernel、chat/run API、planning、skill lifecycle、personal space、trigger execution、memory、audit 等模块继续拆分；Market 相关模块后置到 P4。
