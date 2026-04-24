@@ -132,6 +132,9 @@ class SkillsMPSource(BaseSkillSource):
                 category=category,
                 source_type="skillsmp",
                 source_ref=source_ref,
+                candidate_name=kwargs.get("candidate_name", ""),
+                candidate_description=kwargs.get("candidate_description", ""),
+                need_terms=kwargs.get("need_terms", []),
             )
             return InstallResultSchema(
                 source_type=self.source_type,

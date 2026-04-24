@@ -584,15 +584,21 @@ class SkillAcquisitionService:
             platform=platform or "generic",
             category=category or "tools",
             target_library=self.library,
+            candidate_name=item.name if item else "",
+            candidate_description=item.description if item else "",
+            need_terms=self._need_terms(need),
         )
         if install_result.state != SkillSourceState.RUNNABLE or not install_result.skill_id:
+            blocked_reason = install_result.error or "remote install blocked"
+            if self._looks_like_skills_add_failure(blocked_reason):
+                blocked_reason = "skills_add_failed"
             explanation.append(
                 self._step(
                     SkillAcquisitionStage.FAILURE,
                     "Remote installation did not produce a runnable local skill.",
                     source_type=request.confirmed_source_type,
                     source_ref=source_ref,
-                    blocked_reason=install_result.error or "remote install blocked",
+                    blocked_reason=blocked_reason,
                 )
             )
             return None
@@ -996,6 +1002,28 @@ class SkillAcquisitionService:
             if lowered and lowered in haystack:
                 return True
         return False
+
+    @staticmethod
+    def _need_terms(need: SkillAcquisitionNeed) -> list[str]:
+        terms = [
+            need.normalized_query,
+            need.platform or "",
+            need.category or "",
+            *need.search_terms,
+        ]
+        unique: list[str] = []
+        for term in terms:
+            text = str(term or "").strip()
+            if text and text not in unique:
+                unique.append(text)
+        return unique
+
+    @staticmethod
+    def _looks_like_skills_add_failure(text: str) -> bool:
+        lowered = (text or "").lower()
+        return "skills add" in lowered and (
+            "rc=1" in lowered or "exit code 1" in lowered or "failed" in lowered
+        )
 
     def _step(
         self,

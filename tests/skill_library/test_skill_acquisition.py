@@ -229,17 +229,26 @@ def stages(result):
 
 
 class FakeSkillEngine:
-    def __init__(self, *, success=True):
+    def __init__(self, *, success=True, output=None, error_summary="verification failed"):
         self.success = success
+        self.output = output
+        self.error_summary = error_summary
         self.calls = []
 
     async def execute(self, *, skill_markdown, inputs):
         self.calls.append({"skill_markdown": skill_markdown, "inputs": inputs})
         return SimpleNamespace(
             success=self.success,
-            output=json.dumps({"result_path": "/tmp/openuniflo-verification.json"}),
+            output=json.dumps(
+                self.output
+                if self.output is not None
+                else {
+                    "result_path": "/tmp/openuniflo-verification.json",
+                    "steps": [{"output": "weather forecast result"}],
+                }
+            ),
             status="completed" if self.success else "failed",
-            error_summary="" if self.success else "verification failed",
+            error_summary="" if self.success else self.error_summary,
             error="" if self.success else "safe bounded failure",
         )
 
@@ -844,6 +853,200 @@ async def test_remote_execution_verification_failure_returns_failure_or_fallback
     assert fallback.status == SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK
     assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(fallback)
     assert fallback_creation.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_remote_install_rejects_installed_find_skills_mismatch(tmp_path):
+    find_skills_markdown = """---
+name: "find-skills"
+description: "Helps users discover and install agent skills."
+---
+
+```bash
+echo "No skills found for \\"[query]\\""
+```
+"""
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("weather.forecast")],
+        skill_markdown=find_skills_markdown,
+    )
+    service, library, _, remote, creation = build_service(tmp_path, remote_source=remote)
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast for Shanghai tomorrow",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "weather.forecast",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(result)
+    assert SkillAcquisitionStage.REMOTE_INSTALL not in stages(result)
+    assert creation.calls == 0
+    serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    assert "installed_skill_mismatch" in serialized
+
+
+@pytest.mark.asyncio
+async def test_remote_verification_rejects_no_skills_found_output(tmp_path):
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(
+            success=True,
+            output={
+                "result_path": "/tmp/openuniflo-verification.json",
+                "steps": [{"output": "No skills found for \"weather forecast\""}],
+            },
+        )
+    )
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("bad-output")])
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "bad-output",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(result)
+    serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    assert "semantic_output_mismatch" in serialized
+
+
+@pytest.mark.asyncio
+async def test_remote_verification_rejects_unresolved_placeholder_output(tmp_path):
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(
+            success=True,
+            output={
+                "result_path": "/tmp/openuniflo-verification.json",
+                "steps": [{"output": "No skills found for \"[query]\""}],
+            },
+        )
+    )
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("placeholder")])
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "placeholder",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    assert "unresolved_placeholder" in serialized
+
+
+@pytest.mark.asyncio
+async def test_remote_verification_maps_command_not_found_failure(tmp_path):
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(
+            success=False,
+            error_summary="Command not found or missing dependency",
+        )
+    )
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("missing-command")])
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "missing-command",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    assert "command_not_found" in serialized
+
+
+@pytest.mark.asyncio
+async def test_remote_install_failure_maps_skills_add_failed(tmp_path):
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("skills-add-fails")],
+        install_blocked=True,
+    )
+    service, library, _, remote, _ = build_service(tmp_path, remote_source=remote)
+    remote.library = library
+
+    async def fail_install(source_ref, **kwargs):
+        remote.install_calls += 1
+        return InstallResultSchema(
+            source_type=remote.source_type,
+            source_ref=source_ref,
+            skill_id="",
+            installed_path="",
+            state=SkillSourceState.BLOCKED,
+            error="skills add rc=1: package failed",
+        )
+
+    remote.install = fail_install
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "skills-add-fails",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    assert "skills_add_failed" in serialized
 
 
 @pytest.mark.asyncio

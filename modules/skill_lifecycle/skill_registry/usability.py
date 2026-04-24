@@ -22,6 +22,7 @@ from shared.schemas.skill_acquisition import (
     SkillAcquisitionNeed,
     SkillUsabilityVerification,
 )
+from shared.config.backend_config import WORKSPACE_ROOT
 
 
 _ALLOWLISTED_DEPENDENCY_INSTALLERS: dict[str, list[str]] = {
@@ -38,6 +39,11 @@ _BUILTIN_COMMANDS = {
     "true",
     "false",
 }
+
+BLOCKED_INSTALLED_SKILL_MISMATCH = "installed_skill_mismatch"
+BLOCKED_SEMANTIC_OUTPUT_MISMATCH = "semantic_output_mismatch"
+BLOCKED_UNRESOLVED_PLACEHOLDER = "unresolved_placeholder"
+BLOCKED_COMMAND_NOT_FOUND = "command_not_found"
 
 
 @dataclass
@@ -109,6 +115,23 @@ class SkillUsabilityVerifier:
             install = await self.install_dependencies(missing)
             if not install.dependency_ready:
                 return UsabilityGateResult(verification=install)
+
+        identity_failure = self.validate_installed_identity(
+            bundle=bundle,
+            need=need,
+            parsed=parsed,
+        )
+        if identity_failure:
+            return UsabilityGateResult(
+                verification=SkillUsabilityVerification(
+                    dependency_ready=True,
+                    dependency_install_attempted=bool(missing and dependency_install_confirmed),
+                    execution_verified=False,
+                    execution_status="blocked",
+                    summary="Installed remote skill identity does not match the acquisition need.",
+                    blocked_reason=identity_failure,
+                )
+            )
 
         return await self._verify_execution(
             bundle=bundle,
@@ -211,6 +234,19 @@ class SkillUsabilityVerifier:
                         blocked_reason="no safe command",
                     )
                 )
+            placeholder_reason = self._placeholder_failure(selected_command)
+            if placeholder_reason:
+                return UsabilityGateResult(
+                    verification=SkillUsabilityVerification(
+                        dependency_ready=True,
+                        dependency_install_attempted=dependency_install_attempted,
+                        execution_verified=False,
+                        execution_status="failed",
+                        selected_command=selected_command,
+                        summary="Selected verification command contains an unresolved placeholder.",
+                        blocked_reason=placeholder_reason,
+                    )
+                )
             markdown = self._single_command_skill_markdown(
                 name=parsed.name or bundle.manifest.name,
                 description=parsed.description or bundle.manifest.description,
@@ -228,6 +264,13 @@ class SkillUsabilityVerifier:
         except Exception:
             report_path = ""
         if not result.success:
+            failure_text = " ".join(
+                [
+                    str(result.error_summary or ""),
+                    str(result.error or ""),
+                    str(result.output or ""),
+                ]
+            )
             return UsabilityGateResult(
                 verification=SkillUsabilityVerification(
                     dependency_ready=True,
@@ -237,7 +280,28 @@ class SkillUsabilityVerifier:
                     selected_command=selected_command,
                     report_path=report_path,
                     summary=result.error_summary or "Remote skill execution verification failed.",
-                    blocked_reason=(result.error or "")[:240],
+                    blocked_reason=self._blocked_reason_from_failure(failure_text),
+                )
+            )
+        semantic_failure = self.validate_semantic_output(
+            result_output=str(result.output or ""),
+            report_path=report_path,
+            selected_command=selected_command,
+            need=need,
+            bundle=bundle,
+            parsed=parsed,
+        )
+        if semantic_failure:
+            return UsabilityGateResult(
+                verification=SkillUsabilityVerification(
+                    dependency_ready=True,
+                    dependency_install_attempted=dependency_install_attempted,
+                    execution_verified=False,
+                    execution_status=result.status or "failed",
+                    selected_command=selected_command,
+                    report_path=report_path,
+                    summary="Remote skill execution output did not satisfy the acquisition need.",
+                    blocked_reason=semantic_failure,
                 )
             )
         return UsabilityGateResult(
@@ -311,6 +375,151 @@ class SkillUsabilityVerifier:
             scored.append((score, len(command), command))
         scored.sort(key=lambda item: (-item[0], item[1]))
         return scored[0][2]
+
+    @staticmethod
+    def validate_installed_identity(
+        *,
+        bundle: SkillBundle,
+        need: SkillAcquisitionNeed,
+        parsed: Any | None = None,
+    ) -> str:
+        manifest = bundle.manifest
+        parsed = parsed or parse_skill_markdown(bundle.skill_markdown)
+        platform = (need.platform or "").lower()
+        category = (need.category or "").lower()
+        if platform and (manifest.platform or "").lower() != platform:
+            return BLOCKED_INSTALLED_SKILL_MISMATCH
+        if category and (manifest.category or "").lower() != category:
+            return BLOCKED_INSTALLED_SKILL_MISMATCH
+
+        identity_text = " ".join(
+            [
+                manifest.name or "",
+                manifest.description or "",
+                parsed.name or "",
+                parsed.description or "",
+            ]
+        ).lower()
+        if not identity_text.strip():
+            return BLOCKED_INSTALLED_SKILL_MISMATCH
+
+        core_terms = [
+            need.platform or "",
+            need.category or "",
+            *need.search_terms,
+            need.normalized_query,
+        ]
+        meaningful = _semantic_terms(core_terms)
+        if meaningful and not any(term in identity_text for term in meaningful):
+            return BLOCKED_INSTALLED_SKILL_MISMATCH
+        parsed_text = " ".join([parsed.name or "", parsed.description or ""]).lower()
+        if parsed_text.strip() and meaningful and not any(
+            term in parsed_text for term in meaningful
+        ):
+            return BLOCKED_INSTALLED_SKILL_MISMATCH
+        return ""
+
+    def validate_semantic_output(
+        self,
+        *,
+        result_output: str,
+        report_path: str,
+        selected_command: str,
+        need: SkillAcquisitionNeed,
+        bundle: SkillBundle,
+        parsed: Any | None = None,
+    ) -> str:
+        text = self._collect_execution_text(result_output, report_path)
+        combined = "\n".join([selected_command or "", text]).strip()
+        placeholder = self._placeholder_failure(combined)
+        if placeholder:
+            return placeholder
+        lowered = combined.lower()
+        if "command not found or missing dependency" in lowered:
+            return BLOCKED_COMMAND_NOT_FOUND
+        if re.search(r"\b(command not found|no such file or directory)\b", lowered):
+            return BLOCKED_COMMAND_NOT_FOUND
+        if re.search(r"\bno skills? found\b", lowered):
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+        if re.search(r"(^|\n)\s*usage\s*[:\n]", lowered):
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+        if re.search(r"(^|\n)\s*help\s*[:\n]", lowered):
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+        stripped = re.sub(r"\s+", " ", text).strip().lower()
+        if not stripped or stripped in {
+            "command executed successfully",
+            "ok",
+            "success",
+            "completed",
+        }:
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+
+        parsed = parsed or parse_skill_markdown(bundle.skill_markdown)
+        expects_data_result = (
+            (bundle.manifest.output_schema or "").lower() == "dataresult@v1"
+            or any(step.tool == "data_ingest_fetch" for step in parsed.steps)
+        )
+        terms = _semantic_terms(
+            [
+                need.platform or "",
+                need.category or "",
+                need.normalized_query,
+                *need.search_terms,
+            ]
+        )
+        if expects_data_result:
+            if self._looks_like_data_result(text):
+                return ""
+            if not any(term in lowered for term in terms):
+                return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+            return ""
+        if terms and not any(term in lowered for term in terms):
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+        return ""
+
+    @staticmethod
+    def _looks_like_data_result(text: str) -> bool:
+        lowered = (text or "").lower()
+        return (
+            "dataresult" in lowered
+            or '"records"' in lowered
+            or '"items"' in lowered
+            or '"total_records"' in lowered
+            or '"platform"' in lowered
+        )
+
+    @staticmethod
+    def _collect_execution_text(result_output: str, report_path: str) -> str:
+        chunks = [result_output or ""]
+        if report_path:
+            path = WORKSPACE_ROOT / report_path
+            try:
+                if path.exists():
+                    chunks.append(path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return "\n".join(chunk for chunk in chunks if chunk)
+
+    @staticmethod
+    def _placeholder_failure(text: str) -> str:
+        lowered = text.lower()
+        if re.search(r"\[(query|city|location|keyword|input|topic|prompt)\]", lowered):
+            return BLOCKED_UNRESOLVED_PLACEHOLDER
+        if re.search(r"\{\{\s*[^}]+\s*\}\}", text):
+            return BLOCKED_UNRESOLVED_PLACEHOLDER
+        return ""
+
+    @staticmethod
+    def _blocked_reason_from_failure(text: str) -> str:
+        lowered = (text or "").lower()
+        if "command not found or missing dependency" in lowered:
+            return BLOCKED_COMMAND_NOT_FOUND
+        if re.search(r"\b(command not found|no such file or directory)\b", lowered):
+            return BLOCKED_COMMAND_NOT_FOUND
+        placeholder = SkillUsabilityVerifier._placeholder_failure(text)
+        if placeholder:
+            return placeholder
+        return (text or "remote usability verification failed")[:240]
 
     @staticmethod
     def _single_command_skill_markdown(
@@ -401,3 +610,28 @@ def _is_safe_minimum_command(command: str) -> bool:
         return False
     binary = _command_binary(stripped)
     return bool(binary and shutil.which(binary))
+
+
+def _semantic_terms(values: list[str]) -> list[str]:
+    terms: list[str] = []
+    stop = {
+        "for",
+        "the",
+        "and",
+        "with",
+        "from",
+        "tomorrow",
+        "today",
+        "query",
+        "request",
+        "skill",
+        "data",
+        "result",
+    }
+    for value in values:
+        for token in re.split(r"[^a-zA-Z0-9]+", str(value or "").lower()):
+            if len(token) < 3 or token in stop:
+                continue
+            if token not in terms:
+                terms.append(token)
+    return terms[:12]

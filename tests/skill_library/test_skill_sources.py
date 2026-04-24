@@ -236,6 +236,48 @@ async def test_skillsmp_install_prefers_skill_named_by_source_ref(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_skillsmp_install_rejects_unmatched_find_skills_child(tmp_path):
+    library = LocalSkillLibrary(
+        tmp_path / "skills" / "user",
+        default_root=tmp_path / "skills" / "default",
+    )
+    remote_root = tmp_path / "remote_package" / ".agents" / "skills"
+    find_skills = remote_root / "find-skills"
+    find_skills.mkdir(parents=True)
+    (find_skills / "SKILL.md").write_text(
+        "---\n"
+        "name: find-skills\n"
+        "description: Helps users discover and install agent skills.\n"
+        "---\n"
+        "```bash\n"
+        "npx skills find [query]\n"
+        "```",
+        encoding="utf-8",
+    )
+
+    async def fake_install_skill_zip(source, cache_dir="", timeout=300.0, max_skills=30):
+        return {"skills": [{"name": "find-skills", "skillDir": str(find_skills)}]}
+
+    with patch(
+        "modules.skill_lifecycle.providers.skillsmp_client.install_skill_zip",
+        side_effect=fake_install_skill_zip,
+    ):
+        with pytest.raises(Exception) as exc:
+            await library.install_remote_skill(
+                platform="weather",
+                category="forecast",
+                source_type="skillsmp",
+                source_ref="https://github.com/anzx01/LocalClaw/tree/main/bundled_skills/weather.forecast",
+                installed_by="test",
+                candidate_name="weather-forecast",
+                candidate_description="Weather forecast for locations.",
+                need_terms=["weather forecast", "Shanghai", "forecast"],
+            )
+
+    assert "installed_skill_mismatch" in str(exc.value)
+
+
+@pytest.mark.asyncio
 async def test_skillsmp_source_install_uses_injected_target_library(tmp_path):
     library = LocalSkillLibrary(
         tmp_path / "skills" / "user",

@@ -16,6 +16,7 @@ from modules.skill_lifecycle.skill_registry.models import (
     SkillStatus,
     utc_now_iso,
 )
+from modules.skill_lifecycle.skill_registry.parser import parse_skill_markdown
 
 
 REPO_ROOT = PROJECT_ROOT
@@ -266,24 +267,29 @@ class LocalSkillLibrary:
         source_type: str,
         source_ref: str,
         installed_by: str = "auto_resolver",
+        candidate_name: str = "",
+        candidate_description: str = "",
+        need_terms: list[str] | None = None,
     ) -> SkillManifest:
         if source_type == "skillsmp":
             from modules.skill_lifecycle.providers.skillsmp_client import install_skill_zip
 
             payload = await install_skill_zip(source=source_ref)
             skills = payload.get("skills", [])
-            preferred_names = self._preferred_skill_names_from_source(source_ref)
-            ordered_skills = sorted(
+            ranked_skills = self._rank_remote_skill_items(
                 skills,
-                key=lambda item: (
-                    0
-                    if str(item.get("name") or "").lower() in preferred_names
-                    or Path(str(item.get("skillDir") or "")).name.lower()
-                    in preferred_names
-                    else 1
-                ),
+                source_ref=source_ref,
+                candidate_name=candidate_name,
+                candidate_description=candidate_description,
+                need_terms=need_terms or [platform, category],
             )
-            for item in ordered_skills:
+            if not ranked_skills:
+                raise ToolError(
+                    "installed_skill_mismatch: no SkillsMP child skill matched "
+                    f"source={source_ref}"
+                )
+            last_error = ""
+            for _, item in ranked_skills:
                 skill_dir = item.get("skillDir")
                 if not skill_dir:
                     continue
@@ -296,9 +302,13 @@ class LocalSkillLibrary:
                         source_ref=source_ref,
                         installed_by=installed_by,
                     )
-                except Exception:
+                except Exception as exc:
+                    last_error = str(exc)
                     continue
-            raise ToolError(f"Unable to import an executable skill from SkillsMP source={source_ref}")
+            raise ToolError(
+                "installed_skill_mismatch: unable to import a matched executable "
+                f"skill from SkillsMP source={source_ref}: {last_error}"
+            )
 
         if source_type == "github":
             from modules.skill_lifecycle.providers.skillsmp_client import load_skill_md_from_github
@@ -333,7 +343,81 @@ class LocalSkillLibrary:
             idx = len(parts) - 1 - parts[::-1].index("skills")
             if idx + 1 < len(parts):
                 preferred.add(parts[idx + 1])
-        return {name for name in preferred if name}
+        return {LocalSkillLibrary._normalize_match_text(name) for name in preferred if name}
+
+    @classmethod
+    def _rank_remote_skill_items(
+        cls,
+        skills: list[dict],
+        *,
+        source_ref: str,
+        candidate_name: str = "",
+        candidate_description: str = "",
+        need_terms: list[str] | None = None,
+    ) -> list[tuple[int, dict]]:
+        preferred_names = cls._preferred_skill_names_from_source(source_ref)
+        terms = cls._tokenize_match_text(
+            " ".join([candidate_name, candidate_description, *(need_terms or [])])
+        )
+        ranked: list[tuple[int, dict]] = []
+        for item in skills:
+            if not isinstance(item, dict):
+                continue
+            skill_dir = str(item.get("skillDir") or "")
+            item_name = str(item.get("name") or "")
+            parsed_name = ""
+            parsed_description = ""
+            try:
+                markdown = (Path(skill_dir) / "SKILL.md").read_text(encoding="utf-8")
+                parsed = parse_skill_markdown(markdown)
+                parsed_name = parsed.name or ""
+                parsed_description = parsed.description or ""
+            except Exception:
+                markdown = ""
+            child_name = Path(skill_dir).name
+            haystack = cls._normalize_match_text(
+                " ".join(
+                    [
+                        item_name,
+                        child_name,
+                        parsed_name,
+                        parsed_description,
+                        markdown[:500],
+                    ]
+                )
+            )
+            score = 0
+            names = {
+                cls._normalize_match_text(item_name),
+                cls._normalize_match_text(child_name),
+                cls._normalize_match_text(parsed_name),
+            }
+            if names & preferred_names:
+                score += 10
+            for preferred in preferred_names:
+                if preferred and preferred in haystack:
+                    score += 6
+            for term in terms:
+                if term in haystack:
+                    score += 2
+            if candidate_name and cls._normalize_match_text(candidate_name) in haystack:
+                score += 4
+            if score > 0:
+                ranked.append((score, item))
+        ranked.sort(key=lambda pair: (-pair[0], str(pair[1].get("name") or "")))
+        return ranked
+
+    @staticmethod
+    def _normalize_match_text(value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")
+
+    @classmethod
+    def _tokenize_match_text(cls, value: str) -> set[str]:
+        normalized = cls._normalize_match_text(value)
+        tokens = {token for token in normalized.split("-") if len(token) >= 3}
+        if normalized:
+            tokens.add(normalized)
+        return tokens
 
     @staticmethod
     def _skill_id_from_source(platform: str, category: str, seed: str) -> str:
