@@ -55,9 +55,10 @@
 2. `allow_local_search`、`allow_remote_search`、`allow_create_fallback` 三路开关可独立控制
 3. 本地 runnable 一级 skill 命中时直接返回 `local_hit`，不会调用远程或创建
 4. 远程 hit 后先返回 `remote_confirmation_required`，用户确认后才下载/安装
-5. 确认安装后必须通过本地 eligibility/runnable 验证，成功返回 `remote_install`
-6. 远程 miss、用户拒绝或安装失败时，只有允许 fallback 才复用 `P2-1` controlled creation framework 创建本地一级 skill
-7. 返回结构化 explanation，覆盖 `local_hit`、`local_miss`、`local_disabled`、`remote_hit`、`remote_confirmation_required`、`remote_install`、`remote_install_rejected`、`remote_miss`、`remote_disabled`、`local_create_fallback`、`create_disabled`、`failure`
+5. 确认安装后必须通过本地 eligibility/runnable、依赖就绪和最小执行验证，成功才返回 `remote_install`
+6. 缺失 allowlist 外部依赖时先返回 `dependency_confirmation_required`，用户确认后才安装依赖并继续验证
+7. 远程 miss、用户拒绝、安装失败、依赖拒绝或执行验证失败时，只有允许 fallback 才复用 `P2-1` controlled creation framework 创建本地一级 skill
+8. 返回结构化 explanation，覆盖 `local_hit`、`local_miss`、`local_disabled`、`remote_hit`、`remote_confirmation_required`、`remote_install`、`remote_install_rejected`、`dependency_confirmation_required`、`dependency_install`、`dependency_install_rejected`、`execution_verification`、`execution_verification_failed`、`remote_miss`、`remote_disabled`、`local_create_fallback`、`create_disabled`、`failure`
 
 正式入口：
 
@@ -66,5 +67,7 @@
 - runtime tool: `skill_first_level_acquire`
 
 默认远程顺序是 `skillsmp -> skillhub`。`github` 只在调用方提供显式 source ref / URL 时参与。
+
+远程安装成功不等于直接可用。`P2-2` 的 usability gate 会检查外部命令依赖并执行最小 smoke verification。初始可确认安装的外部依赖 allowlist 只包含 `agent-browser`，安装前必须由用户确认；非 allowlist 依赖缺失或执行验证失败不会被伪装成 `remote_install`。
 
 本切片仍不包含二级 skill 组装、二级 skill 检索、资产化、Market/Scheduler 或 P3 自动编排能力。

@@ -11,6 +11,8 @@ This contract is intentionally narrow:
 - it searches local before remote when local search is enabled
 - it returns pending confirmation for remote hits before download/install
 - it installs only confirmed remote candidates
+- it returns pending dependency confirmation for installed remote skills that are missing allowlisted external dependencies
+- it returns remote install success only after dependency readiness and minimum execution verification
 - it uses P2-1 controlled creation only after enabled search/install paths cannot supply a runnable skill
 - it does not define second-level assembly, execution, asset save, market publish, scheduler, memory, recommendation, feedback, or learning behavior
 
@@ -35,6 +37,11 @@ Optional fields:
 - `remote_confirmation`
 - `confirmed_source_type`
 - `confirmed_source_ref`
+- `dependency_confirmation`
+- `confirmed_dependency_plan_id`
+- `confirmed_skill_id`
+- `allow_dependency_install`
+- `verification_inputs`
 - `creation_request`
 
 ### Request constraints
@@ -45,6 +52,8 @@ Optional fields:
 - `github` requires `remote_source_ref`.
 - `remote_confirmation=confirm` installs only the selected `confirmed_source_type`/`confirmed_source_ref`.
 - `remote_confirmation=reject` records rejection and may proceed to creation fallback if enabled.
+- `dependency_confirmation=confirm` installs only allowlisted dependencies for `confirmed_skill_id`.
+- `dependency_confirmation=reject` records rejection and may proceed to creation fallback if enabled.
 - `creation_request`, when present, must satisfy the existing P2-1 controlled creation contract.
 
 ## Pending Confirmation Result
@@ -66,6 +75,26 @@ Forbidden behavior:
 - no download/install call before confirmation
 - no creation fallback while a remote confirmation is pending
 
+## Pending Dependency Confirmation Result
+
+Status:
+
+- `dependency_confirmation_required`
+
+Required evidence:
+
+- installed `skill_id`
+- pending dependency plan id
+- missing allowlisted dependencies
+- bounded install commands or command labels
+- risk/boundary summary
+- ordered explanation including `dependency_confirmation_required`
+
+Forbidden behavior:
+
+- no external dependency install before confirmation
+- no `remote_install` success while dependencies are missing
+
 ## Success Result
 
 Success statuses:
@@ -82,6 +111,7 @@ Required success evidence:
 - ordered `explanation`
 - local `manifest` when available
 - `installed_path` for installed or created results
+- `usability_verification` for `remote_install`
 
 ## Failure Result
 
@@ -108,6 +138,11 @@ Accepted stage values:
 - `remote_confirmation_required`
 - `remote_install`
 - `remote_install_rejected`
+- `dependency_confirmation_required`
+- `dependency_install`
+- `dependency_install_rejected`
+- `execution_verification`
+- `execution_verification_failed`
 - `remote_miss`
 - `remote_disabled`
 - `local_create_fallback`
@@ -119,3 +154,8 @@ Every acquisition result must include explanation steps sufficient to reconstruc
 ## Runtime Tool
 
 `skill_first_level_acquire` accepts the same logical request fields and returns the same serialized result contract. The tool is not a run mainline and does not assemble or execute second-level skills.
+
+Dependency confirmation uses the same tool: the first confirmed remote install may
+return `dependency_confirmation_required`; the caller then invokes the same tool
+with `dependency_confirmation`, `confirmed_dependency_plan_id`, and
+`confirmed_skill_id`.

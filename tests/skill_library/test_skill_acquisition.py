@@ -1,6 +1,7 @@
 import importlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,7 @@ from modules.data_ingest.skill_registry.creation_service import SkillCreationSer
 from modules.data_ingest.skill_registry.factory import SkillFactory
 from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
 from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
+from modules.data_ingest.skill_registry.usability import SkillUsabilityVerifier
 from modules.orchestration.runtime.tools.base import ToolResult
 from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.skill_registry import SkillFirstLevelAcquireTool
@@ -70,11 +72,13 @@ class FakeRemoteSource:
         library,
         items=None,
         install_blocked=False,
+        skill_markdown=None,
         source_type=SkillSourceType.SKILLHUB,
     ):
         self.library = library
         self.items = items or []
         self.install_blocked = install_blocked
+        self.skill_markdown = skill_markdown
         self.search_calls = 0
         self.install_calls = 0
         self.inspect_calls = 0
@@ -133,6 +137,8 @@ class FakeRemoteSource:
             source_ref=source_ref,
             installed_by="fake_remote",
         )
+        if self.skill_markdown is not None:
+            bundle.skill_markdown = self.skill_markdown
         manifest = self.library.register_bundle(
             bundle,
             source_type=self.source_type.value,
@@ -168,7 +174,7 @@ def remote_weather_item(source_ref="remote-weather"):
     )
 
 
-def build_service(tmp_path, *, remote_source=None):
+def build_service(tmp_path, *, remote_source=None, usability_verifier=None):
     library = LocalSkillLibrary(
         tmp_path / "skills" / "user",
         default_root=tmp_path / "skills" / "default",
@@ -190,6 +196,7 @@ def build_service(tmp_path, *, remote_source=None):
         local_source=local_source,
         source_manager=FakeSourceManager({SkillSourceType.SKILLHUB: remote}),
         creation_service=creation_service,
+        usability_verifier=usability_verifier,
     )
     return service, library, local_source, remote, creation_service
 
@@ -219,6 +226,40 @@ def create_local_skill(library, *, name="Local Weather Skill"):
 
 def stages(result):
     return [step.stage for step in result.explanation]
+
+
+class FakeSkillEngine:
+    def __init__(self, *, success=True):
+        self.success = success
+        self.calls = []
+
+    async def execute(self, *, skill_markdown, inputs):
+        self.calls.append({"skill_markdown": skill_markdown, "inputs": inputs})
+        return SimpleNamespace(
+            success=self.success,
+            output=json.dumps({"result_path": "/tmp/openuniflo-verification.json"}),
+            status="completed" if self.success else "failed",
+            error_summary="" if self.success else "verification failed",
+            error="" if self.success else "safe bounded failure",
+        )
+
+
+class FakeCommandTool:
+    def __init__(self, installed):
+        self.installed = installed
+        self.calls = []
+
+    async def execute(self, command, **kwargs):
+        self.calls.append(command)
+        if command in {"npm install -g agent-browser", "agent-browser install"}:
+            self.installed["agent-browser"] = True
+        return SimpleNamespace(
+            success=True,
+            status="completed",
+            output="ok",
+            error="",
+            error_summary="",
+        )
 
 
 @pytest.mark.asyncio
@@ -519,6 +560,293 @@ async def test_bounded_failure_when_enabled_paths_cannot_produce_skill(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_remote_install_missing_allowlisted_dependency_requires_confirmation(
+    tmp_path, monkeypatch
+):
+    agent_browser_markdown = """---
+name: "Agent Browser Skill"
+description: "Use agent-browser for browser data acquisition."
+allowed-tools:
+  - Bash(agent-browser:*)
+---
+
+```bash
+agent-browser --version
+```
+"""
+    original_which = __import__("shutil").which
+
+    def fake_which(binary):
+        if binary == "agent-browser":
+            return None
+        return original_which(binary)
+
+    monkeypatch.setattr(
+        "modules.data_ingest.skill_registry.usability.shutil.which", fake_which
+    )
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("agent-browser-skill")],
+        skill_markdown=agent_browser_markdown,
+    )
+    service, library, _, remote, creation = build_service(tmp_path, remote_source=remote)
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "用浏览器帮我获取网页数据",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "agent-browser-skill",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED
+    assert result.pending_dependency_plan is not None
+    assert result.pending_dependency_plan.dependencies == ["agent-browser"]
+    assert result.usability_verification is not None
+    assert result.usability_verification.execution_verified is False
+    assert SkillAcquisitionStage.DEPENDENCY_CONFIRMATION_REQUIRED in stages(result)
+    assert SkillAcquisitionStage.REMOTE_INSTALL not in stages(result)
+    assert creation.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_dependency_confirmation_reject_enters_create_fallback(tmp_path):
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("needs-deps")])
+    service, library, _, remote, creation = build_service(tmp_path, remote_source=remote)
+    remote.library = library
+    installed = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "needs-deps",
+        }
+    )
+    assert installed.status == SkillAcquisitionStatus.REMOTE_INSTALL
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": True,
+            "remote_sources": ["skillhub"],
+            "dependency_confirmation": "reject",
+            "confirmed_dependency_plan_id": "dep-test",
+            "confirmed_skill_id": installed.skill_id,
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK
+    assert stages(result) == [
+        SkillAcquisitionStage.DEPENDENCY_INSTALL_REJECTED,
+        SkillAcquisitionStage.LOCAL_CREATE_FALLBACK,
+    ]
+    assert creation.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_dependency_confirmation_confirm_installs_allowlisted_dependency(
+    tmp_path, monkeypatch
+):
+    installed = {"agent-browser": False}
+    original_which = __import__("shutil").which
+
+    def fake_which(binary):
+        if binary == "agent-browser":
+            return "/usr/local/bin/agent-browser" if installed["agent-browser"] else None
+        return original_which(binary)
+
+    monkeypatch.setattr(
+        "modules.data_ingest.skill_registry.usability.shutil.which", fake_which
+    )
+    command_tool = FakeCommandTool(installed)
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(success=True),
+        command_tool=command_tool,
+    )
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("needs-agent-browser")],
+        skill_markdown="""---
+name: "Agent Browser Skill"
+description: "Use agent-browser for browser data acquisition."
+allowed-tools:
+  - Bash(agent-browser:*)
+---
+
+```bash
+agent-browser --version
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    pending = await service.acquire_first_level_skill(
+        {
+            "query": "browser data acquisition",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "needs-agent-browser",
+        }
+    )
+    assert pending.status == SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED
+
+    confirmed = await service.acquire_first_level_skill(
+        {
+            "query": "browser data acquisition",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "dependency_confirmation": "confirm",
+            "confirmed_dependency_plan_id": pending.pending_dependency_plan.plan_id,
+            "confirmed_skill_id": pending.skill_id,
+            "allow_dependency_install": True,
+        }
+    )
+
+    assert confirmed.status == SkillAcquisitionStatus.REMOTE_INSTALL
+    assert confirmed.usability_verification is not None
+    assert confirmed.usability_verification.dependency_install_attempted is True
+    assert command_tool.calls == ["npm install -g agent-browser", "agent-browser install"]
+    assert SkillAcquisitionStage.DEPENDENCY_INSTALL in stages(confirmed)
+    assert SkillAcquisitionStage.EXECUTION_VERIFICATION in stages(confirmed)
+    assert SkillAcquisitionStage.REMOTE_INSTALL in stages(confirmed)
+
+
+@pytest.mark.asyncio
+async def test_bash_document_skill_selects_minimum_verification_command(tmp_path):
+    engine = FakeSkillEngine(success=True)
+    verifier = SkillUsabilityVerifier(skill_engine=engine)
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("bash-doc")],
+        skill_markdown="""---
+name: "Weather CLI Skill"
+description: "Weather forecast CLI examples."
+bins:
+  - python3
+  - definitely-missing-optional-bin
+---
+
+```bash
+definitely-missing-optional-bin --unused
+python3 -c 'print("open-meteo forecast_days")'
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast_days open-meteo",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "bash-doc",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.REMOTE_INSTALL
+    assert result.usability_verification is not None
+    assert result.usability_verification.selected_command == (
+        "python3 -c 'print(\"open-meteo forecast_days\")'"
+    )
+    assert "definitely-missing-optional-bin" not in engine.calls[0]["skill_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_remote_execution_verification_failure_returns_failure_or_fallback(tmp_path):
+    verifier = SkillUsabilityVerifier(skill_engine=FakeSkillEngine(success=False))
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("bad-exec")])
+    service, library, _, remote, creation = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    failed = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "bad-exec",
+        }
+    )
+
+    assert failed.status == SkillAcquisitionStatus.FAILED
+    assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(failed)
+    assert SkillAcquisitionStage.REMOTE_INSTALL not in stages(failed)
+    assert creation.calls == 0
+    serialized = json.dumps(failed.model_dump(mode="json"), ensure_ascii=False)
+    assert "Traceback" not in serialized
+    assert "secret" not in serialized.lower()
+
+    fallback_service, fallback_library, _, fallback_remote, fallback_creation = build_service(
+        tmp_path / "fallback", remote_source=remote, usability_verifier=verifier
+    )
+    fallback_remote.library = fallback_library
+    fallback = await fallback_service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": True,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "bad-exec",
+        }
+    )
+    assert fallback.status == SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK
+    assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(fallback)
+    assert fallback_creation.calls == 1
+
+
+@pytest.mark.asyncio
 async def test_runtime_tool_serializes_switches_and_confirmation(monkeypatch):
     seen = {}
 
@@ -551,6 +879,11 @@ async def test_runtime_tool_serializes_switches_and_confirmation(monkeypatch):
         remote_confirmation="confirm",
         confirmed_source_type="skillhub",
         confirmed_source_ref="remote-weather",
+        dependency_confirmation="confirm",
+        confirmed_dependency_plan_id="dep-test",
+        confirmed_skill_id="skill-test",
+        allow_dependency_install=True,
+        verification_inputs={"city": "Shanghai"},
     )
 
     assert isinstance(result, ToolResult)
@@ -563,6 +896,11 @@ async def test_runtime_tool_serializes_switches_and_confirmation(monkeypatch):
     assert seen["remote_confirmation"] == "confirm"
     assert seen["confirmed_source_type"] == "skillhub"
     assert seen["confirmed_source_ref"] == "remote-weather"
+    assert seen["dependency_confirmation"] == "confirm"
+    assert seen["confirmed_dependency_plan_id"] == "dep-test"
+    assert seen["confirmed_skill_id"] == "skill-test"
+    assert seen["allow_dependency_install"] is True
+    assert seen["verification_inputs"] == {"city": "Shanghai"}
 
 
 def test_import_startup_boundaries():

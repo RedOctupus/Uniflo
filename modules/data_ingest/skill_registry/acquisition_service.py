@@ -18,8 +18,10 @@ from modules.data_ingest.skill_registry.sources.manager import (
     SkillSourceManager,
     skill_source_manager,
 )
+from modules.data_ingest.skill_registry.usability import SkillUsabilityVerifier
 from shared.schemas.skill_acquisition import (
     PendingRemoteCandidate,
+    SkillAcquisitionDependencyConfirmation,
     SkillAcquisitionExplanationStep,
     SkillAcquisitionNeed,
     SkillAcquisitionRemoteConfirmation,
@@ -212,12 +214,14 @@ class SkillAcquisitionService:
         local_source: LocalSkillSource | None = None,
         source_manager: SkillSourceManager | None = None,
         creation_service: SkillCreationService | None = None,
+        usability_verifier: SkillUsabilityVerifier | None = None,
         need_interpreter: SkillAcquisitionNeedInterpreter | None = None,
     ) -> None:
         self.library = library or skill_library
         self.local_source = local_source or LocalSkillSource(self.library)
         self.source_manager = source_manager or skill_source_manager
         self.creation_service = creation_service or skill_creation_service
+        self.usability_verifier = usability_verifier or SkillUsabilityVerifier()
         self.need_interpreter = need_interpreter or SkillAcquisitionNeedInterpreter()
 
     async def acquire_first_level_skill(
@@ -241,6 +245,12 @@ class SkillAcquisitionService:
             return self._failed(explanation, "Acquisition request is invalid.")
 
         need = await self.need_interpreter.interpret(payload)
+
+        if payload.dependency_confirmation != SkillAcquisitionDependencyConfirmation.NONE:
+            result = await self._handle_dependency_confirmation(payload, need, explanation)
+            if result is not None:
+                return result
+            return await self._finish_with_create_or_failure(payload, need, explanation)
 
         if payload.remote_confirmation != SkillAcquisitionRemoteConfirmation.NONE:
             result = await self._handle_remote_confirmation(payload, need, explanation)
@@ -572,6 +582,7 @@ class SkillAcquisitionService:
             source_ref,
             platform=platform or "generic",
             category=category or "tools",
+            target_library=self.library,
         )
         if install_result.state != SkillSourceState.RUNNABLE or not install_result.skill_id:
             explanation.append(
@@ -599,12 +610,179 @@ class SkillAcquisitionService:
             return None
 
         manifest = self.library.get_manifest(install_result.skill_id)
+        usability_result = await self._verify_remote_install_usability(
+            request=request,
+            need=need,
+            manifest=manifest,
+            explanation=explanation,
+            dependency_install_confirmed=False,
+        )
+        if usability_result is not None:
+            return usability_result
+
+        # Verification failed and no pending dependency confirmation was returned.
+        return None
+
+    async def _handle_dependency_confirmation(
+        self,
+        request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
+        explanation: list[SkillAcquisitionExplanationStep],
+    ) -> SkillAcquisitionResult | None:
+        source_type = None
+        source_ref = ""
+        try:
+            manifest = self.library.get_manifest(request.confirmed_skill_id)
+            try:
+                source_type = SkillSourceType(manifest.source_type)
+            except Exception:
+                source_type = None
+            source_ref = manifest.source_ref
+        except Exception as exc:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.FAILURE,
+                    "Confirmed dependency skill is unavailable.",
+                    blocked_reason=self._safe_error(exc),
+                )
+            )
+            return None
+
+        if request.dependency_confirmation == SkillAcquisitionDependencyConfirmation.REJECT:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.DEPENDENCY_INSTALL_REJECTED,
+                    "User rejected dependency installation.",
+                    source_type=source_type,
+                    source_ref=source_ref,
+                    metadata={
+                        "skill_id": manifest.skill_id,
+                        "dependency_plan_id": request.confirmed_dependency_plan_id,
+                    },
+                )
+            )
+            return None
+
+        if not request.allow_dependency_install:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.FAILURE,
+                    "Dependency installation is disabled by request.",
+                    source_type=source_type,
+                    source_ref=source_ref,
+                    blocked_reason="allow_dependency_install=false",
+                )
+            )
+            return None
+
+        explanation.append(
+            self._step(
+                SkillAcquisitionStage.DEPENDENCY_INSTALL,
+                "Installing allowlisted dependencies after user confirmation.",
+                source_type=source_type,
+                source_ref=source_ref,
+                metadata={
+                    "skill_id": manifest.skill_id,
+                    "dependency_plan_id": request.confirmed_dependency_plan_id,
+                },
+            )
+        )
+        return await self._verify_remote_install_usability(
+            request=request,
+            need=need,
+            manifest=manifest,
+            explanation=explanation,
+            dependency_install_confirmed=True,
+        )
+
+    async def _verify_remote_install_usability(
+        self,
+        *,
+        request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
+        manifest: Any,
+        explanation: list[SkillAcquisitionExplanationStep],
+        dependency_install_confirmed: bool,
+    ) -> SkillAcquisitionResult | None:
+        bundle = self.library.load_bundle(manifest.skill_id)
+        verification_inputs = self._verification_inputs_from_acquisition(request, need)
+        gate = await self.usability_verifier.verify(
+            bundle=bundle,
+            need=need,
+            verification_inputs=verification_inputs,
+            allow_dependency_install=request.allow_dependency_install,
+            dependency_install_confirmed=dependency_install_confirmed,
+        )
+        source_type = None
+        try:
+            source_type = SkillSourceType(manifest.source_type)
+        except Exception:
+            pass
+
+        if gate.pending_dependency_plan is not None:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.DEPENDENCY_CONFIRMATION_REQUIRED,
+                    "Installed remote skill requires user confirmation before dependency installation.",
+                    source_type=source_type,
+                    source_ref=manifest.source_ref,
+                    blocked_reason=", ".join(gate.pending_dependency_plan.dependencies),
+                    metadata={
+                        "skill_id": manifest.skill_id,
+                        "dependency_plan_id": gate.pending_dependency_plan.plan_id,
+                    },
+                )
+            )
+            return SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED,
+                skill_id=manifest.skill_id,
+                manifest=manifest,
+                installed_path=manifest.skill_dir or "",
+                source_type=source_type,
+                source_ref=manifest.source_ref,
+                pending_dependency_plan=gate.pending_dependency_plan,
+                usability_verification=gate.verification,
+                explanation=explanation,
+            )
+
+        if not gate.verification.execution_verified:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED,
+                    "Installed remote skill failed dependency or execution usability verification.",
+                    source_type=source_type,
+                    source_ref=manifest.source_ref,
+                    blocked_reason=gate.verification.blocked_reason
+                    or gate.verification.summary
+                    or "remote usability verification failed",
+                    metadata={
+                        "skill_id": manifest.skill_id,
+                        "missing_dependencies": gate.verification.missing_dependencies,
+                        "execution_status": gate.verification.execution_status,
+                    },
+                )
+            )
+            return None
+
+        explanation.append(
+            self._step(
+                SkillAcquisitionStage.EXECUTION_VERIFICATION,
+                "Installed remote skill passed dependency readiness and minimum execution verification.",
+                source_type=source_type,
+                source_ref=manifest.source_ref,
+                metadata={
+                    "skill_id": manifest.skill_id,
+                    "execution_status": gate.verification.execution_status,
+                    "report_path": gate.verification.report_path,
+                },
+            )
+        )
         explanation.append(
             self._step(
                 SkillAcquisitionStage.REMOTE_INSTALL,
-                "Installed confirmed remote first-level skill and verified local runnable state.",
-                source_type=request.confirmed_source_type,
-                source_ref=source_ref,
+                "Installed confirmed remote first-level skill and verified direct usability.",
+                source_type=source_type,
+                source_ref=manifest.source_ref,
                 metadata={"skill_id": manifest.skill_id, "confirmation": "confirm"},
             )
         )
@@ -612,9 +790,10 @@ class SkillAcquisitionService:
             status=SkillAcquisitionStatus.REMOTE_INSTALL,
             skill_id=manifest.skill_id,
             manifest=manifest,
-            installed_path=install_result.installed_path,
-            source_type=request.confirmed_source_type,
-            source_ref=source_ref,
+            installed_path=manifest.skill_dir or "",
+            source_type=source_type,
+            source_ref=manifest.source_ref,
+            usability_verification=gate.verification,
             explanation=explanation,
         )
 
@@ -771,6 +950,14 @@ class SkillAcquisitionService:
             adapter_name="mock",
             verification_inputs={"query": request.query, **need.constraints},
         )
+
+    @staticmethod
+    def _verification_inputs_from_acquisition(
+        request: SkillAcquisitionRequest, need: SkillAcquisitionNeed
+    ) -> dict[str, Any]:
+        if request.verification_inputs:
+            return dict(request.verification_inputs)
+        return {"query": request.query, **need.constraints}
 
     def _pending_candidate(
         self,

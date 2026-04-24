@@ -120,6 +120,24 @@
 
 ---
 
+## Phase 8: Remote Install Usability Gate (P2-2 Acceptance Completion)
+
+**Purpose**: Ensure confirmed remote installs are directly usable before returning `remote_install`.
+
+- [x] T027 Update `specs/009-first-level-skill-acquisition/spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/first-level-acquisition.md`, and `quickstart.md` for remote usability gate scope
+- [x] T028 [P] Add dependency confirmation and usability verification contract fields in `shared/schemas/skill_acquisition.py`
+- [x] T029 [P] Add remote usability verifier for dependency extraction, allowlisted dependency install, and minimum execution verification in `modules/data_ingest/skill_registry/usability.py`
+- [x] T030 Add dependency confirmation handling and remote usability gate integration in `modules/data_ingest/skill_registry/acquisition_service.py`
+- [x] T031 Extend `skill_first_level_acquire` dependency confirmation and verification parameters in `modules/orchestration/runtime/tools/skill_registry.py`
+- [x] T032 [P] Add automated tests for dependency confirmation, dependency rejection, allowlisted dependency install, agent-browser missing dependency, bash minimum command selection, and execution verification failure in `tests/skill_library/test_skill_acquisition.py`
+- [x] T033 [P] Add source/import regression tests for SkillsMP preferred source-ref install behavior and direct usability verification helpers in `tests/skill_library/test_skill_sources.py`
+- [x] T034 Update `docs/architecture/first_level_skill_acquisition.md`, `skills/README.md`, and `specs/009-first-level-skill-acquisition/quickstart.md` with remote usability gate behavior and observed validation
+- [x] T035 Run targeted pytest and import/startup checks
+- [x] T036 Run real DeepSeek + SkillsMP validation for weather remote install execution verification and agent-browser dependency-gate behavior
+- [x] T037 Mark Phase 8 tasks complete and commit focused changes
+
+---
+
 ## Dependencies & Execution Order
 
 - Phase 1 is complete before implementation.
@@ -128,6 +146,7 @@
 - US2 remote confirmation should land before US3 remote reject/failure fallback.
 - US4 docs and validation evidence depend on stable behavior.
 - Phase 7 runs after all behavior and docs are complete.
+- Phase 8 is a follow-on P2-2 acceptance completion and must update contracts before implementation.
 
 ## Parallel Opportunities
 
@@ -143,3 +162,4 @@
 4. Implement controlled creation fallback switch and bounded failure.
 5. Extend runtime tool and docs.
 6. Run automated checks, live validations, bugfix loops, task marking, and commit.
+7. Add remote usability gate contracts, verifier, integration, tests, validation evidence, and commit without entering P2-3.

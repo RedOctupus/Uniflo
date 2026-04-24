@@ -5,7 +5,7 @@
 
 ## Summary
 
-Complete P2-2 acceptance gaps in the existing first-level skill acquisition slice. The service will accept natural-language needs, derive bounded first-level acquisition hints, enforce independent local/remote/create switches, pause remote hits for explicit confirmation, install only confirmed remote candidates, verify runnable state locally, and use P2-1 controlled creation only as an enabled fallback. The runtime tool exposes the same contract. Tests and docs cover all switch combinations, disabled-path proof, bounded failure, live LLM validation, and real SkillsMP attempt/blocked evidence.
+Complete P2-2 acceptance gaps in the existing first-level skill acquisition slice. The service will accept natural-language needs, derive bounded first-level acquisition hints, enforce independent local/remote/create switches, pause remote hits for explicit confirmation, install only confirmed remote candidates, and return remote install success only after local eligibility, dependency readiness, and minimum execution verification pass. Missing allowlisted dependencies require a second user confirmation gate before install. P2-1 controlled creation remains the enabled fallback for miss/reject/failure. The runtime tool exposes the same contract. Tests and docs cover all switch combinations, disabled-path proof, dependency confirmation, execution verification, bounded failure, live LLM validation, and real SkillsMP attempt/blocked evidence.
 
 ## Technical Context
 
@@ -15,7 +15,7 @@ Complete P2-2 acceptance gaps in the existing first-level skill acquisition slic
 **Testing**: pytest unit/service-style tests under `tests/skill_library/`, plus import/startup checks and manual/live validation notes
 **Target Platform**: Local Uniflo backend/runtime environment on macOS/Linux
 **Project Type**: Layered Python backend service with runtime tool wrappers
-**Performance Goals**: Local-hit path must not call remote/create; pending remote confirmation must not install; confirmed remote install stops after first verified runnable hit
+**Performance Goals**: Local-hit path must not call remote/create; pending remote confirmation must not install; confirmed remote install stops only after first directly usable skill passes eligibility, dependency readiness, and minimum execution verification
 **Constraints**: Must stay inside P2-2; no second-level assembly/execution, no assetization, no HTTP route or CLI command, no P1 mainline rewrite, no raw provider payload/secret/stack trace exposure
 **Scale/Scope**: Additive schema/service/tool updates, targeted source client fix, focused tests, docs/spec artifacts, and validation evidence
 
@@ -56,6 +56,7 @@ modules/
 │   ├── public_api.py
 │   └── skill_registry/
 │       ├── acquisition_service.py
+│       ├── usability.py
 │       └── sources/
 └── orchestration/
     └── runtime/
@@ -91,6 +92,10 @@ tests/
    - `SKILLSMP_API_BASE`, `SKILLSMP_AUTH_SCHEME`, and `SKILLSMP_API_KEY` are read from environment/ancestor `.env`.
    - Logs and docs must not leak the key.
    - Sandbox/network failures require an escalated retry before declaring provider/environment block.
+5. Confirm remote usability gate:
+   - Confirmed remote installs are not successful until dependency checks and minimum execution verification pass.
+   - Missing allowlisted dependencies return pending dependency confirmation; initial allowlist contains `agent-browser`.
+   - Document-style bash skills use one safe selected verification command; structured JSON skills use the existing skill engine path.
 
 ## Phase 1: Design & Contracts
 
@@ -100,15 +105,19 @@ Update `shared/schemas/skill_acquisition.py` with:
 
 - Path switches: `allow_local_search`, `allow_remote_search`, `allow_create_fallback`.
 - Confirmation fields: `remote_confirmation`, `confirmed_source_type`, `confirmed_source_ref`.
+- Dependency confirmation fields: `dependency_confirmation`, `confirmed_dependency_plan_id`, `confirmed_skill_id`, `allow_dependency_install`, `verification_inputs`.
 - Status `remote_confirmation_required`.
-- Stages `local_disabled`, `remote_disabled`, `create_disabled`, `remote_confirmation_required`, `remote_install_rejected`, plus existing hit/miss/install/create/failure stages.
+- Status `dependency_confirmation_required`.
+- Stages `local_disabled`, `remote_disabled`, `create_disabled`, `remote_confirmation_required`, `remote_install_rejected`, `dependency_confirmation_required`, `dependency_install`, `dependency_install_rejected`, `execution_verification`, `execution_verification_failed`, plus existing hit/miss/install/create/failure stages.
 - Pending remote candidate fields on result.
+- Pending dependency plan and usability verification fields on result.
 - Bounded natural-language interpretation metadata in explanation steps.
 
 ### Contract Changes
 
 - Keep `modules.data_ingest.public_api.acquire_first_level_skill(request)` as the public Python entry.
 - Extend runtime tool `skill_first_level_acquire` with switches and confirmation fields.
+- Extend runtime tool `skill_first_level_acquire` with dependency confirmation and verification input fields.
 - Keep one result shape across service, public API, and tool.
 - Fix SkillsMP source/client to respect configured `SKILLSMP_API_BASE`.
 
@@ -139,6 +148,14 @@ Remote search may return candidates, but install happens only after confirmation
 
 The fallback builds or uses a `SkillCreationRequest` and calls `SkillCreationService.create_skill()`. It does not introduce arbitrary automatic generation, multi-skill assembly, or second-level assets.
 
+### Decision 6: Remote install usability gate is mandatory
+
+Every confirmed remote install must pass a shared usability verifier. The verifier checks command/tool dependencies, offers allowlisted dependency install only after explicit confirmation, and executes a minimum verification path. A remote install that fails this gate returns pending dependency confirmation, creation fallback, or bounded failure; it never returns fake `remote_install`.
+
+### Decision 7: Dependency install is allowlisted and confirmation-gated
+
+The initial allowlist contains `agent-browser`. The installer uses the documented commands `npm install -g agent-browser` and `agent-browser install` only after caller confirmation. Non-allowlisted missing dependencies remain blocked.
+
 ## Implementation Strategy
 
 ### Increment 1: Spec-kit artifacts and contracts
@@ -158,12 +175,16 @@ The fallback builds or uses a `SkillCreationRequest` and calls `SkillCreationSer
 - Enforce remote switch.
 - Return pending confirmation on remote hit.
 - Install only confirmed candidate, verify locally, and support rejection/failure fallback.
+- Run dependency readiness and minimum execution verification before `remote_install`.
+- Return dependency confirmation when allowlisted dependencies are missing.
+- Install confirmed allowlisted dependencies and rerun verification.
 
 ### Increment 4: Creation fallback, runtime tool, docs
 
 - Enforce create switch and P2-1 fallback.
 - Extend runtime tool.
 - Update architecture docs, skills README, quickstart, and validation evidence.
+- Add remote usability docs and tests proving no fake runnable success.
 
 ## Validation Plan
 

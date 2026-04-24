@@ -14,9 +14,10 @@
 2. 本地 hit 时直接返回 `local_hit`，不调用远程搜索或创建。
 3. 当本地 miss 或 local disabled，且 `allow_remote_search=true` 时，检索远程一级 skill。
 4. 远程 hit 时返回 `remote_confirmation_required`，包含候选摘要、来源、安装理由和风险/边界说明；此时不得下载安装。
-5. 只有用户确认后，才安装远程 skill，并通过本地 eligibility/runnable 验证；成功返回 `remote_install`。
-6. 远程 miss、用户拒绝或安装失败时，只有 `allow_create_fallback=true` 才调用 `P2-1` controlled creation fallback。
-7. 创建成功返回 `local_create_fallback`；所有启用路径都不能产出 runnable skill 时返回 bounded `failed`。
+5. 只有用户确认后，才安装远程 skill。安装后必须通过本地 eligibility/runnable、依赖就绪检查和最小执行验证，成功才返回 `remote_install`。
+6. 如果远程 skill 缺少 allowlist 外部依赖，先返回 `dependency_confirmation_required`，用户确认后才安装依赖并继续验证。
+7. 远程 miss、用户拒绝、安装失败、依赖拒绝或执行验证失败时，只有 `allow_create_fallback=true` 才调用 `P2-1` controlled creation fallback。
+8. 创建成功返回 `local_create_fallback`；所有启用路径都不能产出 runnable skill 时返回 bounded `failed`。
 
 正式入口：
 
@@ -37,6 +38,10 @@
 - 可选 `remote_source_ref`
 - 可选 `remote_confirmation`
 - 可选 `confirmed_source_type` / `confirmed_source_ref`
+- 可选 `dependency_confirmation`
+- 可选 `confirmed_dependency_plan_id` / `confirmed_skill_id`
+- 可选 `allow_dependency_install`
+- 可选 `verification_inputs`
 - 可选 `creation_request`
 
 `SkillAcquisitionResult` 至少包含：
@@ -48,6 +53,8 @@
 - `source_type`
 - `source_ref`
 - `pending_remote_candidate`
+- `pending_dependency_plan`
+- `usability_verification`
 - `explanation`
 - `failure`
 
@@ -60,6 +67,11 @@ explanation stage 覆盖：
 - `remote_confirmation_required`
 - `remote_install`
 - `remote_install_rejected`
+- `dependency_confirmation_required`
+- `dependency_install`
+- `dependency_install_rejected`
+- `execution_verification`
+- `execution_verification_failed`
 - `remote_miss`
 - `remote_disabled`
 - `local_create_fallback`
@@ -67,6 +79,20 @@ explanation stage 覆盖：
 - `failure`
 
 Disabled path 必须出现在 explanation 中，且测试用 call count 证明对应路径没有被调用。
+
+## Remote Install Usability Gate
+
+`remote_install` 现在表示“安装后可直接使用”，不再只表示 `SKILL.md` 已导入。本 gate 覆盖所有远程来源：
+
+1. 远程候选必须先经过 `remote_confirmation_required`，确认后才安装。
+2. 安装结果必须通过 `LocalSkillSource.check_eligibility()`。
+3. 系统从 `SKILL.md` front matter 的 `bins`、`allowed-tools`、JSON step 和 bash 示例中识别外部命令依赖。
+4. 缺失 allowlist 依赖时返回 `dependency_confirmation_required`；初始 allowlist 只包含 `agent-browser`，安装计划为 `npm install -g agent-browser` 和 `agent-browser install`。
+5. 用户拒绝依赖安装时返回 bounded 结果；若 `allow_create_fallback=true`，进入 P2-1 controlled creation fallback。
+6. 依赖就绪后执行最小验证。JSON / skill-exec skill 使用 `SkillEngineExecuteTool`；文档型 bash skill 只选择与当前 query/constraint 最相关且安全的一条最小命令。
+7. 最小执行失败时记录 `execution_verification_failed`，不得返回 `remote_install`。
+
+该 gate 不绕过登录、验证码或平台风控，也不把浏览器操作扩展成自动编排；Playwright MCP 浏览器数据获取仍记录在 follow-up 中。
 
 ## Remote Source Boundary
 

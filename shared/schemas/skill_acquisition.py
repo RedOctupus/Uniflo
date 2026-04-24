@@ -18,6 +18,11 @@ class SkillAcquisitionStage(str, Enum):
     REMOTE_CONFIRMATION_REQUIRED = "remote_confirmation_required"
     REMOTE_INSTALL = "remote_install"
     REMOTE_INSTALL_REJECTED = "remote_install_rejected"
+    DEPENDENCY_CONFIRMATION_REQUIRED = "dependency_confirmation_required"
+    DEPENDENCY_INSTALL = "dependency_install"
+    DEPENDENCY_INSTALL_REJECTED = "dependency_install_rejected"
+    EXECUTION_VERIFICATION = "execution_verification"
+    EXECUTION_VERIFICATION_FAILED = "execution_verification_failed"
     REMOTE_MISS = "remote_miss"
     REMOTE_DISABLED = "remote_disabled"
     LOCAL_CREATE_FALLBACK = "local_create_fallback"
@@ -28,12 +33,19 @@ class SkillAcquisitionStage(str, Enum):
 class SkillAcquisitionStatus(str, Enum):
     LOCAL_HIT = "local_hit"
     REMOTE_CONFIRMATION_REQUIRED = "remote_confirmation_required"
+    DEPENDENCY_CONFIRMATION_REQUIRED = "dependency_confirmation_required"
     REMOTE_INSTALL = "remote_install"
     LOCAL_CREATE_FALLBACK = "local_create_fallback"
     FAILED = "failed"
 
 
 class SkillAcquisitionRemoteConfirmation(str, Enum):
+    NONE = "none"
+    CONFIRM = "confirm"
+    REJECT = "reject"
+
+
+class SkillAcquisitionDependencyConfirmation(str, Enum):
     NONE = "none"
     CONFIRM = "confirm"
     REJECT = "reject"
@@ -73,6 +85,27 @@ class PendingRemoteCandidate(BaseModel):
     boundary: str = ""
 
 
+class PendingDependencyPlan(BaseModel):
+    plan_id: str
+    skill_id: str
+    dependencies: List[str] = Field(default_factory=list)
+    install_commands: List[str] = Field(default_factory=list)
+    risk_summary: str = ""
+    boundary: str = ""
+
+
+class SkillUsabilityVerification(BaseModel):
+    dependency_ready: bool = False
+    missing_dependencies: List[str] = Field(default_factory=list)
+    dependency_install_attempted: bool = False
+    execution_verified: bool = False
+    execution_status: str = ""
+    selected_command: str = ""
+    report_path: str = ""
+    summary: str = ""
+    blocked_reason: str = ""
+
+
 class SkillAcquisitionRequest(BaseModel):
     query: str
     platform: Optional[str] = None
@@ -89,6 +122,13 @@ class SkillAcquisitionRequest(BaseModel):
     )
     confirmed_source_type: Optional[SkillSourceType] = None
     confirmed_source_ref: str = ""
+    dependency_confirmation: SkillAcquisitionDependencyConfirmation = (
+        SkillAcquisitionDependencyConfirmation.NONE
+    )
+    confirmed_dependency_plan_id: str = ""
+    confirmed_skill_id: str = ""
+    allow_dependency_install: bool = True
+    verification_inputs: Dict[str, Any] = Field(default_factory=dict)
     allow_create_fallback: bool = True
     creation_request: Optional[SkillCreationRequest] = None
 
@@ -118,6 +158,11 @@ class SkillAcquisitionRequest(BaseModel):
                 raise ValueError(
                     "remote confirmation requires confirmed_source_type and confirmed_source_ref"
                 )
+        if self.dependency_confirmation != SkillAcquisitionDependencyConfirmation.NONE:
+            if not self.confirmed_dependency_plan_id or not self.confirmed_skill_id:
+                raise ValueError(
+                    "dependency confirmation requires confirmed_dependency_plan_id and confirmed_skill_id"
+                )
         return self
 
 
@@ -129,5 +174,7 @@ class SkillAcquisitionResult(BaseModel):
     source_type: Optional[SkillSourceType] = None
     source_ref: str = ""
     pending_remote_candidate: Optional[PendingRemoteCandidate] = None
+    pending_dependency_plan: Optional[PendingDependencyPlan] = None
+    usability_verification: Optional[SkillUsabilityVerification] = None
     explanation: List[SkillAcquisitionExplanationStep] = Field(default_factory=list)
     failure: str = ""

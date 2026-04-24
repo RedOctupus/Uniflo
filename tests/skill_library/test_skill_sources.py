@@ -8,6 +8,7 @@ from modules.data_ingest.skill_registry.parser import parse_skill_markdown
 from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
 from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
 from modules.data_ingest.skill_registry.sources.manager import skill_source_manager
+from modules.data_ingest.skill_registry.sources.skillsmp import SkillsMPSource
 from modules.orchestration.runtime.tools.base import ToolResult
 from shared.schemas.skill_source import (
     EligibilityCheckSchema,
@@ -214,6 +215,40 @@ async def test_skillsmp_install_prefers_skill_named_by_source_ref(tmp_path):
     assert manifest.name == "weather"
     bundle = library.load_bundle(manifest.skill_id)
     assert parse_skill_markdown(bundle.skill_markdown).name == "weather"
+
+
+@pytest.mark.asyncio
+async def test_skillsmp_source_install_uses_injected_target_library(tmp_path):
+    library = LocalSkillLibrary(
+        tmp_path / "skills" / "user",
+        default_root=tmp_path / "skills" / "default",
+    )
+    remote_root = tmp_path / "remote_package" / ".agents" / "skills"
+    weather = remote_root / "weather"
+    weather.mkdir(parents=True)
+    (weather / "SKILL.md").write_text(
+        "---\nname: weather\ndescription: weather forecast\n---\n```bash\necho weather\n```",
+        encoding="utf-8",
+    )
+
+    async def fake_install_skill_zip(source, cache_dir="", timeout=300.0, max_skills=30):
+        return {"skills": [{"name": "weather", "skillDir": str(weather)}]}
+
+    with patch(
+        "modules.data_ingest.providers.skillsmp_client.install_skill_zip",
+        side_effect=fake_install_skill_zip,
+    ):
+        install = await SkillsMPSource().install(
+            "https://github.com/yeheng/gasket/tree/main/workspace/skills/weather",
+            platform="weather",
+            category="forecast",
+            target_library=library,
+        )
+
+    assert install.state == SkillSourceState.RUNNABLE
+    manifest = library.get_manifest(install.skill_id)
+    assert manifest.skill_id == "weather_forecast_weather"
+    assert manifest.skill_dir.startswith(str(library.root))
 
 
 @pytest.mark.asyncio

@@ -41,3 +41,21 @@
 **Rationale**: Deterministic fake remote tests prove contract behavior without external dependencies. Live SkillsMP attempts prove provider integration is not silently skipped. A provider/environment blocker is acceptable only after the required attempt and escalation retry rules are followed.
 
 **Alternatives considered**: Optional live validation was rejected because the updated acceptance criteria require attempting SkillsMP with configured environment.
+
+## Decision: Remote install success requires a usability gate
+
+**Rationale**: A remote SKILL.md can be importable while still unusable because external CLI dependencies are missing or because document-style examples are not safe to execute as a full linear script. P2-2 must therefore distinguish importability, local eligibility, dependency readiness, and minimum execution verification.
+
+**Alternatives considered**: Keeping local eligibility as the only gate was rejected because it allows fake runnable results. Verifying only browser skills was rejected because the user selected all remote installs.
+
+## Decision: Missing external dependencies require user confirmation before install
+
+**Rationale**: Installing external CLI/browser dependencies is side-effectful and can affect the host environment. The service must return a pending dependency confirmation result for allowlisted dependencies and must never silently install arbitrary dependencies.
+
+**Alternatives considered**: Automatic dependency install was rejected for safety. Blocking all missing dependencies was rejected because the user selected user-confirmed installation for allowlisted dependencies.
+
+## Decision: Minimal execution chooses one safe verification candidate for bash-document skills
+
+**Rationale**: Some remote skills are documentation-style and include multiple bash examples. Treating every example as mandatory can fail on unrelated examples even when the relevant command solves the user need. P2-2 verification should execute one safe, relevant command for document-style skills, while structured JSON skills continue through the existing skill engine path.
+
+**Alternatives considered**: Executing every bash block was rejected because it caused false failures. Trusting any command without execution was rejected because it reintroduces fake runnable behavior.

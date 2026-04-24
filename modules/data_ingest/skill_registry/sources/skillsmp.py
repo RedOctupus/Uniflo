@@ -104,7 +104,8 @@ class SkillsMPSource(BaseSkillSource):
         try:
             platform = kwargs.get("platform", "generic")
             category = kwargs.get("category", "tools")
-            manifest = await skill_library.install_remote_skill(
+            target_library = kwargs.get("target_library") or skill_library
+            manifest = await target_library.install_remote_skill(
                 platform=platform,
                 category=category,
                 source_type="skillsmp",

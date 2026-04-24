@@ -129,8 +129,9 @@ class SkillHubSource(BaseSkillSource):
 
                 platform = kwargs.get("platform", "generic")
                 category = kwargs.get("category", "tools")
+                target_library = kwargs.get("target_library") or skill_library
 
-                manifest = skill_library.import_skill_from_path(
+                manifest = target_library.import_skill_from_path(
                     skill_root,
                     platform=platform,
                     category=category,

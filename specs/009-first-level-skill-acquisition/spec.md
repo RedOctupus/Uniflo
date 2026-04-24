@@ -3,8 +3,8 @@
 **Feature Branch**: `009-first-level-skill-acquisition`
 **Created**: 2026-04-24
 **Updated**: 2026-04-24
-**Status**: Acceptance Gap Completion
-**Input**: User description: "Complete P2-2 acceptance gaps for first-level skill retrieval/acquisition. Accept natural-language needs, support independent local search, remote search, and creation fallback switches, require user confirmation before remote install, and validate live LLM and SkillsMP behavior without entering P2-3 or later slices."
+**Status**: Acceptance Gap Completion + Remote Usability Gate
+**Input**: User description: "Complete P2-2 acceptance gaps for first-level skill retrieval/acquisition. Accept natural-language needs, support independent local search, remote search, and creation fallback switches, require user confirmation before remote install, validate live LLM and SkillsMP behavior, and ensure confirmed remote installs are directly usable through dependency checks and minimum execution verification without entering P2-3 or later slices."
 
 ## Product Fit & Scope *(mandatory)*
 
@@ -21,9 +21,10 @@
 - Search local runnable first-level skills first when local search is enabled.
 - Search remote first-level sources only when remote search is enabled and local search missed or was disabled.
 - Return a pending confirmation result when remote candidates are found; do not download or install until the caller confirms.
-- Install a confirmed remote candidate, then verify it through local eligibility/runnable checks before returning success.
+- Install a confirmed remote candidate, then verify it through local eligibility/runnable checks, dependency readiness, and minimum execution before returning success.
+- When an installed remote skill has missing allowlisted dependencies, return a dependency confirmation result before installing those dependencies; never silently install external CLI/browser dependencies.
 - Call P2-1 controlled creation fallback only when enabled and no enabled search/install path produced a runnable first-level skill, or when remote install is rejected/failed and fallback is enabled.
-- Return structured explanations for hit, miss, disabled, pending confirmation, install, create, bounded failure, and blocked reasons.
+- Return structured explanations for hit, miss, disabled, pending remote confirmation, pending dependency confirmation, dependency install/reject, execution verification, install, create, bounded failure, and blocked reasons.
 - Update the runtime tool, tests, docs, quickstart, and live validation notes for the completed P2-2 contract.
 
 **Out of Scope**:
@@ -34,6 +35,7 @@
 - Rewriting P1 create/plan/select/bind/approve/execute/checkpoint/recover mainline.
 - Broadening P2-1 into open-ended arbitrary skill generation.
 - Adding new HTTP routes or user-facing CLI commands in this slice.
+- Browser data acquisition via Playwright MCP, CAPTCHA bypass, account pools, or platform risk evasion.
 
 **External References** *(required if inspired by another project)*:
 
@@ -107,12 +109,34 @@ As a maintainer, I need structured explanation and validation evidence for every
 3. **Given** live SkillsMP credentials are present, **When** validation runs, **Then** the implementation attempts real remote search/acquisition before reporting provider/environment block.
 4. **Given** docs are updated, **When** a maintainer reads P2-2 docs, **Then** they can distinguish first-level acquisition from P2-3 and later work.
 
+---
+
+### User Story 5 - Verify Remote Installs Are Directly Usable (Priority: P2)
+
+As a caller, I need a confirmed remote install to prove it can actually run before the system returns success, so OpenUniflo does not pretend a merely imported SKILL.md is executable.
+
+**Why this priority**: Remote acquisition is only useful if the installed skill can be executed with its declared dependencies. This closes the gap found during live validation where a remote skill could be imported and marked runnable without proving practical usability.
+
+**Independent Test**: Confirm a deterministic remote skill that requires an external CLI. Verify the first post-install result is `dependency_confirmation_required`; after confirming dependency install, verify the service installs only allowlisted dependencies, runs minimum execution verification, and returns `remote_install` only when verification passes.
+
+**Acceptance Scenarios**:
+
+1. **Given** a confirmed remote install has all dependencies available, **When** minimum execution verification passes, **Then** the result is `remote_install` and explanation includes execution verification evidence.
+2. **Given** a confirmed remote install is missing an allowlisted dependency such as `agent-browser`, **When** dependency installation has not been confirmed, **Then** the result is `dependency_confirmation_required` and `remote_install` is not returned.
+3. **Given** the caller rejects dependency installation, **When** creation fallback is enabled, **Then** the system records `dependency_install_rejected` and proceeds to controlled creation fallback.
+4. **Given** dependency installation or minimum execution verification fails and creation fallback is disabled, **When** acquisition returns, **Then** the result is bounded `failed` with safe blocked reason.
+5. **Given** a document-style bash skill contains multiple examples, **When** verification runs, **Then** it executes a selected safe minimum command rather than treating every example as mandatory.
+
 ### Edge Cases
 
 - Natural-language understanding fails or returns incomplete constraints.
 - All three paths are disabled.
 - Local search raises an exception.
 - Remote search raises, times out, returns no installable candidates, or returns a candidate that fails install/runnable validation.
+- Remote install imports successfully but dependency checks find missing external commands.
+- Remote install imports successfully but minimum execution verification fails.
+- A bash-document skill contains useful examples plus unrelated examples with unavailable dependencies.
+- A dependency is missing but is not in the allowlist for user-confirmed installation.
 - Remote candidate is rejected by the user.
 - GitHub is included without an explicit URL/source reference.
 - Creation fallback is enabled but controlled creation inputs cannot be derived or P2-1 returns a failure.
@@ -127,21 +151,25 @@ As a maintainer, I need structured explanation and validation evidence for every
   3. If local search is enabled, search local runnable first-level skills; return `local_hit` on a runnable match. If disabled, record `local_disabled`; if enabled but missed, record `local_miss`.
   4. If remote search is enabled and local did not hit, search configured remote first-level sources. If disabled, record `remote_disabled`.
   5. When remote candidates are found without confirmation, return `remote_confirmation_required` with candidate summary, source, install reason, and risk/boundary notes. Do not install.
-  6. When the caller confirms a selected remote candidate, install it through the owning remote source, verify local eligibility/runnable state, and return `remote_install` on success.
-  7. When remote search misses, remote install is rejected, or remote install fails, call P2-1 controlled creation only if creation fallback is enabled. If disabled, record `create_disabled`.
-  8. Return `local_create_fallback` on controlled creation success; otherwise return bounded `failed`.
+  6. When the caller confirms a selected remote candidate, install it through the owning remote source and verify local eligibility/runnable state.
+  7. Before returning `remote_install`, run the remote usability gate: dependency detection, dependency confirmation/install when required and allowlisted, and minimum execution verification.
+  8. When remote search misses, remote install is rejected, dependency install is rejected, dependency install fails, or execution verification fails, call P2-1 controlled creation only if creation fallback is enabled. If disabled, record `create_disabled`.
+  9. Return `local_create_fallback` on controlled creation success; otherwise return bounded `failed`.
 - **Affected modules**:
   - `shared/schemas/skill_acquisition.py` owns request/result/status/stage/confirmation contracts.
   - `modules/data_ingest/skill_registry/acquisition_service.py` owns P2-2 workflow policy.
   - `modules/data_ingest/public_api.py` exposes `acquire_first_level_skill`.
   - `modules/orchestration/runtime/tools/skill_registry.py` exposes `skill_first_level_acquire`.
+  - `modules/data_ingest/skill_registry/usability.py` owns dependency readiness and minimum execution verification for confirmed remote installs.
   - Existing local/remote skill sources and P2-1 `SkillCreationService` are reused.
   - `tests/skill_library/` owns automated coverage.
   - `docs/architecture/first_level_skill_acquisition.md`, `skills/README.md`, and this spec's quickstart document boundary and validation.
 - **Failure and partial-result behavior**:
   - Disabled paths are explicit explanation steps and are not called.
   - Pending remote confirmation is a bounded result, not a failure.
+  - Pending dependency confirmation is a bounded result, not a successful install.
   - Remote exceptions and install failures are summarized safely.
+  - Dependency and execution verification failures are summarized safely.
   - GitHub keyword search is skipped unless an explicit GitHub URL/source reference is provided.
   - No branch exposes secrets, raw provider payloads, stack traces, or unrestricted local paths.
 
@@ -162,16 +190,20 @@ As a maintainer, I need structured explanation and validation evidence for every
 - **FR-011**: Remote hit without confirmation MUST return `remote_confirmation_required` and MUST NOT install.
 - **FR-012**: Pending remote confirmation result MUST include candidate summary, source, install reason, and risk/boundary notes.
 - **FR-013**: Remote install MUST run only after caller confirmation of a selected remote candidate.
-- **FR-014**: Remote install success MUST be verified through local eligibility/runnable checks before returning `remote_install`.
-- **FR-015**: Remote rejection, remote miss, or remote install failure MUST proceed to controlled creation only when creation fallback is enabled.
-- **FR-016**: Controlled creation fallback MUST reuse P2-1 `SkillCreationService` and MUST NOT broaden into open-ended automatic generation.
-- **FR-017**: Creation success MUST register, check eligibility, minimally verify execution through P2-1 behavior, and return `local_create_fallback`.
-- **FR-018**: If all enabled paths cannot produce a runnable first-level skill, system MUST return bounded `failed`.
-- **FR-019**: Runtime tool `skill_first_level_acquire` MUST expose path switches and remote confirmation decision fields and return the same result contract.
-- **FR-020**: Automated tests MUST cover local-only, remote-only, create-only, pair combinations, all-enabled flow/short-circuiting, disabled paths not called, bounded failure, runtime tool contract, and import/startup checks.
-- **FR-021**: Real-scene validation MUST use a real LLM and a natural-language need to prove first-level acquisition.
-- **FR-022**: Live SkillsMP validation MUST be attempted with configured environment before declaring remote provider/environment blocked, with escalation retry on sandbox/network failures.
-- **FR-023**: Documentation MUST update P2-2 boundary and must explicitly defer P2-3 and later work.
+- **FR-014**: Remote install success MUST be verified through local eligibility/runnable checks before the remote usability gate runs.
+- **FR-015**: Confirmed remote installs MUST pass dependency readiness checks and minimum execution verification before returning `remote_install`.
+- **FR-016**: Missing allowlisted external dependencies MUST return `dependency_confirmation_required` unless dependency confirmation is already supplied.
+- **FR-017**: Dependency installation MUST run only after explicit caller confirmation and only for allowlisted dependencies.
+- **FR-018**: Missing non-allowlisted dependencies, dependency installation failures, and execution verification failures MUST NOT return `remote_install`.
+- **FR-019**: Remote rejection, remote miss, dependency rejection, remote install failure, or remote usability verification failure MUST proceed to controlled creation only when creation fallback is enabled.
+- **FR-020**: Controlled creation fallback MUST reuse P2-1 `SkillCreationService` and MUST NOT broaden into open-ended automatic generation.
+- **FR-021**: Creation success MUST register, check eligibility, minimally verify execution through P2-1 behavior, and return `local_create_fallback`.
+- **FR-022**: If all enabled paths cannot produce a directly usable first-level skill, system MUST return bounded `failed`.
+- **FR-023**: Runtime tool `skill_first_level_acquire` MUST expose path switches, remote confirmation decision fields, dependency confirmation fields, verification inputs, and return the same result contract.
+- **FR-024**: Automated tests MUST cover local-only, remote-only, create-only, pair combinations, all-enabled flow/short-circuiting, disabled paths not called, dependency confirmation, execution verification, bounded failure, runtime tool contract, and import/startup checks.
+- **FR-025**: Real-scene validation MUST use a real LLM and a natural-language need to prove first-level acquisition.
+- **FR-026**: Live SkillsMP validation MUST be attempted with configured environment before declaring remote provider/environment blocked, with escalation retry on sandbox/network failures.
+- **FR-027**: Documentation MUST update P2-2 boundary and must explicitly defer P2-3 and later work.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -179,6 +211,8 @@ As a maintainer, I need structured explanation and validation evidence for every
 - **SkillAcquisitionResult**: Captures final status, selected/created skill, pending remote candidate when applicable, install path, source, explanation, and bounded failure text.
 - **SkillAcquisitionExplanationStep**: Captures each branch decision with stage, reason, source, bounded candidate summary, blocked reason, and metadata.
 - **SkillAcquisitionNeed**: Internal bounded interpretation of the natural-language query for first-level search/acquisition only.
+- **SkillUsabilityVerification**: Captures dependency readiness, missing dependency names, dependency install confirmation state, minimum execution verification state, report path, and bounded error summary.
+- **PendingDependencyPlan**: Captures allowlisted missing dependencies and the explicit confirmation required before dependency installation.
 - **First-level Acquisition Service**: Coordinates local source, remote sources, confirmation gate, local install eligibility, and P2-1 creation fallback.
 
 ### Governance Requirements *(include if applicable)*
@@ -202,11 +236,16 @@ As a maintainer, I need structured explanation and validation evidence for every
 - **SC-008**: Real LLM natural-language validation records run/tool result, status, explanation stages, skill_id, runnable state, and minimum execution result.
 - **SC-009**: Live SkillsMP validation is attempted and either succeeds or records the required provider/environment blocker after escalation retry when needed.
 - **SC-010**: Docs and quickstart describe completed P2-2 scope and do not claim P2-3 or later behavior.
+- **SC-011**: Remote install tests prove `remote_install` is returned only after dependency checks and minimum execution verification pass.
+- **SC-012**: Dependency-missing tests prove allowlisted dependencies return `dependency_confirmation_required` and non-allowlisted/missing or failed dependencies do not silently succeed.
+- **SC-013**: Agent-browser style skill tests prove missing `agent-browser` is surfaced as a dependency gate rather than a fake runnable result.
 
 ## Assumptions
 
 - The active feature directory remains `specs/009-first-level-skill-acquisition`.
 - `query` remains the natural-language need field; no new HTTP API or CLI command is introduced.
 - Remote confirmation is represented in the same service/runtime-tool contract unless implementation proves a separate P2-2 confirmation helper is necessary.
+- Dependency confirmation is represented in the same service/runtime-tool contract; external dependency installation is limited to explicit user confirmation and allowlisted dependencies.
+- `agent-browser` is the initial allowlisted browser CLI dependency; Playwright MCP browser data acquisition remains a documented follow-up outside this slice.
 - Deterministic fake remote tests validate confirmation/install contracts, but they do not replace the required live SkillsMP attempt.
 - `.env` is never committed and `SKILLSMP_API_KEY` is never logged or documented.
