@@ -54,7 +54,9 @@ def skillsmp_request_json(url: str) -> Dict[str, Any]:
     if not api_key:
         raise ToolError("Missing SKILLSMP_API_KEY in environment or ancestor .env")
     api_base = os.getenv("SKILLSMP_API_BASE", "https://skillsmp.com").rstrip("/")
-    _ = api_base  # for future use
+    request_url = url
+    if url.startswith("/"):
+        request_url = f"{api_base}{url}"
 
     auth_scheme = (os.getenv("SKILLSMP_AUTH_SCHEME", "auto") or "auto").strip()
     candidates = (
@@ -80,7 +82,7 @@ def skillsmp_request_json(url: str) -> Dict[str, Any]:
         else:
             headers["Authorization"] = f"Bearer {api_key}"
 
-        req = Request(url, headers=headers)
+        req = Request(request_url, headers=headers)
         try:
             with urlopen(req, timeout=60) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -212,4 +214,3 @@ async def install_skill_zip(
         "stdout": out,
         "stderr": err,
     }
-

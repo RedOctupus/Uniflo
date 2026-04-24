@@ -5,28 +5,28 @@
 
 ## Summary
 
-Implement P2-2 as one service-owned first-level skill acquisition workflow. The service accepts a structured request, searches local runnable first-level skills first, searches remote first-level sources only after local miss, installs a selected remote hit, verifies the installed skill through the local source, and falls back to P2-1 controlled local creation when remote acquisition cannot supply a runnable skill. Each branch appends a structured explanation step. The slice also adds a runtime tool wrapper, focused tests, deterministic fake-remote validation, and documentation that explicitly defers P2-3 and later work.
+Complete P2-2 acceptance gaps in the existing first-level skill acquisition slice. The service will accept natural-language needs, derive bounded first-level acquisition hints, enforce independent local/remote/create switches, pause remote hits for explicit confirmation, install only confirmed remote candidates, verify runnable state locally, and use P2-1 controlled creation only as an enabled fallback. The runtime tool exposes the same contract. Tests and docs cover all switch combinations, disabled-path proof, bounded failure, live LLM validation, and real SkillsMP attempt/blocked evidence.
 
 ## Technical Context
 
 **Language/Version**: Python 3.12+, Markdown
-**Primary Dependencies**: Pydantic, pytest, existing `modules.data_ingest.skill_registry`, existing skill source interfaces, P2-1 `SkillCreationService`, runtime tool base classes
+**Primary Dependencies**: Pydantic, pytest, existing `modules.data_ingest.skill_registry`, existing skill source interfaces, P2-1 `SkillCreationService`, `NormalizeService`, optional existing runtime LLM wrapper
 **Storage**: Filesystem-backed local skills under `skills/user/` and `skills/default/`; no new database storage
-**Testing**: pytest unit/service-style tests under `tests/skill_library/`, plus import/startup checks
+**Testing**: pytest unit/service-style tests under `tests/skill_library/`, plus import/startup checks and manual/live validation notes
 **Target Platform**: Local Uniflo backend/runtime environment on macOS/Linux
 **Project Type**: Layered Python backend service with runtime tool wrappers
-**Performance Goals**: Local-hit path should not invoke remote sources; remote acquisition should run synchronously and stop after the first verified installed hit
-**Constraints**: Must stay inside P2-2; no second-level skill assembly/execution, no assetization, no HTTP route or CLI command, no P1 mainline rewrite, no raw provider payload/secret/stack trace exposure
-**Scale/Scope**: One new schema module, one acquisition service, one runtime tool, additive public API export, targeted docs/tests
+**Performance Goals**: Local-hit path must not call remote/create; pending remote confirmation must not install; confirmed remote install stops after first verified runnable hit
+**Constraints**: Must stay inside P2-2; no second-level assembly/execution, no assetization, no HTTP route or CLI command, no P1 mainline rewrite, no raw provider payload/secret/stack trace exposure
+**Scale/Scope**: Additive schema/service/tool updates, targeted source client fix, focused tests, docs/spec artifacts, and validation evidence
 
 ## Constitution Check
 
-- **Product positioning**: Pass. The feature directly strengthens Uniflo's reusable skill supply chain for real task fulfillment.
-- **Reference boundary**: Pass. The work is derived from internal P2 roadmap docs and existing repository source interfaces; no external architecture is copied.
-- **Spec readiness**: Pass. The spec defines scope, non-goals, user stories, workflow, failure branches, contracts, validation, and measurable outcomes.
-- **Governance-sensitive scope**: Pass. The feature touches skill orchestration and remote acquisition explanation, and the spec bounds privacy, auditability, and P2 ordering.
-- **Incremental delivery**: Pass. Work splits into contracts/foundation, local/remote acquisition, creation fallback/runtime tool, and docs/validation.
-- **Validation**: Pass. Tests and deterministic validation cover each accepted branch and bounded failure behavior.
+- **Product positioning**: Pass. The feature completes first-level skill supply closure before later second-level work.
+- **Reference boundary**: Pass. The work reuses internal P2 roadmap docs, local/remote source adapters, and P2-1 creation framework.
+- **Spec readiness**: Pass. The spec defines natural-language input, path switches, remote confirmation, fallback, validation, and non-goals.
+- **Governance-sensitive scope**: Pass. Remote install is confirmation-gated and explanations are bounded.
+- **Incremental delivery**: Pass. Work splits into contracts/foundation, local search, remote confirmation/install, creation fallback, runtime/docs/validation.
+- **Validation**: Pass. Automated and live validation requirements are explicit.
 
 ## Project Structure
 
@@ -34,6 +34,7 @@ Implement P2-2 as one service-owned first-level skill acquisition workflow. The 
 
 ```text
 specs/009-first-level-skill-acquisition/
+├── spec.md
 ├── plan.md
 ├── research.md
 ├── data-model.md
@@ -48,6 +49,7 @@ specs/009-first-level-skill-acquisition/
 ```text
 docs/
 └── architecture/
+    └── first_level_skill_acquisition.md
 
 modules/
 ├── data_ingest/
@@ -69,91 +71,99 @@ tests/
     └── test_skill_acquisition.py
 ```
 
-**Structure Decision**: Keep acquisition policy in `modules/data_ingest/skill_registry/`, because this slice is skill supply rather than run lifecycle. Keep the runtime tool as a thin wrapper over the public API. Keep testing near existing skill registry/source coverage.
+**Structure Decision**: Keep acquisition policy in `modules/data_ingest/skill_registry/`, because this slice is skill supply rather than run lifecycle. Keep runtime tooling thin. Keep natural-language understanding bounded to first-level acquisition hints and avoid planner/orchestrator ownership.
 
 ## Phase 0: Research
 
-1. Confirm source reuse boundaries:
-   - `LocalSkillSource` is authoritative for local search, inspect, install no-op, and runnable eligibility.
-   - `SkillsMPSource` and `SkillHubSource` are default remote sources.
-   - `GithubSkillSource` is only useful when an explicit GitHub URL/source reference is provided.
-   - `SkillCreationService` is the only creation fallback.
-2. Confirm result semantics:
-   - `local_hit`, `remote_install`, and `local_create_fallback` are success statuses.
-   - `failed` is returned only when all permitted branches cannot supply a runnable first-level skill.
-3. Confirm explanation policy:
-   - Every branch appends a bounded explanation step.
-   - Remote exceptions are summarized as safe blocked reasons.
-   - Candidate summaries include source type/ref/name/state and do not include raw provider payloads.
-4. Confirm validation:
-   - Deterministic fake remote sources are required for validation.
-   - Live remote validation is optional and environment-dependent.
+1. Confirm natural-language handling:
+   - Use a narrow acquisition need interpreter that can call the existing LLM wrapper when available.
+   - Always provide deterministic fallback through `NormalizeService.normalize_task_semantics`.
+   - Output only query/platform/category/constraints/search terms; do not output plans or multi-skill workflows.
+2. Confirm switch semantics:
+   - `allow_local_search=false` records `local_disabled` and does not call local search.
+   - `allow_remote_search=false` records `remote_disabled` and does not call remote search/install.
+   - `allow_create_fallback=false` records `create_disabled` and does not call P2-1 creation.
+3. Confirm remote confirmation:
+   - Remote hit without confirmation returns `remote_confirmation_required`.
+   - Candidate summary includes source/ref/name/description/platform/category and bounded risk/boundary metadata.
+   - Install is only allowed when request confirms a selected source/ref.
+4. Confirm live SkillsMP behavior:
+   - `SKILLSMP_API_BASE`, `SKILLSMP_AUTH_SCHEME`, and `SKILLSMP_API_KEY` are read from environment/ancestor `.env`.
+   - Logs and docs must not leak the key.
+   - Sandbox/network failures require an escalated retry before declaring provider/environment block.
 
 ## Phase 1: Design & Contracts
 
 ### Data Model Changes
 
-Add `shared/schemas/skill_acquisition.py` with:
+Update `shared/schemas/skill_acquisition.py` with:
 
-- `SkillAcquisitionStage`
-- `SkillAcquisitionStatus`
-- `SkillAcquisitionExplanationStep`
-- `SkillAcquisitionRequest`
-- `SkillAcquisitionResult`
+- Path switches: `allow_local_search`, `allow_remote_search`, `allow_create_fallback`.
+- Confirmation fields: `remote_confirmation`, `confirmed_source_type`, `confirmed_source_ref`.
+- Status `remote_confirmation_required`.
+- Stages `local_disabled`, `remote_disabled`, `create_disabled`, `remote_confirmation_required`, `remote_install_rejected`, plus existing hit/miss/install/create/failure stages.
+- Pending remote candidate fields on result.
+- Bounded natural-language interpretation metadata in explanation steps.
 
 ### Contract Changes
 
-- Add one internal service contract document in `contracts/first-level-acquisition.md`.
-- Add `modules.data_ingest.public_api.acquire_first_level_skill(request)`.
-- Add runtime tool `skill_first_level_acquire` in `modules/orchestration/runtime/tools/skill_registry.py`.
-- Export new schemas through `shared/schemas/__init__.py` if that boundary exists.
+- Keep `modules.data_ingest.public_api.acquire_first_level_skill(request)` as the public Python entry.
+- Extend runtime tool `skill_first_level_acquire` with switches and confirmation fields.
+- Keep one result shape across service, public API, and tool.
+- Fix SkillsMP source/client to respect configured `SKILLSMP_API_BASE`.
 
 ### AGENTS Context
 
-- Update `AGENTS.md` spec-kit pointer to `specs/009-first-level-skill-acquisition/plan.md`.
+- Keep `AGENTS.md` spec-kit pointer aligned with `specs/009-first-level-skill-acquisition/plan.md`.
 - Keep `.specify/feature.json` aligned with `specs/009-first-level-skill-acquisition`.
 
 ## Design Decisions
 
-### Decision 1: Use a service coordinator rather than embedding policy in sources
+### Decision 1: Single tool, two-stage remote confirmation
 
-Local and remote sources remain primitive source adapters. The new acquisition service owns ordering, fallback, explanation, and result shaping.
+Use `skill_first_level_acquire` for both initial acquisition and confirmation. Initial remote hit returns pending confirmation. A second call with confirmation fields installs or rejects the selected candidate. This avoids adding unrelated API/CLI surface.
 
-### Decision 2: Verify installed remote skills locally before success
+### Decision 2: Bounded LLM use
 
-Remote install is only accepted after the installed skill can be loaded and marked runnable by the local source. This keeps remote acquisition compatible with local execution expectations.
+LLM use is allowed only to normalize a natural-language need into first-level acquisition hints. The service must still work deterministically through rule fallback, and tests inject deterministic interpreters rather than calling real providers.
 
-### Decision 3: Continue after remote install blocked when creation fallback is enabled
+### Decision 3: Disabled paths are contract-visible
 
-An install blocked branch records `failure`/blocked explanation details, then proceeds to creation fallback if the request allows fallback. If fallback is disabled or fails, the final result is `failed`.
+Disabled local, remote, and create paths each get explicit explanation stages. Tests use spy/fake source/service call counts to prove disabled paths were not invoked.
 
-### Decision 4: Keep GitHub explicit
+### Decision 4: Remote install follows confirmation and local verification
 
-GitHub keyword search remains unsupported, so GitHub participates only when the request provides an explicit `remote_source_ref` URL and includes GitHub in `remote_sources`.
+Remote search may return candidates, but install happens only after confirmation. A successful install is not accepted until the local source reports the installed skill runnable.
 
-### Decision 5: Keep runtime tool thin
+### Decision 5: Creation fallback remains P2-1 controlled
 
-The runtime tool validates input, calls `acquire_first_level_skill`, and serializes the same contract. It does not introduce second-level execution or a new run mainline.
+The fallback builds or uses a `SkillCreationRequest` and calls `SkillCreationService.create_skill()`. It does not introduce arbitrary automatic generation, multi-skill assembly, or second-level assets.
 
 ## Implementation Strategy
 
-### Increment 1: Contract and service foundation
+### Increment 1: Spec-kit artifacts and contracts
 
-- Add acquisition schemas and exports.
-- Add `SkillAcquisitionService` constructor with injectable local source, source manager, creation service, and remote source allowlist.
-- Add explanation helper and safe candidate summarization.
+- Update spec/plan/research/data-model/contracts/quickstart/tasks before code.
+- Add schema fields and status/stage enums.
+- Update service/request serialization tests first.
 
-### Increment 2: Local and remote acquisition
+### Increment 2: Local and natural-language acquisition
 
-- Implement local search and local hit return.
-- Implement remote source ordering and source lookup.
-- Implement remote hit selection, installation, local eligibility verification, and blocked handling.
+- Add bounded need interpretation helper with LLM hook and rule fallback.
+- Search local with normalized search terms and metadata scoring.
+- Enforce local switch and local-hit short-circuiting.
 
-### Increment 3: Creation fallback, runtime tool, docs
+### Increment 3: Remote confirmation/install
 
-- Call P2-1 `SkillCreationService` for controlled fallback.
-- Add public API and runtime tool entry.
-- Add tests, quickstart validation, and architecture/skills README updates.
+- Enforce remote switch.
+- Return pending confirmation on remote hit.
+- Install only confirmed candidate, verify locally, and support rejection/failure fallback.
+
+### Increment 4: Creation fallback, runtime tool, docs
+
+- Enforce create switch and P2-1 fallback.
+- Extend runtime tool.
+- Update architecture docs, skills README, quickstart, and validation evidence.
 
 ## Validation Plan
 
@@ -162,14 +172,11 @@ The runtime tool validates input, calls `acquire_first_level_skill`, and seriali
 Run:
 
 ```bash
-.venv/bin/pytest \
-  tests/skill_library/test_skill_acquisition.py \
-  tests/skill_library/test_creation_framework.py \
-  tests/skill_library/test_skill_sources.py \
-  -q
+.venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
+.venv/bin/pytest tests/skill_library/test_creation_framework.py tests/skill_library/test_skill_sources.py -q
 ```
 
-Also run startup/import checks:
+Run import/startup checks:
 
 ```bash
 .venv/bin/python -c "import modules.orchestration.runtime.tools.skill_registry"
@@ -178,12 +185,20 @@ Also run startup/import checks:
 
 ### Real-Scene Validation
 
-1. Use a temporary local library and deterministic fake remote source.
-2. Validate local-hit behavior does not call remote or creation fallback.
-3. Validate local miss plus fake remote hit installs a skill and returns `remote_install`.
-4. Validate local miss plus remote miss invokes P2-1 creation fallback.
-5. Optionally validate live SkillsMP/SkillHub only when credentials/network are available; record environment blockers separately.
+Run natural-language validation using a real configured LLM and a request such as `我想查询某个城市未来几天的天气预报`.
+
+Required observations:
+
+- local-only: local hit, remote/create not called.
+- remote-only: pending confirmation first, then confirmed install and runnable verification.
+- create-only: local/remote disabled and P2-1 controlled creation returns runnable skill.
+- at least one pair combination and one all-enabled combination.
+- record status, explanation stages, skill_id, runnable state, and minimum execution result.
+
+### Live SkillsMP Validation
+
+Attempt real SkillsMP with configured `.env` before declaring unavailable. If the first attempt fails with sandbox/network/DNS/TLS/connection behavior, rerun with escalation. If still blocked or provider rejects the call, record source type, base URL read, auth scheme read, failure stage, error category, escalation status, and why this is not a P2-2 implementation failure.
 
 ### Re-check Constitution After Design
 
-Pass. The design remains Uniflo-specific, spec-first, incremental, privacy-bounded, and strictly scoped to P2-2 first-level skill supply.
+Pass. The design remains first-level only, governed, spec-first, validation-backed, and bounded away from P2-3 and later work.

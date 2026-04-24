@@ -1,159 +1,145 @@
-# Tasks: First-level Skill Retrieval And Acquisition
+# Tasks: First-level Skill Retrieval And Acquisition Acceptance Completion
 
 **Input**: Design documents from `/specs/009-first-level-skill-acquisition/`
-**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/first-level-acquisition.md, quickstart.md
+**Prerequisites**: spec.md, plan.md, research.md, data-model.md, contracts/first-level-acquisition.md, quickstart.md
 
-**Constitution Gate**: `plan.md` confirms product positioning, reference boundary, implementation readiness, incremental delivery, and validation gates for this P2-2 slice.
+**Constitution Gate**: `plan.md` confirms this remains P2-2 only and excludes P2-3/P2-4/P2-5/P2-6/P3.
 
-**Tests**: Tests are required because the spec requires automated coverage for local hit, remote install, creation fallback, blocked install, runtime tool serialization, and bounded explanations.
+**Tests**: Required for every switch combination, remote confirmation gate, disabled-path call proof, bounded failure, runtime tool contract, and import/startup checks.
 
-**Organization**: Tasks are grouped by user story so local reuse, remote acquisition, creation fallback, and explanation/docs can be validated independently.
+## Phase 1: Setup (Spec-kit Alignment)
 
-## Format: `[ID] [P?] [Story] Description`
+**Purpose**: Bring existing 009 spec-kit artifacts up to the acceptance completion scope before implementation.
 
-- **[P]**: Can run in parallel (different files, no dependencies)
-- **[Story]**: Which user story this task belongs to
-- Include exact file paths in descriptions
-
-## Phase 1: Setup (Shared Context)
-
-**Purpose**: Align active feature context and review existing P2-1/source boundaries.
-
-- [x] T001 Align active feature context in `.specify/feature.json` and `AGENTS.md`
-- [x] T002 Create spec-kit artifacts in `specs/009-first-level-skill-acquisition/`
+- [x] T001 Update `specs/009-first-level-skill-acquisition/spec.md` for natural-language input, path switches, remote confirmation, fallback, live validation, and non-goals
+- [x] T002 Update `specs/009-first-level-skill-acquisition/plan.md`, `research.md`, `data-model.md`, `contracts/first-level-acquisition.md`, and `quickstart.md`
+- [x] T003 Regenerate this task list in `specs/009-first-level-skill-acquisition/tasks.md` for P2-2 acceptance completion
 
 ---
 
-## Phase 2: Foundational (Blocking Prerequisites)
+## Phase 2: Foundational Contracts (Blocking Prerequisites)
 
-**Purpose**: Add contracts and service scaffolding required by every branch.
+**Purpose**: Update schemas and helpers used by all user stories.
 
-**CRITICAL**: No story work should begin until this phase is complete.
+- [x] T004 Add switch, confirmation, pending-candidate, and disabled-stage contract fields in `shared/schemas/skill_acquisition.py`
+- [x] T005 Add bounded natural-language acquisition need interpretation helper in `modules/data_ingest/skill_registry/acquisition_service.py`
+- [x] T006 Fix SkillsMP base URL handling without key leakage in `modules/data_ingest/providers/skillsmp_client.py` and `modules/data_ingest/skill_registry/sources/skillsmp.py`
 
-- [x] T003 Add acquisition schemas in `shared/schemas/skill_acquisition.py`
-- [x] T004 Export acquisition schemas through `shared/schemas/__init__.py`
-- [x] T005 Add acquisition service scaffold in `modules/data_ingest/skill_registry/acquisition_service.py`
-- [x] T006 Export acquisition service through `modules/data_ingest/skill_registry/__init__.py` and `modules/data_ingest/public_api.py`
-
-**Checkpoint**: Acquisition contracts and entrypoints exist.
+**Checkpoint**: Contracts can represent disabled paths, pending remote confirmation, and natural-language search hints.
 
 ---
 
-## Phase 3: User Story 1 - Reuse Local First-level Skill (Priority: P1) MVP
+## Phase 3: User Story 1 - Natural-language Local Search (Priority: P1)
 
-**Goal**: Search local runnable first-level skills first and short-circuit on local hit.
+**Goal**: Local search can use natural-language needs, can be disabled, and short-circuits on hit.
 
-**Independent Test**: A temporary local library with one matching runnable skill returns `local_hit` without invoking remote or creation fallback.
+**Independent Test**: Local-only natural-language weather request returns `local_hit` with zero remote/create calls.
 
 ### Tests for User Story 1
 
-- [x] T007 [P] [US1] Add local-hit service test in `tests/skill_library/test_skill_acquisition.py`
+- [x] T007 [P] [US1] Add local-only natural-language hit and local-disabled call-proof tests in `tests/skill_library/test_skill_acquisition.py`
 
 ### Implementation for User Story 1
 
-- [x] T008 [US1] Implement local search, runnable filtering, platform/category filtering, local result shaping, and `local_hit`/`local_miss` explanation in `modules/data_ingest/skill_registry/acquisition_service.py`
+- [x] T008 [US1] Implement normalized local search, local switch handling, `local_disabled`, `local_hit`, and `local_miss` behavior in `modules/data_ingest/skill_registry/acquisition_service.py`
 
-**Checkpoint**: Local acquisition branch works independently.
+**Checkpoint**: Local-only and local-disabled scenarios pass.
 
 ---
 
-## Phase 4: User Story 2 - Acquire Remote First-level Skill After Local Miss (Priority: P2)
+## Phase 4: User Story 2 - Remote Confirmation And Install (Priority: P2)
 
-**Goal**: Search deterministic remote sources after local miss, install a remote hit, and verify it locally.
+**Goal**: Remote search can be disabled, remote hit returns pending confirmation, and install happens only after confirmation.
 
-**Independent Test**: An injected fake remote source installs a bundle into a temporary local library and returns `remote_install`.
+**Independent Test**: Remote-only fake source first returns `remote_confirmation_required` with zero install calls, then confirmed request returns `remote_install`.
 
 ### Tests for User Story 2
 
-- [x] T009 [P] [US2] Add remote-hit/install service test in `tests/skill_library/test_skill_acquisition.py`
-- [x] T010 [P] [US2] Add remote install blocked test in `tests/skill_library/test_skill_acquisition.py`
+- [x] T009 [P] [US2] Add remote-only pending confirmation and confirmed install tests in `tests/skill_library/test_skill_acquisition.py`
+- [x] T010 [P] [US2] Add remote-disabled, remote rejection, and install-failure tests in `tests/skill_library/test_skill_acquisition.py`
 
 ### Implementation for User Story 2
 
-- [x] T011 [US2] Implement remote source ordering, GitHub explicit-source guard, remote candidate selection, install invocation, local eligibility verification, `remote_hit`, `remote_install`, `remote_miss`, and blocked `failure` explanation in `modules/data_ingest/skill_registry/acquisition_service.py`
+- [x] T011 [US2] Implement remote switch handling, pending confirmation result, confirmed install path, rejection handling, install failure handling, and local runnable verification in `modules/data_ingest/skill_registry/acquisition_service.py`
+- [x] T012 [US2] Extend `skill_first_level_acquire` parameters for switches and confirmation fields in `modules/orchestration/runtime/tools/skill_registry.py`
 
-**Checkpoint**: Remote acquisition branch works independently with deterministic fake remotes.
+**Checkpoint**: Remote-only and confirmation scenarios pass without pre-confirm install.
 
 ---
 
-## Phase 5: User Story 3 - Create Local First-level Skill After Local And Remote Miss (Priority: P3)
+## Phase 5: User Story 3 - Controlled Creation Fallback (Priority: P3)
 
-**Goal**: Complete the loop by invoking P2-1 controlled creation after local/remote miss.
+**Goal**: Creation fallback can be independently enabled/disabled and only runs when enabled paths do not produce a runnable skill.
 
-**Independent Test**: Local and remote miss with valid creation fallback returns `local_create_fallback`.
+**Independent Test**: Create-only request skips local/remote, calls P2-1 controlled creation, and returns `local_create_fallback`.
 
 ### Tests for User Story 3
 
-- [x] T012 [P] [US3] Add remote-miss creation fallback test in `tests/skill_library/test_skill_acquisition.py`
-- [x] T013 [P] [US3] Add creation failure bounded-result test in `tests/skill_library/test_skill_acquisition.py`
+- [x] T013 [P] [US3] Add create-only, local+create, remote+create, and create-disabled tests in `tests/skill_library/test_skill_acquisition.py`
 
 ### Implementation for User Story 3
 
-- [x] T014 [US3] Implement P2-1 `SkillCreationService` fallback integration and created-skill result shaping in `modules/data_ingest/skill_registry/acquisition_service.py`
+- [x] T014 [US3] Implement create switch handling, `create_disabled`, controlled creation fallback after miss/reject/failure, and bounded create failure in `modules/data_ingest/skill_registry/acquisition_service.py`
 
-**Checkpoint**: Full local -> remote -> create fallback loop works.
+**Checkpoint**: Creation fallback combinations pass and P2-1 boundary is preserved.
 
 ---
 
-## Phase 6: User Story 4 - Explain Every Branch And Keep Boundary Visible (Priority: P4)
+## Phase 6: User Story 4 - Full Matrix, Runtime Contract, Docs (Priority: P4)
 
-**Goal**: Expose the service through the runtime tool and update docs with P2-2 boundary and validation.
+**Goal**: All switch combinations, runtime tool contract, docs, and validation evidence are complete.
 
-**Independent Test**: Runtime tool output validates against the same result contract; docs clearly defer P2-3 and later work.
+**Independent Test**: All-enabled short-circuit/fallback tests pass; runtime tool returns the same result contract; docs describe P2-2 boundary.
 
 ### Tests for User Story 4
 
-- [x] T015 [P] [US4] Add runtime tool serialization test in `tests/skill_library/test_skill_acquisition.py`
+- [x] T015 [P] [US4] Add all-enabled short-circuit/fallback, bounded failure, runtime tool, and import/startup tests in `tests/skill_library/test_skill_acquisition.py`
 
 ### Implementation for User Story 4
 
-- [x] T016 [US4] Add `SkillFirstLevelAcquireTool` in `modules/orchestration/runtime/tools/skill_registry.py` and lazy export in `modules/orchestration/runtime/tools/__init__.py`
-- [x] T017 [US4] Add architecture doc `docs/architecture/first_level_skill_acquisition.md`
-- [x] T018 [US4] Update `skills/README.md` with P2-2 first-level retrieval/acquisition boundary
-- [x] T019 [US4] Update active roadmap/task docs with P2-2 status without reverting unrelated existing edits
-- [x] T020 [US4] Finalize `specs/009-first-level-skill-acquisition/quickstart.md` with validation observations
+- [x] T016 [US4] Update `docs/architecture/first_level_skill_acquisition.md` with completed P2-2 behavior and live validation rules
+- [x] T017 [US4] Update `skills/README.md` with first-level acquisition confirmation and switch semantics
+- [x] T018 [US4] Update `specs/009-first-level-skill-acquisition/quickstart.md` with observed automated/live validation results
 
-**Checkpoint**: Explanation contract, runtime tool, and docs are complete.
+**Checkpoint**: Contract, tool, docs, and test matrix are complete.
 
 ---
 
-## Phase 7: Polish & Cross-Cutting Concerns
+## Phase 7: Polish & Delivery
 
-**Purpose**: Complete verification and delivery hygiene.
+**Purpose**: Verify, fix, record validation, and commit.
 
-- [x] T021 Run `.venv/bin/pytest tests/skill_library/test_skill_acquisition.py tests/skill_library/test_creation_framework.py tests/skill_library/test_skill_sources.py -q`
-- [x] T022 Run `.venv/bin/python -c "import modules.orchestration.runtime.tools.skill_registry"` and `.venv/bin/python -c "import apps.api.main"`
-- [x] T023 Fix any P2-2 bugs found during validation and rerun affected tests
-- [x] T024 Mark completed tasks in `specs/009-first-level-skill-acquisition/tasks.md`
-- [x] T025 Commit the focused P2-2 implementation
+- [x] T019 Run `.venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q`
+- [x] T020 Run `.venv/bin/pytest tests/skill_library/test_creation_framework.py tests/skill_library/test_skill_sources.py -q`
+- [x] T021 Run `.venv/bin/python -c "import modules.orchestration.runtime.tools.skill_registry"` and `.venv/bin/python -c "import apps.api.main"`
+- [x] T022 Run real LLM natural-language validation and record results in `specs/009-first-level-skill-acquisition/quickstart.md`
+- [x] T023 Attempt live SkillsMP validation, rerun with escalation on sandbox/network failure, and record success or provider/environment blocker in `specs/009-first-level-skill-acquisition/quickstart.md`
+- [x] T024 Fix any bugs found during validation and rerun affected checks
+- [x] T025 Mark completed tasks in `specs/009-first-level-skill-acquisition/tasks.md`
+- [x] T026 Commit focused changes with message `fix(skill-acquisition): complete p2-2 acceptance gates`
 
 ---
 
 ## Dependencies & Execution Order
 
-### Phase Dependencies
+- Phase 1 is complete before implementation.
+- Phase 2 blocks all user-story phases.
+- US1 local search should land before US2 remote confirmation.
+- US2 remote confirmation should land before US3 remote reject/failure fallback.
+- US4 docs and validation evidence depend on stable behavior.
+- Phase 7 runs after all behavior and docs are complete.
 
-- **Setup (Phase 1)**: complete
-- **Foundational (Phase 2)**: blocks all stories
-- **US1 (Phase 3)**: depends on foundational contracts/service scaffold
-- **US2 (Phase 4)**: depends on US1 local miss branch
-- **US3 (Phase 5)**: depends on US2 remote miss/blocked handling
-- **US4 (Phase 6)**: depends on service result contract being stable
-- **Polish (Phase 7)**: depends on all desired stories being complete
+## Parallel Opportunities
 
-### Parallel Opportunities
-
-- T007 can be written while foundational files are in place.
-- T009 and T010 can run in parallel.
-- T012 and T013 can run in parallel.
-- T017 through T020 can run in parallel once behavior is stable.
+- T007 can run in parallel with T004/T005 once schema names are known.
+- T009 and T010 can run in parallel because they use the same fake remote test harness.
+- T016 and T017 can run in parallel after behavior is stable.
 
 ## Implementation Strategy
 
-### MVP First
-
-1. Add acquisition schemas and service/public boundaries.
-2. Implement local-first branch and validate local hit.
-3. Add remote install branch and validate deterministic fake remote install.
-4. Add creation fallback and validate full closure.
-5. Add runtime tool, docs, quickstart, and final verification.
+1. Update schemas and service helpers.
+2. Implement local switch and natural-language matching.
+3. Implement remote switch, pending confirmation, and confirmed install.
+4. Implement controlled creation fallback switch and bounded failure.
+5. Extend runtime tool and docs.
+6. Run automated checks, live validations, bugfix loops, task marking, and commit.

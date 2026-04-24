@@ -51,11 +51,13 @@
 
 `P2-2` 现在为一级 skill 供给建立正式闭环：
 
-1. 先检索本地 runnable 一级 skill
-2. 本地 miss 后检索远程一级 skill
-3. 远程 hit 后安装并注册到本地 skill library
-4. 远程也无法提供 runnable skill 时，复用 `P2-1` controlled creation framework 创建本地一级 skill
-5. 返回结构化 explanation，覆盖 `local_hit`、`local_miss`、`remote_hit`、`remote_install`、`remote_miss`、`local_create_fallback`、`failure`
+1. 输入可以是用户自然语言需求，例如“我想查询某个城市未来几天的天气预报”
+2. `allow_local_search`、`allow_remote_search`、`allow_create_fallback` 三路开关可独立控制
+3. 本地 runnable 一级 skill 命中时直接返回 `local_hit`，不会调用远程或创建
+4. 远程 hit 后先返回 `remote_confirmation_required`，用户确认后才下载/安装
+5. 确认安装后必须通过本地 eligibility/runnable 验证，成功返回 `remote_install`
+6. 远程 miss、用户拒绝或安装失败时，只有允许 fallback 才复用 `P2-1` controlled creation framework 创建本地一级 skill
+7. 返回结构化 explanation，覆盖 `local_hit`、`local_miss`、`local_disabled`、`remote_hit`、`remote_confirmation_required`、`remote_install`、`remote_install_rejected`、`remote_miss`、`remote_disabled`、`local_create_fallback`、`create_disabled`、`failure`
 
 正式入口：
 

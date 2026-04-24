@@ -1,31 +1,43 @@
 # Research: First-level Skill Retrieval And Acquisition
 
-## Decision: Put acquisition policy in a new service coordinator
+## Decision: Interpret natural-language needs only into first-level acquisition hints
 
-**Rationale**: Existing source classes provide primitive search/install/eligibility operations. They should not own cross-source ordering, fallback, or explanation. A dedicated service keeps P2-2 behavior testable and prevents policy drift into runtime tools.
+**Rationale**: P2-2 needs natural-language search, not P3 planning. A narrow interpreter can derive normalized query terms, platform/category hints, and bounded constraints while leaving execution planning and multi-skill orchestration out of scope.
 
-**Alternatives considered**: Extending `SkillSourceManager` directly was rejected because it currently only registers and retrieves sources. Embedding the chain in a runtime tool was rejected because the service must also be available through `modules.data_ingest.public_api`.
+**Alternatives considered**: Passing raw user text directly to every source was rejected because Chinese natural-language requests do not reliably match local manifest names/descriptions. Adding a planner was rejected because it would enter P3/P2-3 scope.
 
-## Decision: Local source is always first
+## Decision: Use LLM when available, with deterministic rule fallback
 
-**Rationale**: The required P2-2 order starts with local first-level skills. Local hit must short-circuit to avoid unnecessary remote calls and duplicate creation.
+**Rationale**: Real-scene validation requires a live LLM path, while automated tests must remain deterministic. The service can accept an injectable need interpreter and fall back to `NormalizeService.normalize_task_semantics` when LLM parsing is unavailable or invalid.
 
-**Alternatives considered**: Parallel local/remote search was rejected because it violates the required explanation order and can install remotely despite a local match.
+**Alternatives considered**: LLM-only parsing was rejected because tests and offline development would become provider-dependent. Rule-only parsing was rejected because the acceptance criteria explicitly require real LLM validation.
 
-## Decision: Default remote order is SkillsMP then SkillHub; GitHub is explicit only
+## Decision: Make local, remote, and creation paths independently switchable
 
-**Rationale**: SkillsMP and SkillHub already expose keyword search. GitHub's current source explicitly reports keyword search unsupported, so GitHub can only be deterministic when the caller provides a source URL.
+**Rationale**: Acceptance requires single, pair, and all-enabled modes. Explicit switches also allow tests to prove disabled paths are not called.
 
-**Alternatives considered**: Trying GitHub keyword search was rejected because it would require a new search implementation outside P2-2 scope.
+**Alternatives considered**: Keeping only `allow_create_fallback` was rejected because it cannot represent local-only, remote-only, or create-only validation.
 
-## Decision: Remote install success requires local runnable verification
+## Decision: Remote search hit returns pending confirmation before install
 
-**Rationale**: Installed remote content must become a local first-level skill that the registry can load. Local eligibility is the repository's existing runnable fact source.
+**Rationale**: Remote install is side-effectful. The contract must expose the selected candidate, source, install reason, and risk/boundary summary before any download/install.
 
-**Alternatives considered**: Trusting remote install result alone was rejected because install result does not prove `LocalSkillLibrary.load_bundle()` can execute later.
+**Alternatives considered**: Immediate install was rejected because it violates the user's confirmation requirement. Adding a separate public HTTP API was rejected because P2-2 scope only needs service/public API/runtime tool entry.
 
-## Decision: Deterministic fake remote validation is mandatory
+## Decision: Use one runtime tool for both acquisition and confirmation
 
-**Rationale**: Required validation must not depend on external credentials or network. Fake remote sources can exercise the same service branch and local install verification path in temporary directories.
+**Rationale**: A single `skill_first_level_acquire` tool with confirmation fields keeps the P2-2 surface small and avoids unrelated API sprawl. The result shape remains identical for initial and confirmation calls.
 
-**Alternatives considered**: Live-only SkillsMP/SkillHub validation was rejected because missing credentials would make acceptance nondeterministic.
+**Alternatives considered**: A second confirmation tool was considered but deferred unless the single-tool contract becomes unmaintainable.
+
+## Decision: Continue to creation fallback after remote reject/failure only when enabled
+
+**Rationale**: Creation fallback is the final P2-2 supply branch. It should handle remote miss, rejection, or install failure only when the caller explicitly allows it.
+
+**Alternatives considered**: Always falling back was rejected because disabled creation must be visible and respected. Treating rejection as terminal was rejected because the acceptance criteria allow fallback after rejection.
+
+## Decision: Real SkillsMP attempt is required, deterministic fake remote remains required
+
+**Rationale**: Deterministic fake remote tests prove contract behavior without external dependencies. Live SkillsMP attempts prove provider integration is not silently skipped. A provider/environment blocker is acceptable only after the required attempt and escalation retry rules are followed.
+
+**Alternatives considered**: Optional live validation was rejected because the updated acceptance criteria require attempting SkillsMP with configured environment.

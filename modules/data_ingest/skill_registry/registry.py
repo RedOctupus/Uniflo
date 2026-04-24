@@ -271,7 +271,19 @@ class LocalSkillLibrary:
             from modules.data_ingest.providers.skillsmp_client import install_skill_zip
 
             payload = await install_skill_zip(source=source_ref)
-            for item in payload.get("skills", []):
+            skills = payload.get("skills", [])
+            preferred_names = self._preferred_skill_names_from_source(source_ref)
+            ordered_skills = sorted(
+                skills,
+                key=lambda item: (
+                    0
+                    if str(item.get("name") or "").lower() in preferred_names
+                    or Path(str(item.get("skillDir") or "")).name.lower()
+                    in preferred_names
+                    else 1
+                ),
+            )
+            for item in ordered_skills:
                 skill_dir = item.get("skillDir")
                 if not skill_dir:
                     continue
@@ -309,6 +321,19 @@ class LocalSkillLibrary:
             )
 
         raise ToolError(f"Unsupported remote source_type={source_type}")
+
+    @staticmethod
+    def _preferred_skill_names_from_source(source_ref: str) -> set[str]:
+        ref = (source_ref or "").strip().rstrip("/")
+        if not ref:
+            return set()
+        parts = [part for part in re.split(r"[/#?]+", ref.lower()) if part]
+        preferred = {parts[-1]} if parts else set()
+        if "skills" in parts:
+            idx = len(parts) - 1 - parts[::-1].index("skills")
+            if idx + 1 < len(parts):
+                preferred.add(parts[idx + 1])
+        return {name for name in preferred if name}
 
     @staticmethod
     def _skill_id_from_source(platform: str, category: str, seed: str) -> str:

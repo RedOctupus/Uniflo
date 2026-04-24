@@ -6,11 +6,13 @@ Define the P2-2 internal contract for first-level skill retrieval/acquisition.
 
 This contract is intentionally narrow:
 
-- it covers first-level skill supply only
-- it searches local before remote
-- it installs remote hits before creation fallback
-- it uses P2-1 controlled creation only after local/remote acquisition cannot supply a runnable skill
-- it does not define second-level assembly, execution, asset save, market publish, scheduler, memory, or recommendation behavior
+- it accepts natural-language needs for first-level skill supply
+- it can independently enable or disable local search, remote search, and controlled creation fallback
+- it searches local before remote when local search is enabled
+- it returns pending confirmation for remote hits before download/install
+- it installs only confirmed remote candidates
+- it uses P2-1 controlled creation only after enabled search/install paths cannot supply a runnable skill
+- it does not define second-level assembly, execution, asset save, market publish, scheduler, memory, recommendation, feedback, or learning behavior
 
 ## Request
 
@@ -25,21 +27,46 @@ Optional fields:
 - `platform`
 - `category`
 - `limit`
+- `allow_local_search`
+- `allow_remote_search`
+- `allow_create_fallback`
 - `remote_sources`
 - `remote_source_ref`
-- `allow_create_fallback`
+- `remote_confirmation`
+- `confirmed_source_type`
+- `confirmed_source_ref`
 - `creation_request`
 
 ### Request constraints
 
-- Local search always runs before remote search.
+- `query` is natural-language need text and must be non-empty.
+- `allow_local_search`, `allow_remote_search`, and `allow_create_fallback` are independent.
 - Default remote order is `skillsmp`, then `skillhub`.
 - `github` requires `remote_source_ref`.
+- `remote_confirmation=confirm` installs only the selected `confirmed_source_type`/`confirmed_source_ref`.
+- `remote_confirmation=reject` records rejection and may proceed to creation fallback if enabled.
 - `creation_request`, when present, must satisfy the existing P2-1 controlled creation contract.
 
-## Success Result
+## Pending Confirmation Result
 
-### `SkillAcquisitionResult`
+Status:
+
+- `remote_confirmation_required`
+
+Required evidence:
+
+- pending remote candidate summary
+- source type and source ref
+- install reason
+- risk/boundary summary
+- ordered explanation including `remote_hit` and `remote_confirmation_required`
+
+Forbidden behavior:
+
+- no download/install call before confirmation
+- no creation fallback while a remote confirmation is pending
+
+## Success Result
 
 Success statuses:
 
@@ -54,7 +81,7 @@ Required success evidence:
 - `source_ref`
 - ordered `explanation`
 - local `manifest` when available
-- `installed_path` for local/remote installed results
+- `installed_path` for installed or created results
 
 ## Failure Result
 
@@ -66,6 +93,7 @@ Failure behavior:
 
 - return bounded failure details
 - include at least one `failure` explanation step
+- include disabled-path steps when relevant
 - do not expose raw provider payloads, secrets, stack traces, or unrestricted local paths
 - do not continue into second-level skill behavior
 
@@ -75,10 +103,19 @@ Accepted stage values:
 
 - `local_hit`
 - `local_miss`
+- `local_disabled`
 - `remote_hit`
+- `remote_confirmation_required`
 - `remote_install`
+- `remote_install_rejected`
 - `remote_miss`
+- `remote_disabled`
 - `local_create_fallback`
+- `create_disabled`
 - `failure`
 
-Every acquisition result must include explanation steps sufficient to reconstruct the branch sequence used for that result.
+Every acquisition result must include explanation steps sufficient to reconstruct the branch sequence and disabled-path decisions.
+
+## Runtime Tool
+
+`skill_first_level_acquire` accepts the same logical request fields and returns the same serialized result contract. The tool is not a run mainline and does not assemble or execute second-level skills.

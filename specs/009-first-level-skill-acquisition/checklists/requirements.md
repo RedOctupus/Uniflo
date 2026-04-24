@@ -31,4 +31,5 @@
 
 ## Notes
 
-- The spec intentionally includes module names where needed to enforce repository ownership and P2 boundary constraints.
+- Revalidated for P2-2 acceptance gap completion on 2026-04-24.
+- The spec intentionally includes module names where needed to enforce repository ownership, remote confirmation, live validation, and P2 boundary constraints.

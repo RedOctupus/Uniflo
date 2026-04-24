@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from modules.data_ingest.skill_registry.parser import parse_skill_markdown
 from modules.data_ingest.skill_registry.registry import LocalSkillLibrary
 from modules.data_ingest.skill_registry.sources.local import LocalSkillSource
 from modules.data_ingest.skill_registry.sources.manager import skill_source_manager
@@ -167,6 +168,52 @@ async def test_skillsmp_skill_source_schemas():
     # NS-4 fix: is_runnable should be False for uninstalled SkillsMP skills
     assert eligibility.state == SkillSourceState.INSTALLABLE
     assert eligibility.is_runnable is False
+
+
+@pytest.mark.asyncio
+async def test_skillsmp_install_prefers_skill_named_by_source_ref(tmp_path):
+    library = LocalSkillLibrary(
+        tmp_path / "skills" / "user",
+        default_root=tmp_path / "skills" / "default",
+    )
+    remote_root = tmp_path / "remote_package" / ".agents" / "skills"
+    agent_browser = remote_root / "agent-browser"
+    weather = remote_root / "weather"
+    agent_browser.mkdir(parents=True)
+    weather.mkdir(parents=True)
+    (agent_browser / "SKILL.md").write_text(
+        "---\nname: agent-browser\ndescription: browser helper\n---\n```bash\necho browser\n```",
+        encoding="utf-8",
+    )
+    (weather / "SKILL.md").write_text(
+        "---\nname: weather\ndescription: weather forecast\n---\n```bash\necho weather\n```",
+        encoding="utf-8",
+    )
+
+    async def fake_install_skill_zip(source, cache_dir="", timeout=300.0, max_skills=30):
+        return {
+            "skills": [
+                {"name": "agent-browser", "skillDir": str(agent_browser)},
+                {"name": "weather", "skillDir": str(weather)},
+            ]
+        }
+
+    with patch(
+        "modules.data_ingest.providers.skillsmp_client.install_skill_zip",
+        side_effect=fake_install_skill_zip,
+    ):
+        manifest = await library.install_remote_skill(
+            platform="weather",
+            category="forecast",
+            source_type="skillsmp",
+            source_ref="https://github.com/yeheng/gasket/tree/main/workspace/skills/weather",
+            installed_by="test",
+        )
+
+    assert manifest.skill_id == "weather_forecast_weather"
+    assert manifest.name == "weather"
+    bundle = library.load_bundle(manifest.skill_id)
+    assert parse_skill_markdown(bundle.skill_markdown).name == "weather"
 
 
 @pytest.mark.asyncio

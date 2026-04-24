@@ -1,4 +1,3 @@
-import json
 from typing import Any, Dict, Optional
 from urllib.parse import quote
 
@@ -24,7 +23,7 @@ class SkillsMPSource(BaseSkillSource):
     async def search(
         self, query: str, limit: int = 5, **kwargs: Any
     ) -> SearchResultSchema:
-        url = f"https://skillsmp.com/api/v1/skills/search?q={quote(query)}"
+        url = f"/api/v1/skills/search?q={quote(query)}"
         try:
             data = skillsmp_request_json(url)
         except Exception:

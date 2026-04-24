@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+import os
+import re
 from typing import Any, Iterable
 
 from pydantic import ValidationError
 
+from modules.business_logic.services.normalize import NormalizeService
 from modules.data_ingest.skill_registry.creation_service import (
     SkillCreationService,
     skill_creation_service,
@@ -15,7 +19,10 @@ from modules.data_ingest.skill_registry.sources.manager import (
     skill_source_manager,
 )
 from shared.schemas.skill_acquisition import (
+    PendingRemoteCandidate,
     SkillAcquisitionExplanationStep,
+    SkillAcquisitionNeed,
+    SkillAcquisitionRemoteConfirmation,
     SkillAcquisitionRequest,
     SkillAcquisitionResult,
     SkillAcquisitionStage,
@@ -31,6 +38,172 @@ from shared.schemas.skill_source import (
 )
 
 
+class SkillAcquisitionNeedInterpreter:
+    async def interpret(self, request: SkillAcquisitionRequest) -> SkillAcquisitionNeed:
+        llm_need = await self._try_llm(request)
+        if llm_need is not None:
+            return llm_need
+        return self._rule_fallback(request)
+
+    async def _try_llm(
+        self, request: SkillAcquisitionRequest
+    ) -> SkillAcquisitionNeed | None:
+        if os.getenv("OPENUNIFLO_SKILL_ACQUISITION_USE_LLM", "").lower() not in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            return None
+
+        try:
+            from shared.config.backend_config import config
+
+            llm_config = config.llm.get("default")
+            if not llm_config or not getattr(llm_config, "api_key", ""):
+                return None
+            from modules.orchestration.runtime.llm_impl import LLM
+
+            prompt = (
+                "Extract only first-level skill acquisition hints from this user need. "
+                "Return compact JSON with keys normalized_query, platform, category, "
+                "search_terms, constraints, confidence. Do not create a plan.\n"
+                f"Need: {request.query}"
+            )
+            raw = await LLM().ask(
+                [{"role": "user", "content": prompt}],
+                stream=False,
+                temperature=0,
+            )
+            data = self._json_object(raw)
+            if not data:
+                return None
+            fallback = self._rule_fallback(request)
+            normalized_query = str(data.get("normalized_query") or request.query).strip()
+            platform = (
+                request.platform
+                or self._str_or_none(data.get("platform"))
+                or fallback.platform
+            )
+            if (
+                not request.platform
+                and fallback.platform
+                and platform
+                and platform not in fallback.search_terms
+            ):
+                platform = fallback.platform
+            category = (
+                request.category
+                or self._str_or_none(data.get("category"))
+                or fallback.category
+            )
+            if (
+                not request.category
+                and fallback.category
+                and category
+                and fallback.platform
+                and platform == fallback.platform
+                and category not in fallback.search_terms
+            ):
+                category = fallback.category
+            search_terms = self._terms(
+                [
+                    *fallback.search_terms,
+                    normalized_query,
+                    *(data.get("search_terms") or []),
+                    platform or "",
+                    category or "",
+                    request.query,
+                ]
+            )
+            return SkillAcquisitionNeed(
+                original_query=request.query,
+                normalized_query=normalized_query or request.query,
+                search_terms=search_terms,
+                platform=platform,
+                category=category,
+                constraints=self._constraints(data.get("constraints")),
+                interpreter="llm",
+                confidence=float(data.get("confidence") or 0.6),
+            )
+        except Exception:
+            return None
+
+    def _rule_fallback(self, request: SkillAcquisitionRequest) -> SkillAcquisitionNeed:
+        semantics = NormalizeService.normalize_task_semantics(request.query)
+        domain = semantics.get("domain") if isinstance(semantics, dict) else None
+        resource_needs = semantics.get("resource_needs", []) if isinstance(semantics, dict) else []
+        platform = request.platform or (domain if domain and domain != "general" else None)
+        category = request.category or (resource_needs[0] if resource_needs else None)
+        normalized_bits = [bit for bit in [platform, category] if bit]
+        normalized_query = " ".join(normalized_bits) or request.query
+        search_terms = self._terms(
+            [
+                normalized_query,
+                *(resource_needs if isinstance(resource_needs, list) else []),
+                platform or "",
+                category or "",
+                request.query,
+            ]
+        )
+        return SkillAcquisitionNeed(
+            original_query=request.query,
+            normalized_query=normalized_query,
+            search_terms=search_terms,
+            platform=platform,
+            category=category,
+            constraints=semantics.get("constraints", {}) if isinstance(semantics, dict) else {},
+            interpreter="rule_fallback",
+            confidence=0.6 if platform or category else 0.2,
+        )
+
+    @staticmethod
+    def _json_object(raw: str) -> dict[str, Any]:
+        text = (raw or "").strip()
+        match = re.search(r"\{.*\}", text, flags=re.S)
+        if match:
+            text = match.group(0)
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @staticmethod
+    def _str_or_none(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if text.lower() in {"none", "null", "unknown", "n/a", "not specified"}:
+            return None
+        return text or None
+
+    @staticmethod
+    def _constraints(value: Any) -> dict[str, Any]:
+        if isinstance(value, dict):
+            return value
+        if value in (None, ""):
+            return {}
+        return {"summary": str(value)[:240]}
+
+    @staticmethod
+    def _terms(values: Iterable[Any]) -> list[str]:
+        terms: list[str] = []
+        for value in values:
+            if not value:
+                continue
+            if isinstance(value, (list, tuple, set)):
+                nested = SkillAcquisitionNeedInterpreter._terms(value)
+                for item in nested:
+                    if item not in terms:
+                        terms.append(item)
+                continue
+            term = str(value).strip()
+            if term and term not in terms:
+                terms.append(term)
+        return terms[:8]
+
+
 class SkillAcquisitionService:
     def __init__(
         self,
@@ -39,11 +212,13 @@ class SkillAcquisitionService:
         local_source: LocalSkillSource | None = None,
         source_manager: SkillSourceManager | None = None,
         creation_service: SkillCreationService | None = None,
+        need_interpreter: SkillAcquisitionNeedInterpreter | None = None,
     ) -> None:
         self.library = library or skill_library
         self.local_source = local_source or LocalSkillSource(self.library)
         self.source_manager = source_manager or skill_source_manager
         self.creation_service = creation_service or skill_creation_service
+        self.need_interpreter = need_interpreter or SkillAcquisitionNeedInterpreter()
 
     async def acquire_first_level_skill(
         self, request: SkillAcquisitionRequest | dict[str, Any]
@@ -65,25 +240,66 @@ class SkillAcquisitionService:
             )
             return self._failed(explanation, "Acquisition request is invalid.")
 
-        local_result = await self._try_local(payload, explanation)
-        if local_result is not None:
-            return local_result
+        need = await self.need_interpreter.interpret(payload)
 
-        remote_result = await self._try_remote(payload, explanation)
-        if remote_result is not None:
-            return remote_result
+        if payload.remote_confirmation != SkillAcquisitionRemoteConfirmation.NONE:
+            result = await self._handle_remote_confirmation(payload, need, explanation)
+            if result is not None:
+                return result
+            return await self._finish_with_create_or_failure(payload, need, explanation)
 
-        if payload.allow_create_fallback:
-            create_result = await self._try_create_fallback(payload, explanation)
+        if payload.allow_local_search:
+            local_result = await self._try_local(payload, need, explanation)
+            if local_result is not None:
+                return local_result
+        else:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.LOCAL_DISABLED,
+                    "Local first-level search is disabled by request.",
+                    source_type=SkillSourceType.LOCAL,
+                )
+            )
+
+        if payload.allow_remote_search:
+            remote_result = await self._try_remote(payload, need, explanation)
+            if remote_result is not None:
+                return remote_result
+        else:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.REMOTE_DISABLED,
+                    "Remote first-level search is disabled by request.",
+                )
+            )
+
+        return await self._finish_with_create_or_failure(payload, need, explanation)
+
+    async def _finish_with_create_or_failure(
+        self,
+        request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
+        explanation: list[SkillAcquisitionExplanationStep],
+    ) -> SkillAcquisitionResult:
+        if request.allow_create_fallback:
+            create_result = await self._try_create_fallback(request, need, explanation)
             if create_result is not None:
                 return create_result
+        else:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.CREATE_DISABLED,
+                    "Controlled local creation fallback is disabled by request.",
+                    source_type=SkillSourceType.LOCAL_FACTORY,
+                )
+            )
 
         if not any(step.stage == SkillAcquisitionStage.FAILURE for step in explanation):
             explanation.append(
                 self._step(
                     SkillAcquisitionStage.FAILURE,
-                    "No first-level skill could be acquired.",
-                    blocked_reason="local and remote sources did not provide a runnable skill",
+                    "No enabled acquisition path produced a runnable first-level skill.",
+                    blocked_reason="enabled paths exhausted",
                 )
             )
         return self._failed(explanation, "No first-level skill could be acquired.")
@@ -91,10 +307,11 @@ class SkillAcquisitionService:
     async def _try_local(
         self,
         request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
         explanation: list[SkillAcquisitionExplanationStep],
     ) -> SkillAcquisitionResult | None:
         try:
-            search_result = await self.local_source.search(request.query, limit=request.limit)
+            search_result = await self._search_local(request, need)
         except Exception as exc:
             explanation.append(
                 self._step(
@@ -106,18 +323,22 @@ class SkillAcquisitionService:
             )
             return None
 
-        candidates = self._matching_items(search_result.items, request, runnable=True)
+        candidates = self._matching_items(search_result.items, request, need, runnable=True)
         if candidates:
             item = candidates[0]
             manifest = self.library.get_manifest(item.source_ref)
             explanation.append(
                 self._step(
                     SkillAcquisitionStage.LOCAL_HIT,
-                    "Found runnable local first-level skill.",
+                    "Found runnable local first-level skill for the natural-language need.",
                     source_type=SkillSourceType.LOCAL,
                     source_ref=item.source_ref,
                     candidates=candidates,
-                    metadata={"skill_id": manifest.skill_id},
+                    metadata={
+                        "skill_id": manifest.skill_id,
+                        "need_interpreter": need.interpreter,
+                        "normalized_query": need.normalized_query,
+                    },
                 )
             )
             return SkillAcquisitionResult(
@@ -133,16 +354,65 @@ class SkillAcquisitionService:
         explanation.append(
             self._step(
                 SkillAcquisitionStage.LOCAL_MISS,
-                "No runnable local first-level skill matched the request.",
+                "No runnable local first-level skill matched the natural-language need.",
                 source_type=SkillSourceType.LOCAL,
                 candidates=search_result.items,
+                metadata={
+                    "need_interpreter": need.interpreter,
+                    "normalized_query": need.normalized_query,
+                    "search_terms": need.search_terms,
+                },
             )
         )
         return None
 
+    async def _search_local(
+        self, request: SkillAcquisitionRequest, need: SkillAcquisitionNeed
+    ) -> SearchResultSchema:
+        collected: dict[str, SearchResultItem] = {}
+        for term in need.search_terms or [request.query]:
+            result = await self.local_source.search(term, limit=request.limit)
+            for item in result.items:
+                collected[item.source_ref] = item
+
+        for manifest in self.library.list_manifests():
+            haystack = " ".join(
+                [
+                    manifest.skill_id,
+                    manifest.name,
+                    manifest.description,
+                    manifest.platform,
+                    manifest.category,
+                    " ".join(manifest.capabilities.domains),
+                    " ".join(manifest.capabilities.resources),
+                ]
+            ).lower()
+            if self._text_matches_need(haystack, need):
+                collected.setdefault(
+                    manifest.skill_id,
+                    SearchResultItem(
+                        source_type=SkillSourceType.LOCAL,
+                        source_ref=manifest.skill_id,
+                        name=manifest.name,
+                        description=manifest.description,
+                        state=SkillSourceState.RUNNABLE,
+                        metadata={
+                            "category": manifest.category,
+                            "platform": manifest.platform,
+                        },
+                    ),
+                )
+
+        return SearchResultSchema(
+            query=need.normalized_query,
+            items=list(collected.values())[: request.limit],
+            meta={"search_terms": need.search_terms},
+        )
+
     async def _try_remote(
         self,
         request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
         explanation: list[SkillAcquisitionExplanationStep],
     ) -> SkillAcquisitionResult | None:
         any_remote_candidate = False
@@ -173,7 +443,7 @@ class SkillAcquisitionService:
                 continue
 
             try:
-                search_result = await self._search_remote_source(source, source_type, request)
+                search_result = await self._search_remote_source(source, source_type, request, need)
             except Exception as exc:
                 explanation.append(
                     self._step(
@@ -185,7 +455,7 @@ class SkillAcquisitionService:
                 )
                 continue
 
-            candidates = self._matching_items(search_result.items, request, runnable=False)
+            candidates = self._matching_items(search_result.items, request, need, runnable=False)
             if not candidates:
                 explanation.append(
                     self._step(
@@ -199,6 +469,7 @@ class SkillAcquisitionService:
 
             any_remote_candidate = True
             item = candidates[0]
+            pending = self._pending_candidate(item, request, need)
             explanation.append(
                 self._step(
                     SkillAcquisitionStage.REMOTE_HIT,
@@ -208,54 +479,25 @@ class SkillAcquisitionService:
                     candidates=candidates,
                 )
             )
-
-            install_result = await source.install(
-                item.source_ref,
-                platform=request.platform or item.metadata.get("platform") or "generic",
-                category=request.category or item.metadata.get("category") or "tools",
-            )
-            if install_result.state != SkillSourceState.RUNNABLE or not install_result.skill_id:
-                explanation.append(
-                    self._step(
-                        SkillAcquisitionStage.FAILURE,
-                        "Remote installation did not produce a runnable local skill.",
-                        source_type=source_type,
-                        source_ref=item.source_ref,
-                        blocked_reason=install_result.error or "remote install blocked",
-                    )
-                )
-                continue
-
-            eligibility = await self.local_source.check_eligibility(install_result.skill_id)
-            if not eligibility.is_runnable:
-                explanation.append(
-                    self._step(
-                        SkillAcquisitionStage.FAILURE,
-                        "Installed remote skill failed local runnable validation.",
-                        source_type=source_type,
-                        source_ref=item.source_ref,
-                        blocked_reason="; ".join(eligibility.errors) or "local eligibility failed",
-                    )
-                )
-                continue
-
-            manifest = self.library.get_manifest(install_result.skill_id)
             explanation.append(
                 self._step(
-                    SkillAcquisitionStage.REMOTE_INSTALL,
-                    "Installed remote first-level skill and verified local runnable state.",
+                    SkillAcquisitionStage.REMOTE_CONFIRMATION_REQUIRED,
+                    "Remote candidate requires user confirmation before download or install.",
                     source_type=source_type,
                     source_ref=item.source_ref,
-                    metadata={"skill_id": manifest.skill_id},
+                    candidates=[item],
+                    metadata={
+                        "install_reason": pending.install_reason,
+                        "risk_summary": pending.risk_summary,
+                        "boundary": pending.boundary,
+                    },
                 )
             )
             return SkillAcquisitionResult(
-                status=SkillAcquisitionStatus.REMOTE_INSTALL,
-                skill_id=manifest.skill_id,
-                manifest=manifest,
-                installed_path=install_result.installed_path,
+                status=SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED,
                 source_type=source_type,
                 source_ref=item.source_ref,
+                pending_remote_candidate=pending,
                 explanation=explanation,
             )
 
@@ -270,18 +512,125 @@ class SkillAcquisitionService:
             )
         return None
 
+    async def _handle_remote_confirmation(
+        self,
+        request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
+        explanation: list[SkillAcquisitionExplanationStep],
+    ) -> SkillAcquisitionResult | None:
+        if not request.allow_remote_search:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.REMOTE_DISABLED,
+                    "Remote install confirmation cannot proceed because remote search/install is disabled.",
+                    source_type=request.confirmed_source_type,
+                    source_ref=request.confirmed_source_ref,
+                )
+            )
+            return None
+
+        if request.remote_confirmation == SkillAcquisitionRemoteConfirmation.REJECT:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.REMOTE_INSTALL_REJECTED,
+                    "User rejected remote candidate installation.",
+                    source_type=request.confirmed_source_type,
+                    source_ref=request.confirmed_source_ref,
+                    metadata={"confirmation": "reject"},
+                )
+            )
+            return None
+
+        try:
+            source = self.source_manager.get_source(request.confirmed_source_type)
+        except Exception as exc:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.FAILURE,
+                    "Confirmed remote source is unavailable.",
+                    source_type=request.confirmed_source_type,
+                    source_ref=request.confirmed_source_ref,
+                    blocked_reason=self._safe_error(exc),
+                )
+            )
+            return None
+
+        source_ref = request.confirmed_source_ref
+        try:
+            inspect_result = await source.inspect(source_ref)
+            item = self._item_from_inspect(inspect_result)
+        except Exception:
+            item = None
+
+        platform = request.platform or need.platform or (
+            item.metadata.get("platform") if item else None
+        )
+        category = request.category or need.category or (
+            item.metadata.get("category") if item else None
+        )
+        install_result = await source.install(
+            source_ref,
+            platform=platform or "generic",
+            category=category or "tools",
+        )
+        if install_result.state != SkillSourceState.RUNNABLE or not install_result.skill_id:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.FAILURE,
+                    "Remote installation did not produce a runnable local skill.",
+                    source_type=request.confirmed_source_type,
+                    source_ref=source_ref,
+                    blocked_reason=install_result.error or "remote install blocked",
+                )
+            )
+            return None
+
+        eligibility = await self.local_source.check_eligibility(install_result.skill_id)
+        if not eligibility.is_runnable:
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.FAILURE,
+                    "Installed remote skill failed local runnable validation.",
+                    source_type=request.confirmed_source_type,
+                    source_ref=source_ref,
+                    blocked_reason="; ".join(eligibility.errors) or "local eligibility failed",
+                )
+            )
+            return None
+
+        manifest = self.library.get_manifest(install_result.skill_id)
+        explanation.append(
+            self._step(
+                SkillAcquisitionStage.REMOTE_INSTALL,
+                "Installed confirmed remote first-level skill and verified local runnable state.",
+                source_type=request.confirmed_source_type,
+                source_ref=source_ref,
+                metadata={"skill_id": manifest.skill_id, "confirmation": "confirm"},
+            )
+        )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.REMOTE_INSTALL,
+            skill_id=manifest.skill_id,
+            manifest=manifest,
+            installed_path=install_result.installed_path,
+            source_type=request.confirmed_source_type,
+            source_ref=source_ref,
+            explanation=explanation,
+        )
+
     async def _try_create_fallback(
         self,
         request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
         explanation: list[SkillAcquisitionExplanationStep],
     ) -> SkillAcquisitionResult | None:
-        creation_request = self._creation_request_from_acquisition(request)
+        creation_request = self._creation_request_from_acquisition(request, need)
         if creation_request is None:
             explanation.append(
                 self._step(
                     SkillAcquisitionStage.FAILURE,
                     "Creation fallback could not start.",
-                    blocked_reason="platform and category are required when creation_request is not provided",
+                    blocked_reason="platform and category are required when creation_request cannot be derived",
                 )
             )
             return None
@@ -305,10 +654,13 @@ class SkillAcquisitionService:
         explanation.append(
             self._step(
                 SkillAcquisitionStage.LOCAL_CREATE_FALLBACK,
-                "Created controlled local first-level skill after local and remote acquisition missed.",
+                "Created controlled local first-level skill after enabled acquisition paths missed or were declined.",
                 source_type=SkillSourceType.LOCAL_FACTORY,
                 source_ref=creation.manifest.skill_id,
-                metadata={"skill_id": creation.manifest.skill_id},
+                metadata={
+                    "skill_id": creation.manifest.skill_id,
+                    "execution_verified": creation.execution_verification.verified,
+                },
             )
         )
         return SkillAcquisitionResult(
@@ -326,6 +678,7 @@ class SkillAcquisitionService:
         source: Any,
         source_type: SkillSourceType,
         request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
     ) -> SearchResultSchema:
         if request.remote_source_ref:
             inspected = await source.inspect(request.remote_source_ref)
@@ -336,7 +689,19 @@ class SkillAcquisitionService:
                 items=items,
                 meta={"explicit_source_ref": True},
             )
-        return await source.search(request.query, limit=request.limit)
+
+        collected: dict[str, SearchResultItem] = {}
+        for term in need.search_terms or [request.query]:
+            result = await source.search(term, limit=request.limit)
+            for item in result.items:
+                collected[item.source_ref] = item
+            if collected:
+                break
+        return SearchResultSchema(
+            query=need.normalized_query,
+            items=list(collected.values())[: request.limit],
+            meta={"source_type": source_type.value, "search_terms": need.search_terms},
+        )
 
     @staticmethod
     def _item_from_inspect(inspected: InspectResultSchema) -> SearchResultItem | None:
@@ -357,38 +722,92 @@ class SkillAcquisitionService:
         self,
         items: Iterable[SearchResultItem],
         request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
         *,
         runnable: bool,
     ) -> list[SearchResultItem]:
         expected_state = SkillSourceState.RUNNABLE if runnable else SkillSourceState.INSTALLABLE
         matches = []
+        platform = request.platform or need.platform
+        category = request.category or need.category
         for item in items:
             if item.state != expected_state:
                 continue
-            platform = item.metadata.get("platform")
-            category = item.metadata.get("category")
-            if request.platform and platform and platform != request.platform:
+            item_platform = item.metadata.get("platform")
+            item_category = item.metadata.get("category")
+            if platform and item_platform and item_platform != platform:
                 continue
-            if request.category and category and category != request.category:
+            if category and item_category and item_category != category:
                 continue
+            if (platform or category) and not item_platform and not item_category:
+                haystack = " ".join(
+                    [
+                        item.name,
+                        item.description,
+                        item.source_ref,
+                        str(item.metadata.get("name", "")),
+                        str(item.metadata.get("description", "")),
+                    ]
+                ).lower()
+                if not self._text_matches_need(haystack, need):
+                    continue
             matches.append(item)
         return matches[: request.limit]
 
     def _creation_request_from_acquisition(
-        self, request: SkillAcquisitionRequest
+        self, request: SkillAcquisitionRequest, need: SkillAcquisitionNeed
     ) -> SkillCreationRequest | None:
         if request.creation_request is not None:
             return request.creation_request
-        if not request.platform or not request.category:
+        platform = request.platform or need.platform
+        category = request.category or need.category
+        if not platform or not category:
             return None
         return SkillCreationRequest(
-            platform=request.platform,
-            category=request.category,
-            name=f"Controlled {request.platform} {request.category} Skill",
+            platform=platform,
+            category=category,
+            name=f"Controlled {platform} {category} Skill",
             description=f"Controlled first-level skill for: {request.query}",
             adapter_name="mock",
-            verification_inputs={"query": request.query},
+            verification_inputs={"query": request.query, **need.constraints},
         )
+
+    def _pending_candidate(
+        self,
+        item: SearchResultItem,
+        request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
+    ) -> PendingRemoteCandidate:
+        platform = request.platform or need.platform or item.metadata.get("platform")
+        category = request.category or need.category or item.metadata.get("category")
+        return PendingRemoteCandidate(
+            source_type=item.source_type,
+            source_ref=item.source_ref,
+            name=item.name,
+            description=item.description[:240],
+            platform=platform,
+            category=category,
+            install_reason=(
+                f"Remote candidate matches first-level need '{need.normalized_query}'"
+            ),
+            risk_summary=(
+                "Remote install may download external skill content and must be confirmed by the user."
+            ),
+            boundary=(
+                "P2-2 installs a single first-level skill only; it does not assemble or execute second-level skills."
+            ),
+        )
+
+    @staticmethod
+    def _text_matches_need(haystack: str, need: SkillAcquisitionNeed) -> bool:
+        required = [value for value in [need.platform, need.category] if value]
+        if required and all(value.lower() in haystack for value in required):
+            return True
+        for term in need.search_terms:
+            lowered = term.lower()
+            if lowered and lowered in haystack:
+                return True
+        return False
 
     def _step(
         self,
@@ -409,7 +828,7 @@ class SkillAcquisitionService:
             source_ref=source_ref,
             candidate_count=len(candidate_summary),
             candidates=candidate_summary,
-            blocked_reason=blocked_reason,
+            blocked_reason=blocked_reason[:240] if blocked_reason else "",
             metadata=metadata or {},
         )
 

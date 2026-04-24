@@ -6,13 +6,17 @@
 
 ## What P2-2 Adds
 
-`P2-2` 把已有的本地 source、远程 source、安装骨架和 `P2-1` creation framework 串成一条正式一级 skill supply 链：
+`P2-2` 把已有的本地 source、远程 source、安装骨架和 `P2-1` creation framework 串成一条正式一级 skill supply 链。补完后的链路支持用户自然语言需求，但只把自然语言理解用于一级 skill 搜索/获取，不做多 skill planning 或自动编排。
 
-1. 先检索本地 runnable 一级 skill
-2. 本地未命中时检索远程一级 skill
-3. 远程命中时安装并通过本地 eligibility 验证
-4. 远程也无法提供 runnable skill 时，调用 `P2-1` controlled creation fallback
-5. 返回结构化 explanation，说明每一步为什么命中、未命中、下载、创建或失败
+正式顺序：
+
+1. 当 `allow_local_search=true` 时，先根据自然语言需求检索本地 runnable 一级 skill。
+2. 本地 hit 时直接返回 `local_hit`，不调用远程搜索或创建。
+3. 当本地 miss 或 local disabled，且 `allow_remote_search=true` 时，检索远程一级 skill。
+4. 远程 hit 时返回 `remote_confirmation_required`，包含候选摘要、来源、安装理由和风险/边界说明；此时不得下载安装。
+5. 只有用户确认后，才安装远程 skill，并通过本地 eligibility/runnable 验证；成功返回 `remote_install`。
+6. 远程 miss、用户拒绝或安装失败时，只有 `allow_create_fallback=true` 才调用 `P2-1` controlled creation fallback。
+7. 创建成功返回 `local_create_fallback`；所有启用路径都不能产出 runnable skill 时返回 bounded `failed`。
 
 正式入口：
 
@@ -25,9 +29,14 @@
 `SkillAcquisitionRequest` 至少包含：
 
 - `query`
+- `allow_local_search`
+- `allow_remote_search`
+- `allow_create_fallback`
 - 可选 `platform` / `category`
 - 可选 `remote_sources`
 - 可选 `remote_source_ref`
+- 可选 `remote_confirmation`
+- 可选 `confirmed_source_type` / `confirmed_source_ref`
 - 可选 `creation_request`
 
 `SkillAcquisitionResult` 至少包含：
@@ -38,17 +47,26 @@
 - `installed_path`
 - `source_type`
 - `source_ref`
+- `pending_remote_candidate`
 - `explanation`
+- `failure`
 
-explanation stage 固定覆盖：
+explanation stage 覆盖：
 
 - `local_hit`
 - `local_miss`
+- `local_disabled`
 - `remote_hit`
+- `remote_confirmation_required`
 - `remote_install`
+- `remote_install_rejected`
 - `remote_miss`
+- `remote_disabled`
 - `local_create_fallback`
+- `create_disabled`
 - `failure`
+
+Disabled path 必须出现在 explanation 中，且测试用 call count 证明对应路径没有被调用。
 
 ## Remote Source Boundary
 
@@ -59,7 +77,37 @@ explanation stage 固定覆盖：
 
 `github` 不做关键词搜索；只有调用方提供显式 `remote_source_ref` 时才参与。
 
-必跑验证使用 deterministic fake remote source，不依赖外网或凭据。真实 SkillsMP / SkillHub 验证只作为环境允许时的补充记录。
+`SkillsMPSource` 通过 `SKILLSMP_API_BASE` 构造真实请求，并使用 `SKILLSMP_AUTH_SCHEME` / `SKILLSMP_API_KEY` 认证。日志、测试输出和文档不得泄露 `SKILLSMP_API_KEY`。
+
+## Validation Requirements
+
+必跑自动化验证覆盖：
+
+- local-only
+- remote-only pending confirmation -> confirmed install
+- create-only
+- local+remote
+- local+create
+- remote+create
+- all-enabled short-circuit/fallback
+- disabled path not called
+- bounded failure
+- runtime tool result shape
+- import/startup checks
+
+真实场景验收必须使用真实 LLM 与自然语言输入，例如“我想查询某个城市未来几天的天气预报”。该验证记录 status、explanation stages、skill_id、runnable 状态和最小执行/验证结果。
+
+真实 SkillsMP 验收必须先尝试实际远程调用。若首次失败属于 sandbox/network/DNS/TLS/连接类问题，必须按当前环境规则提权重试。只有提权后仍失败，或 provider 明确返回认证、权限、协议、候选或安装包问题，才可记录为 provider/environment blocked。
+
+阻塞记录必须包含：
+
+- source type
+- base URL 是否读取
+- auth scheme 是否读取
+- failure stage
+- error category
+- 是否提权重试
+- 为什么不属于 P2-2 实现失败
 
 ## Explicit Non-goals
 
