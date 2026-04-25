@@ -350,6 +350,44 @@ class LocalSkillLibrary:
                 preferred.add(parts[idx + 1])
         return {LocalSkillLibrary._normalize_match_text(name) for name in preferred if name}
 
+    @staticmethod
+    def _source_ref_has_concrete_child_path(source_ref: str) -> bool:
+        parts = [part for part in re.split(r"[/#?]+", (source_ref or "").lower()) if part]
+        if "tree" not in parts:
+            return False
+        tree_idx = parts.index("tree")
+        return len(parts) > tree_idx + 2
+
+    @classmethod
+    def _matches_source_ref_child(
+        cls,
+        *,
+        source_ref: str,
+        skill_dir: str,
+        item_name: str,
+        parsed_name: str,
+    ) -> bool:
+        preferred_names = cls._preferred_skill_names_from_source(source_ref)
+        if not cls._source_ref_has_concrete_child_path(source_ref) or not preferred_names:
+            return True
+        skill_path_parts = {
+            cls._normalize_match_text(part)
+            for part in Path(skill_dir).parts
+            if part and part not in {"/", "."}
+        }
+        names = {
+            cls._normalize_match_text(item_name),
+            cls._normalize_match_text(Path(skill_dir).name),
+            cls._normalize_match_text(parsed_name),
+            *skill_path_parts,
+        }
+        for preferred in preferred_names:
+            if not preferred:
+                continue
+            if preferred in names:
+                return True
+        return False
+
     @classmethod
     def _rank_remote_skill_items(
         cls,
@@ -377,9 +415,25 @@ class LocalSkillLibrary:
                 parsed = parse_skill_markdown(markdown)
                 parsed_name = parsed.name or ""
                 parsed_description = parsed.description or ""
+                command_text = " ".join(
+                    [
+                        step.tool
+                        + " "
+                        + json.dumps(step.args, ensure_ascii=False, sort_keys=True)
+                        for step in parsed.steps
+                    ]
+                )
             except Exception:
                 markdown = ""
+                command_text = ""
             child_name = Path(skill_dir).name
+            if not cls._matches_source_ref_child(
+                source_ref=source_ref,
+                skill_dir=skill_dir,
+                item_name=item_name,
+                parsed_name=parsed_name,
+            ):
+                continue
             haystack = cls._normalize_match_text(
                 " ".join(
                     [
@@ -387,6 +441,7 @@ class LocalSkillLibrary:
                         child_name,
                         parsed_name,
                         parsed_description,
+                        command_text,
                         markdown[:500],
                     ]
                 )
@@ -407,6 +462,11 @@ class LocalSkillLibrary:
                     score += 2
             if candidate_name and cls._normalize_match_text(candidate_name) in haystack:
                 score += 4
+            if candidate_description and any(
+                term in haystack
+                for term in cls._tokenize_match_text(candidate_description)
+            ):
+                score += 2
             if score > 0:
                 ranked.append((score, item))
         ranked.sort(key=lambda pair: (-pair[0], str(pair[1].get("name") or "")))

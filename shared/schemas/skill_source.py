@@ -57,6 +57,7 @@ class InstallResultSchema(BaseModel):
     installed_path: str
     state: SkillSourceState
     error: Optional[str] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
 class EligibilityCheckSchema(BaseModel):

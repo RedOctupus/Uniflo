@@ -41,9 +41,12 @@ _BUILTIN_COMMANDS = {
 }
 
 BLOCKED_INSTALLED_SKILL_MISMATCH = "installed_skill_mismatch"
-BLOCKED_SEMANTIC_OUTPUT_MISMATCH = "semantic_output_mismatch"
+BLOCKED_SEMANTIC_OUTPUT_MISMATCH = "semantic_mismatch"
 BLOCKED_UNRESOLVED_PLACEHOLDER = "unresolved_placeholder"
 BLOCKED_COMMAND_NOT_FOUND = "command_not_found"
+BLOCKED_MOCK_OR_DEMO_OUTPUT = "mock_or_demo_output"
+BLOCKED_DEPENDENCY_INSTALL_FAILED = "dependency_install_failed"
+BLOCKED_EXECUTION_VERIFICATION_FAILED = "execution_verification_failed"
 
 
 @dataclass
@@ -70,6 +73,7 @@ class SkillUsabilityVerifier:
         verification_inputs: dict[str, Any],
         allow_dependency_install: bool,
         dependency_install_confirmed: bool = False,
+        candidate_evidence: dict[str, Any] | None = None,
     ) -> UsabilityGateResult:
         parsed = parse_skill_markdown(bundle.skill_markdown)
         selected_command = ""
@@ -99,6 +103,7 @@ class SkillUsabilityVerifier:
                         execution_status="blocked",
                         summary="Remote skill has missing non-allowlisted dependencies.",
                         blocked_reason=", ".join(non_allowlisted),
+                        error_code=BLOCKED_DEPENDENCY_INSTALL_FAILED,
                     )
                 )
             if not allow_dependency_install or not dependency_install_confirmed:
@@ -109,6 +114,7 @@ class SkillUsabilityVerifier:
                         execution_verified=False,
                         execution_status="dependency_confirmation_required",
                         summary="Remote skill requires confirmed dependency installation.",
+                        error_code="dependency_confirmation_required",
                     ),
                     pending_dependency_plan=self.pending_plan(bundle, missing),
                 )
@@ -116,12 +122,17 @@ class SkillUsabilityVerifier:
             if not install.dependency_ready:
                 return UsabilityGateResult(verification=install)
 
-        identity_failure = self.validate_installed_identity(
+        identity_evidence = self.build_identity_evidence(
             bundle=bundle,
             need=need,
             parsed=parsed,
+            selected_command=selected_command,
+            candidate_evidence=candidate_evidence or {},
         )
+        identity_failure = self.validate_installed_identity(identity_evidence)
         if identity_failure:
+            identity_evidence["identity_match"] = False
+            identity_evidence["mismatch_reason"] = identity_failure
             return UsabilityGateResult(
                 verification=SkillUsabilityVerification(
                     dependency_ready=True,
@@ -130,8 +141,12 @@ class SkillUsabilityVerifier:
                     execution_status="blocked",
                     summary="Installed remote skill identity does not match the acquisition need.",
                     blocked_reason=identity_failure,
+                    error_code=BLOCKED_INSTALLED_SKILL_MISMATCH,
+                    identity_match=False,
+                    identity_evidence=identity_evidence,
                 )
             )
+        identity_evidence["identity_match"] = True
 
         return await self._verify_execution(
             bundle=bundle,
@@ -140,6 +155,7 @@ class SkillUsabilityVerifier:
             dependency_install_attempted=bool(missing and dependency_install_confirmed),
             selected_command=selected_command,
             parsed=parsed,
+            identity_evidence=identity_evidence,
         )
 
     def pending_plan(
@@ -177,6 +193,7 @@ class SkillUsabilityVerifier:
                     execution_status="blocked",
                     summary="Dependency is not allowlisted for installation.",
                     blocked_reason=dependency,
+                    error_code=BLOCKED_DEPENDENCY_INSTALL_FAILED,
                 )
             for command in commands:
                 result = await self.command_tool.execute(
@@ -192,6 +209,7 @@ class SkillUsabilityVerifier:
                         execution_status=result.status or "failed",
                         summary=result.error_summary or "Dependency installation failed.",
                         blocked_reason=(result.error or "")[:240],
+                        error_code=BLOCKED_DEPENDENCY_INSTALL_FAILED,
                     )
         still_missing = self.missing_dependencies(dependencies)
         if still_missing:
@@ -202,6 +220,7 @@ class SkillUsabilityVerifier:
                 execution_status="failed",
                 summary="Dependency installation completed but dependencies are still missing.",
                 blocked_reason=", ".join(still_missing),
+                error_code=BLOCKED_DEPENDENCY_INSTALL_FAILED,
             )
         return SkillUsabilityVerification(
             dependency_ready=True,
@@ -219,6 +238,7 @@ class SkillUsabilityVerifier:
         dependency_install_attempted: bool,
         selected_command: str = "",
         parsed: Any | None = None,
+        identity_evidence: dict[str, Any] | None = None,
     ) -> UsabilityGateResult:
         parsed = parsed or parse_skill_markdown(bundle.skill_markdown)
         markdown = bundle.skill_markdown
@@ -232,6 +252,9 @@ class SkillUsabilityVerifier:
                         execution_status="failed",
                         summary="No safe minimum verification command could be selected.",
                         blocked_reason="no safe command",
+                        error_code=BLOCKED_EXECUTION_VERIFICATION_FAILED,
+                        identity_match=bool(identity_evidence),
+                        identity_evidence=identity_evidence or {},
                     )
                 )
             placeholder_reason = self._placeholder_failure(selected_command)
@@ -245,6 +268,9 @@ class SkillUsabilityVerifier:
                         selected_command=selected_command,
                         summary="Selected verification command contains an unresolved placeholder.",
                         blocked_reason=placeholder_reason,
+                        error_code=BLOCKED_SEMANTIC_OUTPUT_MISMATCH,
+                        identity_match=bool(identity_evidence),
+                        identity_evidence=identity_evidence or {},
                     )
                 )
             markdown = self._single_command_skill_markdown(
@@ -271,6 +297,7 @@ class SkillUsabilityVerifier:
                     str(result.output or ""),
                 ]
             )
+            blocked_reason = self._blocked_reason_from_failure(failure_text)
             return UsabilityGateResult(
                 verification=SkillUsabilityVerification(
                     dependency_ready=True,
@@ -280,9 +307,16 @@ class SkillUsabilityVerifier:
                     selected_command=selected_command,
                     report_path=report_path,
                     summary=result.error_summary or "Remote skill execution verification failed.",
-                    blocked_reason=self._blocked_reason_from_failure(failure_text),
+                    blocked_reason=blocked_reason,
+                    error_code=self._error_code_from_blocked_reason(blocked_reason),
+                    output_summary=self._bounded_output_summary(failure_text),
+                    identity_match=bool(identity_evidence),
+                    identity_evidence=identity_evidence or {},
                 )
             )
+        output_summary = self._bounded_output_summary(
+            self._collect_execution_text(str(result.output or ""), report_path)
+        )
         semantic_failure = self.validate_semantic_output(
             result_output=str(result.output or ""),
             report_path=report_path,
@@ -302,6 +336,11 @@ class SkillUsabilityVerifier:
                     report_path=report_path,
                     summary="Remote skill execution output did not satisfy the acquisition need.",
                     blocked_reason=semantic_failure,
+                    error_code=self._error_code_from_blocked_reason(semantic_failure),
+                    output_summary=output_summary,
+                    identity_match=bool(identity_evidence),
+                    identity_evidence=identity_evidence or {},
+                    is_mock_or_demo=semantic_failure == BLOCKED_MOCK_OR_DEMO_OUTPUT,
                 )
             )
         return UsabilityGateResult(
@@ -312,7 +351,10 @@ class SkillUsabilityVerifier:
                 execution_status=result.status or "completed",
                 selected_command=selected_command,
                 report_path=report_path,
+                output_summary=output_summary,
                 summary="Remote skill passed minimum execution verification.",
+                identity_match=bool(identity_evidence),
+                identity_evidence=identity_evidence or {},
             )
         )
 
@@ -377,46 +419,113 @@ class SkillUsabilityVerifier:
         return scored[0][2]
 
     @staticmethod
-    def validate_installed_identity(
+    def build_identity_evidence(
         *,
         bundle: SkillBundle,
         need: SkillAcquisitionNeed,
         parsed: Any | None = None,
-    ) -> str:
+        selected_command: str = "",
+        candidate_evidence: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         manifest = bundle.manifest
         parsed = parsed or parse_skill_markdown(bundle.skill_markdown)
-        platform = (need.platform or "").lower()
-        category = (need.category or "").lower()
-        if platform and (manifest.platform or "").lower() != platform:
-            return BLOCKED_INSTALLED_SKILL_MISMATCH
-        if category and (manifest.category or "").lower() != category:
-            return BLOCKED_INSTALLED_SKILL_MISMATCH
+        candidate_evidence = candidate_evidence or {}
+        capabilities = manifest.capabilities
+        capability_terms: list[str] = []
+        if capabilities:
+            capability_terms.extend(capabilities.domains or [])
+            capability_terms.extend(capabilities.resources or [])
+            capability_terms.extend(capabilities.intents or [])
+        return {
+            "candidate_source_ref": candidate_evidence.get("source_ref") or manifest.source_ref,
+            "candidate_name": candidate_evidence.get("name", ""),
+            "candidate_description": candidate_evidence.get("description", ""),
+            "candidate_metadata_summary": candidate_evidence.get("metadata_summary", ""),
+            "installed_skill_id": manifest.skill_id,
+            "installed_path": manifest.skill_dir or "",
+            "manifest_name": manifest.name or "",
+            "manifest_description": manifest.description or "",
+            "manifest_platform": manifest.platform or "",
+            "manifest_category": manifest.category or "",
+            "manifest_source_ref": manifest.source_ref or "",
+            "parsed_name": parsed.name or "",
+            "parsed_description": parsed.description or "",
+            "selected_command": selected_command,
+            "capability_terms": [str(term) for term in capability_terms if term][:20],
+            "need_terms": _semantic_terms(
+                [
+                    need.platform or "",
+                    need.category or "",
+                    *need.search_terms,
+                    need.normalized_query,
+                    need.original_query,
+                ]
+            ),
+        }
 
+    @staticmethod
+    def validate_installed_identity(identity_evidence: dict[str, Any]) -> str:
         identity_text = " ".join(
             [
-                manifest.name or "",
-                manifest.description or "",
-                parsed.name or "",
-                parsed.description or "",
+                str(identity_evidence.get("installed_skill_id") or ""),
+                str(identity_evidence.get("manifest_name") or ""),
+                str(identity_evidence.get("manifest_description") or ""),
+                str(identity_evidence.get("manifest_platform") or ""),
+                str(identity_evidence.get("manifest_category") or ""),
+                str(identity_evidence.get("manifest_source_ref") or ""),
+                str(identity_evidence.get("parsed_name") or ""),
+                str(identity_evidence.get("parsed_description") or ""),
+                str(identity_evidence.get("selected_command") or ""),
+                " ".join(identity_evidence.get("capability_terms") or []),
             ]
         ).lower()
         if not identity_text.strip():
             return BLOCKED_INSTALLED_SKILL_MISMATCH
-
-        core_terms = [
-            need.platform or "",
-            need.category or "",
-            *need.search_terms,
-            need.normalized_query,
+        meaningful = [
+            str(term).lower()
+            for term in identity_evidence.get("need_terms") or []
+            if str(term).lower() not in {"query", "skill", "data", "result", "request"}
         ]
-        meaningful = _semantic_terms(core_terms)
         if meaningful and not any(term in identity_text for term in meaningful):
             return BLOCKED_INSTALLED_SKILL_MISMATCH
-        parsed_text = " ".join([parsed.name or "", parsed.description or ""]).lower()
-        if parsed_text.strip() and meaningful and not any(
-            term in parsed_text for term in meaningful
+        parsed_identity_text = " ".join(
+            [
+                str(identity_evidence.get("parsed_name") or ""),
+                str(identity_evidence.get("parsed_description") or ""),
+                str(identity_evidence.get("selected_command") or ""),
+            ]
+        ).lower()
+        if parsed_identity_text.strip() and meaningful and not any(
+            term in parsed_identity_text for term in meaningful
         ):
             return BLOCKED_INSTALLED_SKILL_MISMATCH
+        candidate_text = " ".join(
+            [
+                str(identity_evidence.get("candidate_source_ref") or ""),
+                str(identity_evidence.get("candidate_name") or ""),
+                str(identity_evidence.get("candidate_description") or ""),
+                str(identity_evidence.get("candidate_metadata_summary") or ""),
+            ]
+        )
+        candidate_terms = [
+            term
+            for term in _semantic_terms([candidate_text])
+            if term
+            not in {
+                "skill",
+                "data",
+                "result",
+                "github",
+                "main",
+                "tree",
+                "workspace",
+                "skills",
+                "source",
+            }
+        ]
+        if candidate_terms and not any(term in identity_text for term in candidate_terms):
+            if not any(term in identity_text for term in meaningful):
+                return BLOCKED_INSTALLED_SKILL_MISMATCH
         return ""
 
     def validate_semantic_output(
@@ -441,12 +550,23 @@ class SkillUsabilityVerifier:
             return BLOCKED_COMMAND_NOT_FOUND
         if re.search(r"\bno skills? found\b", lowered):
             return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
-        if re.search(r"(^|\n)\s*usage\s*[:\n]", lowered):
+        if re.search(r'"error"\s*:\s*true', lowered) or "data corrupted" in lowered:
+            return BLOCKED_EXECUTION_VERIFICATION_FAILED
+        if re.search(r"\busage\s*[:\n]", lowered):
             return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
-        if re.search(r"(^|\n)\s*help\s*[:\n]", lowered):
+        if re.search(r"\bhelp\s*[:\n]", lowered):
             return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+        if re.search(r"\b(mock|demo|example output|sample output|placeholder)\b", lowered):
+            return BLOCKED_MOCK_OR_DEMO_OUTPUT
         stripped = re.sub(r"\s+", " ", text).strip().lower()
         output_lowered = text.lower()
+        step_outputs = self._structured_step_outputs(result_output)
+        if step_outputs and all(
+            re.sub(r"\s+", " ", item).strip().lower()
+            in {"", "command executed successfully", "ok", "success", "completed"}
+            for item in step_outputs
+        ):
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
         if not stripped or stripped in {
             "command executed successfully",
             "ok",
@@ -469,6 +589,8 @@ class SkillUsabilityVerifier:
             ]
         )
         required_terms = _required_relevance_terms(need)
+        if required_terms and _contains_conflicting_location(combined, required_terms):
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
         if expects_data_result:
             if self._looks_like_data_result(text):
                 if required_terms and not any(term in output_lowered for term in required_terms):
@@ -495,6 +617,20 @@ class SkillUsabilityVerifier:
             or '"total_records"' in lowered
             or '"platform"' in lowered
         )
+
+    @staticmethod
+    def _structured_step_outputs(result_output: str) -> list[str]:
+        try:
+            parsed = json.loads(result_output or "{}")
+        except Exception:
+            return []
+        if not isinstance(parsed, dict):
+            return []
+        outputs: list[str] = []
+        for step in parsed.get("steps") or []:
+            if isinstance(step, dict):
+                outputs.append(str(step.get("output") or ""))
+        return outputs
 
     @staticmethod
     def _collect_execution_text(result_output: str, report_path: str) -> str:
@@ -528,6 +664,25 @@ class SkillUsabilityVerifier:
         if placeholder:
             return placeholder
         return (text or "remote usability verification failed")[:240]
+
+    @staticmethod
+    def _error_code_from_blocked_reason(reason: str) -> str:
+        lowered = (reason or "").lower()
+        if BLOCKED_COMMAND_NOT_FOUND in lowered:
+            return BLOCKED_COMMAND_NOT_FOUND
+        if BLOCKED_INSTALLED_SKILL_MISMATCH in lowered:
+            return BLOCKED_INSTALLED_SKILL_MISMATCH
+        if BLOCKED_MOCK_OR_DEMO_OUTPUT in lowered:
+            return BLOCKED_MOCK_OR_DEMO_OUTPUT
+        if "dependency" in lowered:
+            return BLOCKED_DEPENDENCY_INSTALL_FAILED
+        if "placeholder" in lowered or "semantic" in lowered or "mismatch" in lowered:
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+        return BLOCKED_EXECUTION_VERIFICATION_FAILED
+
+    @staticmethod
+    def _bounded_output_summary(text: str, limit: int = 480) -> str:
+        return re.sub(r"\s+", " ", text or "").strip()[:limit]
 
     @staticmethod
     def _single_command_skill_markdown(
@@ -667,6 +822,7 @@ def _required_relevance_terms(need: SkillAcquisitionNeed) -> list[str]:
         "伦敦": ["伦敦", "london"],
         "london": ["london", "伦敦"],
         "shanghai": ["shanghai", "上海"],
+        "san diego": ["san diego", "sandiego", "san+diego"],
     }
     lowered = text.lower()
     for key, aliases in city_aliases.items():
@@ -682,3 +838,46 @@ def _required_relevance_terms(need: SkillAcquisitionNeed) -> list[str]:
         if term and term not in unique:
             unique.append(term)
     return unique[:6]
+
+
+def _contains_conflicting_location(text: str, required_terms: list[str]) -> bool:
+    lowered = (text or "").lower()
+    required = set()
+    for term in required_terms:
+        required.update(_location_aliases(str(term).lower()))
+    if not required:
+        return False
+    for aliases in _known_location_alias_groups():
+        alias_set = {alias.lower() for alias in aliases}
+        if alias_set & required:
+            continue
+        if any(re.search(rf"\b{re.escape(alias)}\b", lowered) for alias in alias_set if alias):
+            return True
+    return False
+
+
+def _location_aliases(term: str) -> set[str]:
+    normalized = (term or "").strip().lower()
+    aliases = {normalized} if normalized else set()
+    for group in _known_location_alias_groups():
+        lowered_group = {alias.lower() for alias in group}
+        if normalized in lowered_group:
+            aliases.update(lowered_group)
+    return aliases
+
+
+def _known_location_alias_groups() -> list[list[str]]:
+    return [
+        ["上海", "shanghai"],
+        ["北京", "beijing"],
+        ["广州", "guangzhou"],
+        ["深圳", "shenzhen"],
+        ["杭州", "hangzhou"],
+        ["成都", "chengdu"],
+        ["南京", "nanjing"],
+        ["苏州", "suzhou"],
+        ["天津", "tianjin"],
+        ["伦敦", "london"],
+        ["san diego", "sandiego", "san+diego"],
+        ["hong kong", "hongkong", "香港"],
+    ]

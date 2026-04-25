@@ -351,6 +351,11 @@ class SecondLevelAutoCompositionService:
                     details={
                         "status": result.status.value,
                         "failure": self._bounded(result.failure),
+                        "error_code": result.error_code,
+                        "remote_install_evidence": result.remote_install_evidence,
+                        "usability_verification": result.usability_verification.model_dump(mode="json")
+                        if result.usability_verification
+                        else {},
                         "query": need.query,
                     },
                     plan=plan,

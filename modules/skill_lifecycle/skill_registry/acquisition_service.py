@@ -551,7 +551,12 @@ class SkillAcquisitionService:
                     metadata={"confirmation": "reject"},
                 )
             )
-            return None
+            return self._failed(
+                explanation,
+                "Remote install was rejected by the user.",
+                error_code="remote_install_rejected",
+                recoverable=True,
+            )
 
         try:
             source = self.source_manager.get_source(request.confirmed_source_type)
@@ -573,6 +578,7 @@ class SkillAcquisitionService:
             item = self._item_from_inspect(inspect_result)
         except Exception:
             item = None
+        candidate_evidence = self._candidate_evidence(item, source_ref)
 
         platform = request.platform or need.platform or (
             item.metadata.get("platform") if item else None
@@ -580,18 +586,40 @@ class SkillAcquisitionService:
         category = request.category or need.category or (
             item.metadata.get("category") if item else None
         )
-        install_result = await source.install(
-            source_ref,
-            platform=platform or "generic",
-            category=category or "tools",
-            target_library=self.library,
-            candidate_name=item.name if item else "",
-            candidate_description=item.description if item else "",
-            need_terms=self._need_terms(need),
-        )
+        try:
+            install_result = await source.install(
+                source_ref,
+                platform=platform or "generic",
+                category=category or "tools",
+                target_library=self.library,
+                candidate_name=item.name if item else "",
+                candidate_description=item.description if item else "",
+                need_terms=self._need_terms(need),
+            )
+        except Exception as exc:
+            blocked_reason = self._safe_error(exc)
+            error_code = "skills_add_failed" if self._looks_like_skills_add_failure(blocked_reason) else "remote_install_failed"
+            explanation.append(
+                self._step(
+                    SkillAcquisitionStage.FAILURE,
+                    "Remote installation raised a bounded failure.",
+                    source_type=request.confirmed_source_type,
+                    source_ref=source_ref,
+                    blocked_reason=blocked_reason,
+                    metadata={"error_code": error_code, "candidate": candidate_evidence},
+                )
+            )
+            return self._failed(
+                explanation,
+                "Remote installation raised a bounded failure.",
+                error_code=error_code,
+                remote_install_evidence=candidate_evidence,
+            )
         if install_result.state != SkillSourceState.RUNNABLE or not install_result.skill_id:
             blocked_reason = install_result.error or "remote install blocked"
+            error_code = "remote_install_failed"
             if self._looks_like_skills_add_failure(blocked_reason):
+                error_code = "skills_add_failed"
                 blocked_reason = "skills_add_failed"
             explanation.append(
                 self._step(
@@ -600,9 +628,19 @@ class SkillAcquisitionService:
                     source_type=request.confirmed_source_type,
                     source_ref=source_ref,
                     blocked_reason=blocked_reason,
+                    metadata={
+                        "error_code": error_code,
+                        "candidate": candidate_evidence,
+                    },
                 )
             )
-            return None
+            return self._failed(
+                explanation,
+                "Remote installation did not produce a runnable local skill.",
+                error_code=error_code,
+                recoverable=True,
+                remote_install_evidence=candidate_evidence,
+            )
 
         eligibility = await self.local_source.check_eligibility(install_result.skill_id)
         if not eligibility.is_runnable:
@@ -613,9 +651,23 @@ class SkillAcquisitionService:
                     source_type=request.confirmed_source_type,
                     source_ref=source_ref,
                     blocked_reason="; ".join(eligibility.errors) or "local eligibility failed",
+                    metadata={
+                        "error_code": "remote_install_failed",
+                        "candidate": candidate_evidence,
+                        "installed_skill_id": install_result.skill_id,
+                    },
                 )
             )
-            return None
+            return self._failed(
+                explanation,
+                "Installed remote skill failed local runnable validation.",
+                error_code="remote_install_failed",
+                recoverable=True,
+                remote_install_evidence={
+                    **candidate_evidence,
+                    "installed_skill_id": install_result.skill_id,
+                },
+            )
 
         manifest = self.library.get_manifest(install_result.skill_id)
         usability_result = await self._verify_remote_install_usability(
@@ -624,6 +676,7 @@ class SkillAcquisitionService:
             manifest=manifest,
             explanation=explanation,
             dependency_install_confirmed=False,
+            candidate_evidence=candidate_evidence,
         )
         if usability_result is not None:
             return usability_result
@@ -669,7 +722,14 @@ class SkillAcquisitionService:
                     },
                 )
             )
-            return None
+            evidence = self._manifest_identity_seed(manifest)
+            return self._failed(
+                explanation,
+                "Dependency installation was rejected by the user.",
+                error_code="dependency_install_rejected",
+                recoverable=True,
+                remote_install_evidence=evidence,
+            )
 
         if not request.allow_dependency_install:
             explanation.append(
@@ -679,9 +739,16 @@ class SkillAcquisitionService:
                     source_type=source_type,
                     source_ref=source_ref,
                     blocked_reason="allow_dependency_install=false",
+                    metadata={"error_code": "dependency_install_failed"},
                 )
             )
-            return None
+            return self._failed(
+                explanation,
+                "Dependency installation is disabled by request.",
+                error_code="dependency_install_failed",
+                recoverable=True,
+                remote_install_evidence=self._manifest_identity_seed(manifest),
+            )
 
         explanation.append(
             self._step(
@@ -701,6 +768,7 @@ class SkillAcquisitionService:
             manifest=manifest,
             explanation=explanation,
             dependency_install_confirmed=True,
+            candidate_evidence=self._manifest_identity_seed(manifest),
         )
 
     async def _verify_remote_install_usability(
@@ -711,15 +779,18 @@ class SkillAcquisitionService:
         manifest: Any,
         explanation: list[SkillAcquisitionExplanationStep],
         dependency_install_confirmed: bool,
+        candidate_evidence: dict[str, Any] | None = None,
     ) -> SkillAcquisitionResult | None:
         bundle = self.library.load_bundle(manifest.skill_id)
         verification_inputs = self._verification_inputs_from_acquisition(request, need)
+        candidate_evidence = candidate_evidence or self._manifest_identity_seed(manifest)
         gate = await self.usability_verifier.verify(
             bundle=bundle,
             need=need,
             verification_inputs=verification_inputs,
             allow_dependency_install=request.allow_dependency_install,
             dependency_install_confirmed=dependency_install_confirmed,
+            candidate_evidence=candidate_evidence,
         )
         gate.verification.provider = self._provider_name_for_manifest(manifest)
         gate.verification.source_type = str(manifest.source_type or "")
@@ -727,6 +798,14 @@ class SkillAcquisitionService:
         gate.verification.semantic_verification_status = (
             "completed" if gate.verification.execution_verified else "failed"
         )
+        remote_install_evidence = {
+            **candidate_evidence,
+            **(gate.verification.identity_evidence or {}),
+            "identity_match": gate.verification.identity_match,
+            "mismatch_reason": gate.verification.blocked_reason
+            if gate.verification.error_code == "installed_skill_mismatch"
+            else "",
+        }
         source_type = None
         try:
             source_type = SkillSourceType(manifest.source_type)
@@ -744,6 +823,8 @@ class SkillAcquisitionService:
                     metadata={
                         "skill_id": manifest.skill_id,
                         "dependency_plan_id": gate.pending_dependency_plan.plan_id,
+                        "error_code": "dependency_confirmation_required",
+                        "remote_install_evidence": remote_install_evidence,
                     },
                 )
             )
@@ -756,6 +837,8 @@ class SkillAcquisitionService:
                 source_ref=manifest.source_ref,
                 pending_dependency_plan=gate.pending_dependency_plan,
                 usability_verification=gate.verification,
+                remote_install_evidence=remote_install_evidence,
+                error_code="dependency_confirmation_required",
                 explanation=explanation,
             )
 
@@ -773,10 +856,27 @@ class SkillAcquisitionService:
                         "skill_id": manifest.skill_id,
                         "missing_dependencies": gate.verification.missing_dependencies,
                         "execution_status": gate.verification.execution_status,
+                        "error_code": gate.verification.error_code
+                        or "execution_verification_failed",
+                        "output_summary": gate.verification.output_summary,
+                        "remote_install_evidence": remote_install_evidence,
                     },
                 )
             )
-            return None
+            return self._failed(
+                explanation,
+                "Installed remote skill failed dependency or execution usability verification.",
+                error_code=gate.verification.error_code
+                or "execution_verification_failed",
+                recoverable=True,
+                remote_install_evidence=remote_install_evidence,
+                usability_verification=gate.verification,
+                skill_id=manifest.skill_id,
+                manifest=manifest,
+                installed_path=manifest.skill_dir or "",
+                source_type=source_type,
+                source_ref=manifest.source_ref,
+            )
 
         explanation.append(
             self._step(
@@ -788,6 +888,7 @@ class SkillAcquisitionService:
                     "skill_id": manifest.skill_id,
                     "execution_status": gate.verification.execution_status,
                     "report_path": gate.verification.report_path,
+                    "execution_verified": True,
                 },
             )
         )
@@ -797,7 +898,12 @@ class SkillAcquisitionService:
                 "Installed confirmed remote first-level skill and verified direct usability.",
                 source_type=source_type,
                 source_ref=manifest.source_ref,
-                metadata={"skill_id": manifest.skill_id, "confirmation": "confirm"},
+                metadata={
+                    "skill_id": manifest.skill_id,
+                    "confirmation": "confirm",
+                    "execution_verified": True,
+                    "remote_install_evidence": remote_install_evidence,
+                },
             )
         )
         return SkillAcquisitionResult(
@@ -808,6 +914,7 @@ class SkillAcquisitionService:
             source_type=source_type,
             source_ref=manifest.source_ref,
             usability_verification=gate.verification,
+            remote_install_evidence=remote_install_evidence,
             explanation=explanation,
         )
 
@@ -1118,6 +1225,46 @@ class SkillAcquisitionService:
         return unique
 
     @staticmethod
+    def _candidate_evidence(
+        item: SearchResultItem | None, source_ref: str
+    ) -> dict[str, Any]:
+        metadata = item.metadata if item is not None and isinstance(item.metadata, dict) else {}
+        metadata_summary = {
+            key: metadata.get(key)
+            for key in (
+                "name",
+                "description",
+                "package",
+                "githubUrl",
+                "github_url",
+                "sourceRef",
+                "source_ref",
+                "platform",
+                "category",
+                "capabilities",
+            )
+            if metadata.get(key) not in (None, "")
+        }
+        return {
+            "source_type": item.source_type.value if item else "",
+            "source_ref": item.source_ref if item else source_ref,
+            "name": item.name if item else "",
+            "description": item.description if item else "",
+            "metadata_summary": json.dumps(metadata_summary, ensure_ascii=False)[:480],
+        }
+
+    @staticmethod
+    def _manifest_identity_seed(manifest: Any) -> dict[str, Any]:
+        return {
+            "source_type": str(getattr(manifest, "source_type", "") or ""),
+            "source_ref": str(getattr(manifest, "source_ref", "") or ""),
+            "name": str(getattr(manifest, "name", "") or ""),
+            "description": str(getattr(manifest, "description", "") or ""),
+            "installed_skill_id": str(getattr(manifest, "skill_id", "") or ""),
+            "installed_path": str(getattr(manifest, "skill_dir", "") or ""),
+        }
+
+    @staticmethod
     def _looks_like_skills_add_failure(text: str) -> bool:
         lowered = (text or "").lower()
         return "skills add" in lowered and (
@@ -1199,9 +1346,28 @@ class SkillAcquisitionService:
     def _failed(
         explanation: list[SkillAcquisitionExplanationStep],
         failure: str,
+        *,
+        error_code: str = "",
+        recoverable: bool = True,
+        remote_install_evidence: dict[str, Any] | None = None,
+        usability_verification: Any | None = None,
+        skill_id: str = "",
+        manifest: Any | None = None,
+        installed_path: str = "",
+        source_type: SkillSourceType | None = None,
+        source_ref: str = "",
     ) -> SkillAcquisitionResult:
         return SkillAcquisitionResult(
             status=SkillAcquisitionStatus.FAILED,
+            skill_id=skill_id,
+            manifest=manifest,
+            installed_path=installed_path,
+            source_type=source_type,
+            source_ref=source_ref,
+            usability_verification=usability_verification,
+            remote_install_evidence=remote_install_evidence or {},
+            error_code=error_code,
+            recoverable=recoverable,
             explanation=explanation,
             failure=failure,
         )

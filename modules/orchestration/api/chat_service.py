@@ -2568,6 +2568,7 @@ class ChatAgentRuntime:
                     "confirmed_source_type": pending_candidate.get("source_type"),
                     "confirmed_source_ref": pending_candidate.get("source_ref"),
                     "allow_remote_search": True,
+                    "allow_dependency_install": True,
                     "allow_create_fallback": True,
                 },
                 metadata={**metadata, "acquisition": payload},
@@ -2637,7 +2638,7 @@ class ChatAgentRuntime:
         content = (
             f"已获取一级能力：{payload.get('skill_id', '')}，状态：{status.value}。"
             if success
-            else f"一级能力获取失败：{payload.get('failure', '')}"
+            else f"一级能力获取失败：{payload.get('error_code') or payload.get('failure', '')}"
         )
         self._record_assistant_message(
             session_id,

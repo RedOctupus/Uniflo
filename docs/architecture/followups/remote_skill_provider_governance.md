@@ -56,3 +56,21 @@ governance into P2:
 
 Provider quality telemetry, package trust, publication policy, identity,
 permissions, version governance, and Market distribution remain P4 work.
+
+## P2-10 Update
+
+`P2-10` closes the OpenUniflo-side remote acquisition correctness gap without
+turning provider governance into a P2 requirement:
+
+- confirmed remote candidates now carry candidate/source evidence through
+  install, dependency, verification, and continuation
+- installed child Skills are accepted only after identity matching against the
+  candidate, source/package hints, parsed `SKILL.md`, command identity,
+  manifest/capability evidence, and acquisition need
+- dependency installation remains explicit-confirmation gated and allowlisted
+- `remote_install` requires `execution_verified=true`
+- install, dependency, command, semantic, mock/demo, and mismatch failures stay
+  structured and do not become local mock success
+
+Provider ranking, package trust, publication review, identity, permissions,
+version governance, and Market distribution remain P4 follow-up work.

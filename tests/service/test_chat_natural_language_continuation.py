@@ -1442,6 +1442,45 @@ def test_stream_uses_p2_6b_for_remote_pending_safety(tmp_path, monkeypatch):
     assert len(calls) == 1
 
 
+def test_stream_uses_p2_6b_for_dependency_pending_safety(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="依赖能力",
+        )
+
+    async def fake_acquire(request):
+        calls.append(request)
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED,
+            skill_id="weather_forecast",
+            pending_dependency_plan=PendingDependencyPlan(
+                plan_id="plan_1",
+                skill_id="weather_forecast",
+                dependencies=["agent-browser"],
+            ),
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    runtime = _runtime(tmp_path)
+
+    first_events = _collect_stream_events(asyncio.run(runtime.stream("帮我验证依赖能力")))
+    session_id = first_events[-1]["session_id"]
+    second_events = _collect_stream_events(
+        asyncio.run(runtime.stream("为什么要装这个", session_id=session_id))
+    )
+
+    assert [event["type"] for event in first_events] == ["start", "requires_input"]
+    assert second_events[-1]["type"] == "requires_input"
+    assert second_events[-1]["metadata"]["pending_state"] == "dependency_confirmation"
+    assert len(calls) == 1
+
+
 def test_stream_uses_p2_6b_for_second_level_and_clarification(tmp_path, monkeypatch):
     requests = []
 

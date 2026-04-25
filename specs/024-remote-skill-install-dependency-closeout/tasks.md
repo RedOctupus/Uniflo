@@ -6,18 +6,18 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Verify current branch, working tree scope, and existing remote validation pollution before implementation
-- [ ] T002 [P] Inspect remote install/source identity code in modules/skill_lifecycle/skill_registry/registry.py and modules/skill_lifecycle/skill_registry/sources/skillsmp.py
-- [ ] T003 [P] Inspect acquisition/usability/dependency code in modules/skill_lifecycle/skill_registry/acquisition_service.py and modules/skill_lifecycle/skill_registry/usability.py
-- [ ] T004 [P] Inspect chat and auto-compose continuation code in modules/orchestration/api/chat_service.py and modules/skill_lifecycle/skill_registry/auto_composition_service.py
+- [X] T001 Verify current branch, working tree scope, and existing remote validation pollution before implementation
+- [X] T002 [P] Inspect remote install/source identity code in modules/skill_lifecycle/skill_registry/registry.py and modules/skill_lifecycle/skill_registry/sources/skillsmp.py
+- [X] T003 [P] Inspect acquisition/usability/dependency code in modules/skill_lifecycle/skill_registry/acquisition_service.py and modules/skill_lifecycle/skill_registry/usability.py
+- [X] T004 [P] Inspect chat and auto-compose continuation code in modules/orchestration/api/chat_service.py and modules/skill_lifecycle/skill_registry/auto_composition_service.py
 
 ---
 
 ## Phase 2: Foundational
 
-- [ ] T005 Add remote install evidence and verification error-code fields in shared/schemas/skill_acquisition.py
-- [ ] T006 Add remote identity evidence helpers and bounded output summaries in modules/skill_lifecycle/skill_registry/usability.py
-- [ ] T007 Add install child-skill evidence pass-through in modules/skill_lifecycle/skill_registry/registry.py and modules/skill_lifecycle/skill_registry/sources/skillsmp.py
+- [X] T005 Add remote install evidence and verification error-code fields in shared/schemas/skill_acquisition.py
+- [X] T006 Add remote identity evidence helpers and bounded output summaries in modules/skill_lifecycle/skill_registry/usability.py
+- [X] T007 Add install child-skill evidence pass-through in modules/skill_lifecycle/skill_registry/registry.py and modules/skill_lifecycle/skill_registry/sources/skillsmp.py
 
 ---
 
@@ -29,15 +29,15 @@
 
 ### Tests for User Story 1
 
-- [ ] T008 [P] [US1] Add identity-match success and evidence tests in tests/skill_library/test_skill_acquisition.py
-- [ ] T009 [P] [US1] Add installed mismatch and child-skill ranking tests in tests/skill_library/test_skill_sources.py
-- [ ] T010 [P] [US1] Add install failure mapping tests for remote_install_failed and skills_add_failed in tests/skill_library/test_skill_acquisition.py
+- [X] T008 [P] [US1] Add identity-match success and evidence tests in tests/skill_library/test_skill_acquisition.py
+- [X] T009 [P] [US1] Add installed mismatch and child-skill ranking tests in tests/skill_library/test_skill_sources.py
+- [X] T010 [P] [US1] Add install failure mapping tests for remote_install_failed and skills_add_failed in tests/skill_library/test_skill_acquisition.py
 
 ### Implementation for User Story 1
 
-- [ ] T011 [US1] Harden SkillsMP child Skill ranking and selected child evidence in modules/skill_lifecycle/skill_registry/registry.py
-- [ ] T012 [US1] Enforce candidate/package/manifest/parsed identity matching before remote success in modules/skill_lifecycle/skill_registry/acquisition_service.py
-- [ ] T013 [US1] Map install and identity failures to stable error codes and evidence in modules/skill_lifecycle/skill_registry/acquisition_service.py
+- [X] T011 [US1] Harden SkillsMP child Skill ranking and selected child evidence in modules/skill_lifecycle/skill_registry/registry.py
+- [X] T012 [US1] Enforce candidate/package/manifest/parsed identity matching before remote success in modules/skill_lifecycle/skill_registry/acquisition_service.py
+- [X] T013 [US1] Map install and identity failures to stable error codes and evidence in modules/skill_lifecycle/skill_registry/acquisition_service.py
 
 ---
 
@@ -49,13 +49,13 @@
 
 ### Tests for User Story 2
 
-- [ ] T014 [P] [US2] Add verification rejection tests in tests/skill_library/test_skill_acquisition.py
-- [ ] T015 [P] [US2] Add command/document Skill selected-command evidence tests in tests/skill_library/test_skill_acquisition.py
+- [X] T014 [P] [US2] Add verification rejection tests in tests/skill_library/test_skill_acquisition.py
+- [X] T015 [P] [US2] Add command/document Skill selected-command evidence tests in tests/skill_library/test_skill_acquisition.py
 
 ### Implementation for User Story 2
 
-- [ ] T016 [US2] Expand semantic verification checks and mock/demo detection in modules/skill_lifecycle/skill_registry/usability.py
-- [ ] T017 [US2] Attach selected command, output summary, semantic status, and error code to usability results in modules/skill_lifecycle/skill_registry/usability.py
+- [X] T016 [US2] Expand semantic verification checks and mock/demo detection in modules/skill_lifecycle/skill_registry/usability.py
+- [X] T017 [US2] Attach selected command, output summary, semantic status, and error code to usability results in modules/skill_lifecycle/skill_registry/usability.py
 
 ---
 
@@ -67,14 +67,14 @@
 
 ### Tests for User Story 3
 
-- [ ] T018 [P] [US3] Add dependency rejection and dependency_install_failed tests in tests/skill_library/test_skill_acquisition.py
-- [ ] T019 [P] [US3] Add dependency pending ambiguous/confirm/reject chat tests in tests/service/test_chat_natural_language_continuation.py
+- [X] T018 [P] [US3] Add dependency rejection and dependency_install_failed tests in tests/skill_library/test_skill_acquisition.py
+- [X] T019 [P] [US3] Add dependency pending ambiguous/confirm/reject chat tests in tests/service/test_chat_natural_language_continuation.py
 
 ### Implementation for User Story 3
 
-- [ ] T020 [US3] Return structured dependency cancellation/failure instead of create fallback after rejection in modules/skill_lifecycle/skill_registry/acquisition_service.py
-- [ ] T021 [US3] Preserve dependency plan evidence and resume verification after confirmed install in modules/skill_lifecycle/skill_registry/acquisition_service.py
-- [ ] T022 [US3] Ensure chat dependency continuation preserves pending on ambiguous replies in modules/orchestration/api/chat_service.py
+- [X] T020 [US3] Return structured dependency cancellation/failure instead of create fallback after rejection in modules/skill_lifecycle/skill_registry/acquisition_service.py
+- [X] T021 [US3] Preserve dependency plan evidence and resume verification after confirmed install in modules/skill_lifecycle/skill_registry/acquisition_service.py
+- [X] T022 [US3] Ensure chat dependency continuation preserves pending on ambiguous replies in modules/orchestration/api/chat_service.py
 
 ---
 
@@ -86,27 +86,27 @@
 
 ### Tests for User Story 4
 
-- [ ] T023 [P] [US4] Add auto-compose remote/dependency continuation tests in tests/skill_library/test_auto_composition.py
-- [ ] T024 [P] [US4] Add streaming remote/dependency safety tests in tests/service/test_chat_natural_language_continuation.py
-- [ ] T025 [P] [US4] Add P2-9 regression coverage calls in tests/service/test_chat_natural_language_continuation.py if gaps are found
+- [X] T023 [P] [US4] Add auto-compose remote/dependency continuation tests in tests/skill_library/test_auto_composition.py
+- [X] T024 [P] [US4] Add streaming remote/dependency safety tests in tests/service/test_chat_natural_language_continuation.py
+- [X] T025 [P] [US4] Add P2-9 regression coverage calls in tests/service/test_chat_natural_language_continuation.py if gaps are found
 
 ### Implementation for User Story 4
 
-- [ ] T026 [US4] Preserve confirmed source/dependency evidence through first-level chat continuation in modules/orchestration/api/chat_service.py
-- [ ] T027 [US4] Preserve remote/dependency continuation evidence through auto-compose resume in modules/skill_lifecycle/skill_registry/auto_composition_service.py
-- [ ] T028 [US4] Return structured remote/dependency failures without generic chat fallback in modules/orchestration/api/chat_service.py
+- [X] T026 [US4] Preserve confirmed source/dependency evidence through first-level chat continuation in modules/orchestration/api/chat_service.py
+- [X] T027 [US4] Preserve remote/dependency continuation evidence through auto-compose resume in modules/skill_lifecycle/skill_registry/auto_composition_service.py
+- [X] T028 [US4] Return structured remote/dependency failures without generic chat fallback in modules/orchestration/api/chat_service.py
 
 ---
 
 ## Phase 7: Documentation And Validation
 
-- [ ] T029 [P] Update docs/feature_requirements P2 status for P2-10 completion and next P2 order
-- [ ] T030 [P] Update docs/architecture/followups/remote_skill_provider_governance.md with P2-10 outcome and remaining P4 governance boundary
-- [ ] T031 [P] Add validation report in specs/024-remote-skill-install-dependency-closeout/validation-report.md
-- [ ] T032 Run required automated pytest commands and record results in quickstart/validation report
-- [ ] T033 Run real `.env` LLM/SkillsMP validation, requesting elevated network if sandbox blocks it
-- [ ] T034 Clean validation-created Skills, second-level Skills, personal-space assets, triggers, logs, and runtime artifacts
-- [ ] T035 Run git diff --check and final staged-scope review
+- [X] T029 [P] Update docs/feature_requirements P2 status for P2-10 completion and next P2 order
+- [X] T030 [P] Update docs/architecture/followups/remote_skill_provider_governance.md with P2-10 outcome and remaining P4 governance boundary
+- [X] T031 [P] Add validation report in specs/024-remote-skill-install-dependency-closeout/validation-report.md
+- [X] T032 Run required automated pytest commands and record results in quickstart/validation report
+- [X] T033 Run real `.env` LLM/SkillsMP validation, requesting elevated network if sandbox blocks it
+- [X] T034 Clean validation-created Skills, second-level Skills, personal-space assets, triggers, logs, and runtime artifacts
+- [X] T035 Run git diff --check and final staged-scope review
 
 ---
 

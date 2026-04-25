@@ -142,6 +142,15 @@ class SkillsMPSource(BaseSkillSource):
                 skill_id=manifest.skill_id,
                 installed_path=manifest.skill_dir or "",
                 state=SkillSourceState.RUNNABLE,
+                metadata={
+                    "candidate_name": kwargs.get("candidate_name", ""),
+                    "candidate_description": kwargs.get("candidate_description", ""),
+                    "need_terms": kwargs.get("need_terms", []),
+                    "manifest_name": manifest.name,
+                    "manifest_description": manifest.description,
+                    "manifest_platform": manifest.platform,
+                    "manifest_category": manifest.category,
+                },
             )
         except Exception as e:
             return InstallResultSchema(

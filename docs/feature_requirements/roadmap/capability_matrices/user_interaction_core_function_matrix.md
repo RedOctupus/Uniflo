@@ -57,7 +57,7 @@
 | P2-7 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时触发执行 | `已完成` | 已提供 trigger contract、运行结果记录、启停删除控制、API/runtime tool 和最小 chat 确认接入；复杂条件引擎和推荐后置 |
 | P2-8 | 复杂多一级 skill 主链路 closeout | `P2-Core Interaction` | 用户只描述真实复杂需求，系统判断覆盖缺口、进入多一级显式 sequential 编排、本地优先补能力、远程确认后恢复、执行后保存并保持触发回归 | `已完成` | 已补 coverage metadata、候选拒绝 continuation、`max_first_level_skills >= 2`、本地生活/旅行能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因和城市参数化；P2-8 后验证暴露的可靠性/远程安装/数据流问题继续留在 P2 |
 | P2-9 | 主链路可靠性收尾 | `P2-Core Interaction` | 用户不需要识别系统内部失败；模糊需求能澄清，真实 provider 失败能诚实返回，trigger 不把下游错误包装成成功 | `已完成` | 已修复 mock/provider 策略、clarification continuation、trigger result propagation、参数继承和非旅游复杂失败恢复 |
-| P2-10 | 远程 skill 安装与依赖执行收尾 | `P2-Core Interaction` | 远程找到的一级 skill 经用户确认后能真实安装、确认依赖、验证执行，并接回主链路 | `待实现` | 远程搜索已可达，但安装 identity mismatch 和依赖确认执行仍需收口 |
+| P2-10 | 远程 skill 安装与依赖执行收尾 | `P2-Core Interaction` | 远程找到的一级 skill 经用户确认后能真实安装、确认依赖、验证执行，并接回主链路 | `已完成` | `024` 已收口安装 identity mismatch、依赖确认/安装/恢复、执行验证和失败诚实；真实 provider governance 仍属 P4 |
 | P2-11 | 二级 skill 数据流联动执行 | `P2-Core Automation` | 多个一级 skill 不只是并列执行，而是上游输出可作为下游输入 | `待实现` | 缺 step output binding、intermediate artifact、mapping validation 和失败策略 |
 | P2-12 | 完整 LLM dialog policy | `P2-Core Interaction` | 自然语言确认、拒绝、修改、保存、调整、补参、触发任务控制都由可审计 policy 处理 | `待实现` | 当前是最小 schema/fallback，不是完整 dialog policy |
 | P2-13 | 正式 first-level renderer skill | `P2-Core Interaction` | 结果渲染成为正式一级 skill，可被二级 skill 显式引用并记录 artifact/audit | `待实现` | 当前 renderer 仍是 orchestration helper |

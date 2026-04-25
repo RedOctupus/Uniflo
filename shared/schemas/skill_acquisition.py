@@ -104,6 +104,10 @@ class SkillUsabilityVerification(BaseModel):
     report_path: str = ""
     summary: str = ""
     blocked_reason: str = ""
+    error_code: str = ""
+    output_summary: str = ""
+    identity_match: bool = False
+    identity_evidence: Dict[str, Any] = Field(default_factory=dict)
     semantic_verification_status: str = ""
     provider: str = ""
     source_type: str = ""
@@ -181,5 +185,8 @@ class SkillAcquisitionResult(BaseModel):
     pending_remote_candidate: Optional[PendingRemoteCandidate] = None
     pending_dependency_plan: Optional[PendingDependencyPlan] = None
     usability_verification: Optional[SkillUsabilityVerification] = None
+    remote_install_evidence: Dict[str, Any] = Field(default_factory=dict)
+    error_code: str = ""
+    recoverable: bool = True
     explanation: List[SkillAcquisitionExplanationStep] = Field(default_factory=list)
     failure: str = ""

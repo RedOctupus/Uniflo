@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，P2-7 已保存二级 skill 最小定时触发执行闭环，P2-8 复杂多一级 skill 主链路 closeout，以及 P2-9 主链路可靠性收尾。P2 后续仍需按 `P2-10` 远程 skill 安装与依赖执行、`P2-11` 二级数据流联动、`P2-12` 完整 LLM dialog policy、`P2-13` 正式 first-level renderer skill 顺序收口。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，P2-7 已保存二级 skill 最小定时触发执行闭环，P2-8 复杂多一级 skill 主链路 closeout，P2-9 主链路可靠性收尾，以及 P2-10 远程 skill 安装与依赖执行收尾。P2 后续仍需按 `P2-11` 二级数据流联动、`P2-12` 完整 LLM dialog policy、`P2-13` 正式 first-level renderer skill 顺序收口。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -63,7 +63,7 @@ P1 不包含：
 | Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备。P2-7 已补最小触发执行入口。 |
 | Complex Mainline Closeout | `P2` 已完成复杂多一级 skill 主链路收口 | P2-8 已补复杂需求 coverage check、候选拒绝 continuation、多一级显式 sequential auto-compose、本地优先一级能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因、数据源城市参数化和 P2-7 回归边界。P2-8 后的真实验证暴露的问题进入 P2-9/P2-10/P2-11，不直接跳到 P3。 |
 | Mainline Reliability | `P2` 已完成可靠性收尾 | P2-9 已修复真实主链路中 mock/provider 策略、澄清续接、trigger 错误传播、参数继承和非旅游复杂任务失败恢复，保证已完成能力不会假成功。 |
-| Remote Skill Install And Dependency Execution | `P2` 后续 | 远程一级 skill 真实安装、身份匹配、依赖确认/安装、安装后执行验证需要独立收口，不与 Market 发布治理混淆。 |
+| Remote Skill Install And Dependency Execution | `P2` 已完成远程安装依赖收尾 | 远程一级 skill 真实安装、身份匹配、依赖确认/安装、安装后执行验证已在 P2-10 收口；Market 发布治理仍后置。 |
 | Second-level Dataflow Execution | `P2` 后续 | 二级 skill 中上游一级 skill 输出作为下游一级 skill 输入的显式数据流联动，仍属于 P2 核心执行能力，不属于 P3 自动编排或 learning。 |
 | Dialog Policy / Renderer | `P2` 后续 | 完整 LLM dialog policy 和正式 first-level renderer skill 已从原 P2-9/P2-10 后移为 P2-12/P2-13。 |
 | Triggering | `P2` 已完成最小定时触发执行 | 已保存 personal-space 二级 skill 可创建 one-shot/daily/weekly trigger，并通过 deterministic tick/manual fire 复用 personal-space/P2-3 执行路径。 |

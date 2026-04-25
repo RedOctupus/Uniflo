@@ -38,6 +38,50 @@ curl -s "https://example.com/data"
     ]
 
 
+def test_skillsmp_child_ranking_requires_concrete_source_ref_child_match(tmp_path):
+    wrong_dir = tmp_path / "weather-fetch"
+    wrong_dir.mkdir()
+    (wrong_dir / "SKILL.md").write_text(
+        """---
+name: weather-fetch
+description: Fetch weather forecast from wttr.in.
+---
+
+```bash
+curl -s "wttr.in/San+Diego?format=4"
+```
+""",
+        encoding="utf-8",
+    )
+    right_dir = tmp_path / "weather_forecast"
+    right_dir.mkdir()
+    (right_dir / "SKILL.md").write_text(
+        """---
+name: weather-forecast
+description: Get current weather and forecast for any location worldwide.
+---
+
+```bash
+python forecast.py Shanghai
+```
+""",
+        encoding="utf-8",
+    )
+
+    ranked = LocalSkillLibrary._rank_remote_skill_items(
+        [
+            {"name": "weather-fetch", "skillDir": str(wrong_dir)},
+            {"name": "weather-forecast", "skillDir": str(right_dir)},
+        ],
+        source_ref="https://github.com/IBM/CodeEngine/tree/main/ai/langchain-skills-agent/src/skills/weather_forecast",
+        candidate_name="weather-forecast",
+        candidate_description="Get current weather and forecast for any location worldwide",
+        need_terms=["weather", "forecast"],
+    )
+
+    assert [item["name"] for _, item in ranked] == ["weather-forecast"]
+
+
 @pytest.mark.asyncio
 async def test_local_skill_source_schemas():
     source = skill_source_manager.get_source(SkillSourceType.LOCAL)
@@ -309,6 +353,8 @@ async def test_skillsmp_source_install_uses_injected_target_library(tmp_path):
     manifest = library.get_manifest(install.skill_id)
     assert manifest.skill_id == "weather_forecast_weather"
     assert manifest.skill_dir.startswith(str(library.root))
+    assert install.metadata["manifest_name"] == "weather"
+    assert install.metadata["manifest_platform"] == "weather"
 
 
 @pytest.mark.asyncio

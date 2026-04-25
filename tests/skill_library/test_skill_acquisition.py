@@ -140,6 +140,17 @@ class FakeRemoteSource:
         )
         if self.skill_markdown is not None:
             bundle.skill_markdown = self.skill_markdown
+        else:
+            bundle.manifest.adapter_name = "command"
+            bundle.skill_markdown = """---
+name: "Remote Weather Skill"
+description: "Remote installed weather forecast skill"
+---
+
+```bash
+echo "weather forecast result"
+```
+"""
         manifest = self.library.register_bundle(
             bundle,
             source_type=self.source_type.value,
@@ -295,6 +306,21 @@ class FakeCommandTool:
         )
 
 
+class FailingCommandTool:
+    def __init__(self):
+        self.calls = []
+
+    async def execute(self, command, **kwargs):
+        self.calls.append(command)
+        return SimpleNamespace(
+            success=False,
+            status="failed",
+            output="",
+            error="installer failed",
+            error_summary="Dependency installation failed.",
+        )
+
+
 @pytest.mark.asyncio
 async def test_local_only_natural_language_hit_disables_remote_and_create(tmp_path):
     service, library, local, remote, creation = build_service(tmp_path)
@@ -389,6 +415,12 @@ async def test_remote_only_requires_confirmation_then_installs(tmp_path):
     assert confirmed.status == SkillAcquisitionStatus.REMOTE_INSTALL
     assert confirmed.manifest is not None
     assert Path(confirmed.installed_path).exists()
+    assert confirmed.usability_verification is not None
+    assert confirmed.usability_verification.execution_verified is True
+    assert confirmed.usability_verification.identity_match is True
+    assert confirmed.remote_install_evidence["identity_match"] is True
+    assert confirmed.remote_install_evidence["installed_skill_id"] == confirmed.skill_id
+    assert confirmed.error_code == ""
     assert SkillAcquisitionStage.REMOTE_INSTALL in stages(confirmed)
     assert remote.install_calls == 1
 
@@ -573,13 +605,11 @@ async def test_remote_create_remote_miss_reject_and_install_failure_fallback(tmp
             "confirmed_source_ref": "reject-me",
         }
     )
-    assert rejected.status == SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK
-    assert stages(rejected) == [
-        SkillAcquisitionStage.REMOTE_INSTALL_REJECTED,
-        SkillAcquisitionStage.LOCAL_CREATE_FALLBACK,
-    ]
+    assert rejected.status == SkillAcquisitionStatus.FAILED
+    assert rejected.error_code == "remote_install_rejected"
+    assert stages(rejected) == [SkillAcquisitionStage.REMOTE_INSTALL_REJECTED]
     assert remote_reject.install_calls == 0
-    assert creation2.calls == 1
+    assert creation2.calls == 0
 
     blocked_remote = FakeRemoteSource(
         library=None, items=[remote_weather_item("blocked")], install_blocked=True
@@ -603,11 +633,11 @@ async def test_remote_create_remote_miss_reject_and_install_failure_fallback(tmp
             "confirmed_source_ref": "blocked",
         }
     )
-    assert fallback.status == SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK
+    assert fallback.status == SkillAcquisitionStatus.FAILED
+    assert fallback.error_code == "remote_install_failed"
     assert SkillAcquisitionStage.FAILURE in stages(fallback)
-    assert SkillAcquisitionStage.LOCAL_CREATE_FALLBACK in stages(fallback)
     assert blocked_remote.install_calls == 1
-    assert creation3.calls == 1
+    assert creation3.calls == 0
 
 
 @pytest.mark.asyncio
@@ -720,7 +750,7 @@ agent-browser --version
 
 
 @pytest.mark.asyncio
-async def test_dependency_confirmation_reject_enters_create_fallback(tmp_path):
+async def test_dependency_confirmation_reject_returns_structured_failure(tmp_path):
     remote = FakeRemoteSource(library=None, items=[remote_weather_item("needs-deps")])
     service, library, _, remote, creation = build_service(tmp_path, remote_source=remote)
     remote.library = library
@@ -756,12 +786,10 @@ async def test_dependency_confirmation_reject_enters_create_fallback(tmp_path):
         }
     )
 
-    assert result.status == SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK
-    assert stages(result) == [
-        SkillAcquisitionStage.DEPENDENCY_INSTALL_REJECTED,
-        SkillAcquisitionStage.LOCAL_CREATE_FALLBACK,
-    ]
-    assert creation.calls == 1
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert result.error_code == "dependency_install_rejected"
+    assert stages(result) == [SkillAcquisitionStage.DEPENDENCY_INSTALL_REJECTED]
+    assert creation.calls == 0
 
 
 @pytest.mark.asyncio
@@ -843,6 +871,83 @@ agent-browser --version
     assert SkillAcquisitionStage.DEPENDENCY_INSTALL in stages(confirmed)
     assert SkillAcquisitionStage.EXECUTION_VERIFICATION in stages(confirmed)
     assert SkillAcquisitionStage.REMOTE_INSTALL in stages(confirmed)
+
+
+@pytest.mark.asyncio
+async def test_dependency_confirmation_confirm_install_failure_is_structured(
+    tmp_path, monkeypatch
+):
+    original_which = __import__("shutil").which
+
+    def fake_which(binary):
+        if binary == "agent-browser":
+            return None
+        return original_which(binary)
+
+    monkeypatch.setattr(
+        "modules.skill_lifecycle.skill_registry.usability.shutil.which", fake_which
+    )
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(success=True),
+        command_tool=FailingCommandTool(),
+    )
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("needs-agent-browser-failure")],
+        skill_markdown="""---
+name: "Agent Browser Skill"
+description: "Use agent-browser for browser data acquisition."
+allowed-tools:
+  - Bash(agent-browser:*)
+---
+
+```bash
+agent-browser --version
+```
+""",
+    )
+    service, library, _, remote, creation = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    pending = await service.acquire_first_level_skill(
+        {
+            "query": "browser data acquisition",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "needs-agent-browser-failure",
+        }
+    )
+    assert pending.status == SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED
+
+    failed = await service.acquire_first_level_skill(
+        {
+            "query": "browser data acquisition",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": True,
+            "remote_sources": ["skillhub"],
+            "dependency_confirmation": "confirm",
+            "confirmed_dependency_plan_id": pending.pending_dependency_plan.plan_id,
+            "confirmed_skill_id": pending.skill_id,
+            "allow_dependency_install": True,
+        }
+    )
+
+    assert failed.status == SkillAcquisitionStatus.FAILED
+    assert failed.error_code == "dependency_install_failed"
+    assert SkillAcquisitionStage.DEPENDENCY_INSTALL in stages(failed)
+    assert SkillAcquisitionStage.REMOTE_INSTALL not in stages(failed)
+    assert creation.calls == 0
 
 
 @pytest.mark.asyncio
@@ -979,9 +1084,10 @@ async def test_remote_execution_verification_failure_returns_failure_or_fallback
             "confirmed_source_ref": "bad-exec",
         }
     )
-    assert fallback.status == SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK
+    assert fallback.status == SkillAcquisitionStatus.FAILED
+    assert fallback.error_code == "execution_verification_failed"
+    assert fallback_creation.calls == 0
     assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(fallback)
-    assert fallback_creation.calls == 1
 
 
 @pytest.mark.asyncio
@@ -1061,17 +1167,26 @@ async def test_remote_verification_rejects_no_skills_found_output(tmp_path):
     assert result.status == SkillAcquisitionStatus.FAILED
     assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(result)
     serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
-    assert "semantic_output_mismatch" in serialized
+    assert "semantic_mismatch" in serialized
 
 
 @pytest.mark.asyncio
-async def test_remote_verification_rejects_shanghai_query_with_london_only_output(tmp_path):
+@pytest.mark.parametrize(
+    "output_text",
+    [
+        "London weather: cloudy, 12C.",
+        "san diego: partly cloudy, 62F.",
+    ],
+)
+async def test_remote_verification_rejects_shanghai_query_with_unrelated_city_output(
+    tmp_path, output_text
+):
     verifier = SkillUsabilityVerifier(
         skill_engine=FakeSkillEngine(
             success=True,
             output={
                 "result_path": "/tmp/openuniflo-verification.json",
-                "steps": [{"output": "London weather: cloudy, 12C."}],
+                "steps": [{"output": output_text}],
             },
         )
     )
@@ -1099,7 +1214,7 @@ async def test_remote_verification_rejects_shanghai_query_with_london_only_outpu
     assert result.status == SkillAcquisitionStatus.FAILED
     assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(result)
     serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
-    assert "semantic_output_mismatch" in serialized
+    assert "semantic_mismatch" in serialized
 
 
 @pytest.mark.asyncio
@@ -1137,6 +1252,58 @@ async def test_remote_verification_rejects_unresolved_placeholder_output(tmp_pat
     assert result.status == SkillAcquisitionStatus.FAILED
     serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
     assert "unresolved_placeholder" in serialized
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output_text", "expected_code"),
+    [
+        ("Usage:\n  weather-cli [options]", "semantic_mismatch"),
+        ("Help:\n  weather-cli --city Shanghai", "semantic_mismatch"),
+        ("", "semantic_mismatch"),
+        ("mock demo output for weather forecast", "mock_or_demo_output"),
+        ("example output only, not real weather", "mock_or_demo_output"),
+        ("completed", "semantic_mismatch"),
+        ('{"reason":"Data corrupted at path","error":true}', "execution_verification_failed"),
+    ],
+)
+async def test_remote_verification_rejects_help_empty_mock_demo_outputs(
+    tmp_path, output_text, expected_code
+):
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(
+            success=True,
+            output={
+                "result_path": "/tmp/openuniflo-verification.json",
+                "steps": [{"output": output_text}],
+            },
+        )
+    )
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("invalid-output")])
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "invalid-output",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert result.error_code == expected_code
+    assert result.usability_verification is not None
+    assert result.usability_verification.execution_verified is False
 
 
 @pytest.mark.asyncio

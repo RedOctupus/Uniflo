@@ -32,6 +32,14 @@ If sandboxed network or credentials block validation, rerun with escalated execu
 5. P2-5/P2-8 complex fallback -> remote/dependency pending -> resume remaining acquisition/assembly/candidate confirmation or structured failure.
 6. P2-9 regressions: chat-only, Tianjin Open-Meteo weather, clarification continuation, saved asset trigger manual fire.
 
+## 2026-04-25 Validation Outcome
+
+- Real SkillsMP and real DeepSeek LLM validation completed with elevated network after sandbox networking blocked the first attempt.
+- Real successful remote install: `https://github.com/tnez/dot-agents/tree/main/skills/examples/get-weather` installed as `weather_forecast_get-weather`, passed identity matching and execution verification, and completed one subsequent real invocation.
+- Real failed candidates were preserved as structured failures: `remote_install_failed`, `skills_add_failed`, `execution_verification_failed`, and `command_not_found`.
+- Dependency flow has deterministic automated coverage. Real SkillsMP dependency searches found browser/agent-browser candidates, but no safe dependency success case was claimed.
+- Validation-created user skills were removed before commit.
+
 ## Validation Report Required Fields
 
 - user input
