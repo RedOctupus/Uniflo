@@ -16,6 +16,12 @@ P2-7 adds a local trigger control plane for reusable second-level skill assets:
 6. `/api/chat` supports minimal trigger creation and control with explicit confirmation before any mutation.
 7. Runtime tools expose structured trigger create/query/control/run-due/manual-fire operations.
 
+## Closeout Fix
+
+The P2-7 chat path now persists incomplete trigger requests as `trigger_clarification` pending state instead of only returning transient response metadata. Missing saved asset, schedule, or target trigger information is stored with the original prompt, trigger action, missing fields, candidate triggers when relevant, and any partial proposal that was already inferred.
+
+When the user replies in the same session, `/api/chat` resumes this pending state, combines the supplement with the original request, and rebuilds the trigger create proposal or trigger control target. If information is still ambiguous it remains in `trigger_clarification`; if complete it transitions to `trigger_confirmation`. The continuation step never creates or modifies a trigger directly. Create, pause, resume, and disable still require a separate explicit confirmation message.
+
 ## Boundary
 
 P2-7 belongs to P2 core automation. It does not implement P3 memory, recommendation, learning, or a full dialog policy. It does not depend on Market, Store, identity, login, permission governance, remote second-level retrieval, or remote distribution.

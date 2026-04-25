@@ -34,12 +34,26 @@ curl -s -X POST http://127.0.0.1:8001/task-triggers/default_user/<trigger_id>/fi
 
 Real validation must use `.env`, real `/api/chat`, real LLM, and real Open-Meteo provider. If network, LLM, or provider access fails, retry with escalated permissions and record the exact blocker. Do not replace this validation with mock skill success.
 
+## Closeout Clarification Continuation
+
+P2-7 trigger clarification is persisted as a real `trigger_clarification` pending state. When `/api/chat` cannot identify the saved asset, schedule, or target trigger, the next message in the same session resumes the trigger flow, merges the supplement with the original request, and moves to `trigger_confirmation` only after the missing information is complete. Create, pause, resume, and disable operations still require an explicit later confirmation and are never executed from the clarification turn.
+
+Validation flow:
+
+1. Send `帮我定时运行这个上海天气能力`.
+2. Verify `/api/chat` returns `requires_input` with `pending_state=trigger_clarification` and missing schedule metadata.
+3. Continue the same session with `每天早上8点`.
+4. Verify `/api/chat` returns `requires_input` with `pending_state=trigger_confirmation` and no trigger has been created yet.
+5. Reply `确认` to create the trigger.
+6. Repeat the same shape for `暂停这个定时任务` followed by a `trigger_id`, then `确认`.
+7. Verify `stream:true` returns the same clarification and confirmation states without bypassing pending continuation.
+
 ## Validation Evidence 2026-04-25
 
 Automated validation:
 
 - `tests/task_triggers tests/service/test_task_trigger_api.py -q`: 11 passed.
-- `tests/service/test_chat_natural_language_continuation.py -q`: 30 passed.
+- `tests/service/test_chat_natural_language_continuation.py -q`: 35 passed after the closeout clarification continuation fix.
 - `tests/personal_space -q`: 10 passed.
 - `tests/skill_library/test_skill_acquisition.py tests/skill_library/test_second_level_skill.py tests/skill_library/test_auto_composition.py tests/skill_library/test_natural_language_routing.py -q`: 50 passed.
 - `tests/service/test_api_startup_import.py -q`: 3 passed.

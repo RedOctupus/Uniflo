@@ -803,6 +803,11 @@ class ChatAgentRuntime:
                 prompt, session_id, run_id, pending, dialog_intent=intent
             )
 
+        if state_type == NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION.value:
+            return await self._handle_trigger_clarification(
+                prompt, session_id, run_id, pending
+            )
+
         if state_type == NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION.value:
             return await self._handle_trigger_confirmation(
                 prompt, session_id, run_id, pending
@@ -839,11 +844,26 @@ class ChatAgentRuntime:
             ]
             target = self._match_trigger_from_prompt(prompt, candidates)
             if target is None:
+                pending = NaturalLanguagePendingState(
+                    state_type=NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION,
+                    original_user_input=prompt,
+                    metadata={
+                        "trigger_action": action,
+                        "missing": ["target_trigger"],
+                        "candidate_triggers": candidates[:5],
+                    },
+                )
+                self._save_pending_state(session_id, pending)
                 return self._trigger_waiting_return(
                     session_id,
                     run_id,
                     "我需要确认要管理哪一个定时任务。请提供 trigger_id，或先查看你的定时任务列表。",
-                    {"pending_state": "trigger_clarification", "triggers": candidates[:5]},
+                    {
+                        "pending_state": "trigger_clarification",
+                        "trigger_action": action,
+                        "missing": ["target_trigger"],
+                        "triggers": candidates[:5],
+                    },
                 )
             pending = NaturalLanguagePendingState(
                 state_type=NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION,
@@ -865,11 +885,25 @@ class ChatAgentRuntime:
 
         proposal = self._build_trigger_create_proposal(prompt, user_id)
         if proposal.get("missing"):
+            pending = NaturalLanguagePendingState(
+                state_type=NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION,
+                original_user_input=prompt,
+                metadata={
+                    "trigger_action": "create",
+                    "missing": proposal["missing"],
+                    "partial_proposal": proposal.get("partial_proposal") or {},
+                },
+            )
+            self._save_pending_state(session_id, pending)
             return self._trigger_waiting_return(
                 session_id,
                 run_id,
                 "创建定时任务还缺少信息：" + "、".join(proposal["missing"]) + "。请补充后我再确认。",
-                {"pending_state": "trigger_clarification", "missing": proposal["missing"]},
+                {
+                    "pending_state": "trigger_clarification",
+                    "missing": proposal["missing"],
+                    "partial_proposal": proposal.get("partial_proposal") or {},
+                },
             )
         pending = NaturalLanguagePendingState(
             state_type=NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION,
@@ -959,6 +993,124 @@ class ChatAgentRuntime:
             {"trigger_result": payload, "trigger_action": action},
         )
 
+    async def _handle_trigger_clarification(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+    ) -> dict[str, Any]:
+        metadata = pending.get("metadata") or {}
+        action = metadata.get("trigger_action")
+        original = pending.get("original_user_input") or ""
+        combined = f"{original}\n补充信息：{prompt}".strip()
+        user_id = "default_user"
+
+        if action == "create":
+            proposal = self._build_trigger_create_proposal(combined, user_id)
+            if proposal.get("missing"):
+                next_pending = NaturalLanguagePendingState(
+                    state_type=NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION,
+                    original_user_input=combined,
+                    metadata={
+                        "trigger_action": "create",
+                        "missing": proposal["missing"],
+                        "partial_proposal": proposal.get("partial_proposal") or {},
+                    },
+                )
+                self._save_pending_state(session_id, next_pending)
+                return self._trigger_waiting_return(
+                    session_id,
+                    run_id,
+                    "创建定时任务还缺少信息：" + "、".join(proposal["missing"]) + "。请继续补充。",
+                    {
+                        "pending_state": "trigger_clarification",
+                        "missing": proposal["missing"],
+                        "partial_proposal": proposal.get("partial_proposal") or {},
+                    },
+                )
+
+            confirmation = NaturalLanguagePendingState(
+                state_type=NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION,
+                original_user_input=combined,
+                metadata={"trigger_action": "create", "proposal": proposal["request"]},
+            )
+            self._save_pending_state(session_id, confirmation)
+            request = proposal["request"]
+            content = (
+                f"我会为个人空间能力 {request['asset_id']} 创建 {request['trigger_type']} 定时任务，"
+                f"输入为 {json.dumps(request.get('input_values') or {}, ensure_ascii=False)}。请确认后创建。"
+            )
+            return self._trigger_waiting_return(
+                session_id,
+                run_id,
+                content,
+                {
+                    "pending_state": "trigger_confirmation",
+                    "trigger_action": "create",
+                    "proposed_trigger": request,
+                },
+            )
+
+        if action in {"pause", "resume", "disable"}:
+            triggers = self._dump_model(list_task_triggers(user_id)).get("items") or []
+            candidates = [
+                item
+                for item in triggers
+                if item.get("status")
+                in {TaskTriggerStatus.ACTIVE.value, TaskTriggerStatus.PAUSED.value}
+            ]
+            target = self._match_trigger_from_prompt(combined, candidates)
+            if target is None:
+                next_pending = NaturalLanguagePendingState(
+                    state_type=NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION,
+                    original_user_input=combined,
+                    metadata={
+                        "trigger_action": action,
+                        "missing": ["target_trigger"],
+                        "candidate_triggers": candidates[:5],
+                    },
+                )
+                self._save_pending_state(session_id, next_pending)
+                return self._trigger_waiting_return(
+                    session_id,
+                    run_id,
+                    "我仍需要确认要管理哪一个定时任务。请提供 trigger_id。",
+                    {
+                        "pending_state": "trigger_clarification",
+                        "trigger_action": action,
+                        "missing": ["target_trigger"],
+                        "triggers": candidates[:5],
+                    },
+                )
+
+            confirmation = NaturalLanguagePendingState(
+                state_type=NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION,
+                original_user_input=combined,
+                metadata={"trigger_action": action, "trigger": target},
+            )
+            self._save_pending_state(session_id, confirmation)
+            content = f"确认要{self._trigger_action_label(action)}定时任务 {target.get('trigger_id')} 吗？确认后才会修改。"
+            return self._trigger_waiting_return(
+                session_id,
+                run_id,
+                content,
+                {
+                    "pending_state": "trigger_confirmation",
+                    "trigger_action": action,
+                    "trigger": target,
+                },
+            )
+
+        self._clear_pending_state(session_id)
+        return self._chat_return(
+            "当前定时任务补充状态无法继续，我已清除状态。请重新描述需求。",
+            "failed",
+            session_id,
+            run_id,
+            {"pending_state": "trigger_clarification", "trigger_action": action},
+        )
+
     def _build_trigger_create_proposal(self, prompt: str, user_id: str) -> dict[str, Any]:
         assets = self._dump_model(list_second_level_skill_assets(user_id)).get("items") or []
         active_assets = [
@@ -974,7 +1126,15 @@ class ChatAgentRuntime:
         if schedule is None:
             missing.append("时间或频率")
         if missing:
-            return {"missing": missing}
+            partial: dict[str, Any] = {
+                "input_values": self._trigger_input_values(prompt, asset or {}),
+            }
+            if asset is not None:
+                partial["asset"] = asset
+                partial["asset_id"] = asset.get("asset_id")
+            if schedule is not None:
+                partial.update(schedule)
+            return {"missing": missing, "partial_proposal": partial}
         assert asset is not None and schedule is not None
         return {
             "request": {
@@ -1086,6 +1246,14 @@ class ChatAgentRuntime:
         if len(assets) == 1:
             return assets[0]
         lowered = prompt.lower()
+        id_matches = [
+            asset
+            for asset in assets
+            if str(asset.get("asset_id", "")).lower()
+            and str(asset.get("asset_id", "")).lower() in lowered
+        ]
+        if len(id_matches) == 1:
+            return id_matches[0]
         matches = []
         for asset in assets:
             haystack = " ".join(
@@ -1096,9 +1264,7 @@ class ChatAgentRuntime:
                     " ".join(asset.get("tags") or []),
                 ]
             ).lower()
-            if str(asset.get("asset_id", "")).lower() in lowered:
-                matches.append(asset)
-            elif "天气" in lowered and "天气" in haystack:
+            if "天气" in lowered and "天气" in haystack:
                 matches.append(asset)
         return matches[0] if len(matches) == 1 else None
 
