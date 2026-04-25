@@ -15,7 +15,7 @@ Close the P2 natural-language mainline for complex reusable multi-skill tasks. T
 **Testing**: pytest unit, service, API, personal-space, task-trigger, skill-library, data-ingest, startup regressions; real `/api/chat` validation with real LLM/network/provider where available
 **Target Platform**: Local OpenUniflo backend/runtime environment
 **Project Type**: Layered Python backend service with FastAPI adapters and runtime tools
-**Performance Goals**: Keep routing and coverage scoring deterministic and local; avoid extra LLM calls for candidate coverage; keep trigger operations lightweight and confirmation-gated
+**Performance Goals**: Keep capability-area coverage local; use bounded LLM calls only for structured request-vs-candidate constraint matching and optional complex result aggregation; keep trigger operations lightweight and confirmation-gated
 **Constraints**: Preserve P2 boundaries; no P3 memory/recommendation/learning; no Market/identity; no formal first-level renderer; no full dialog policy; no distributed scheduler; no mock validation success
 **Scale/Scope**: Shared schemas, skill lifecycle routing/acquisition/auto-compose/usability, orchestration chat/API facade, data-ingest connectors, docs/spec artifacts, and focused regression tests
 
@@ -152,6 +152,15 @@ Agent context update:
 - Update architecture, roadmap, matrices, follow-ups, and quickstart evidence.
 - Run required automated and real validation commands.
 
+### Increment 6: Natural Complex Interaction Bugfix 2
+
+- Add LLM-assisted constraint match metadata for route candidates and saved personal-space assets.
+- Demote or withhold high-confidence mismatched candidates from direct confirmation.
+- Continue natural candidate mismatch feedback into re-search or P2-5 fallback.
+- Normalize natural dates, destinations, people/party descriptions, and compatible input aliases before asking for missing inputs.
+- Convert recoverable auto-compose input mismatch validation failures into input-completion pending state.
+- Aggregate multi-first-level execution outputs so complex business results are visible alongside weather or other supporting data.
+
 ## Validation Plan
 
 Automated:
@@ -169,13 +178,14 @@ git diff --check
 Real validation:
 
 1. Start API with `.env` loaded.
-2. Send the representative Shanghai family trip prompt to `/api/chat` with real LLM/provider configuration.
+2. Send the representative Hangzhou first-time family trip prompt to `/api/chat` with real LLM/provider configuration.
 3. Verify weather-only candidates are coverage-insufficient and continuation reaches auto-compose fallback.
 4. Verify local matching prioritizes a runnable local-life/travel capability under current manifests.
 5. Verify weather uses real provider metadata and mock is not counted as success.
 6. Confirm remote candidates only after user approval; reject semantic mismatch such as London-only output for Shanghai.
 7. Continue through candidate confirmation, parameter confirmation, execution, save, daily 08:00 trigger creation, and manual fire when capabilities are available.
-8. Record exact external blockers if route-planning or remote provider capability is unavailable.
+8. Send the non-travel product-release preparation meeting prompt and verify the LLM constraint matcher does not accept travel/weather/old-city candidates.
+9. Record exact external blockers if a required provider capability is unavailable.
 
 ### Re-check Constitution After Design
 

@@ -175,6 +175,12 @@ After successful execution, the user can save the complex second-level skill and
 - **FR-028**: Trigger creation for a saved personal-space asset MUST inherit the asset default and last-successful inputs unless the user explicitly overrides business inputs in the trigger request.
 - **FR-029**: Trigger confirmation MUST display the final `input_values` that will be persisted and used by manual fire or due-trigger execution.
 - **FR-030**: Manual fire and due-trigger execution MUST reuse the trigger's persisted `input_values`; missing required inputs MUST produce structured failure rather than silently replacing them with trigger phrasing.
+- **FR-031**: Candidate routing MUST use an LLM-assisted structured constraint matcher to compare the current request against candidate definitions, metadata, and saved asset inputs; hardcoded city, tourism, entity, prompt, skill, asset, or session special cases MUST NOT determine candidate sufficiency.
+- **FR-032**: Candidates with high-confidence task-object, domain, location, entity, time, resource, or saved-input conflicts MUST be demoted or withheld from direct confirmation and MUST NOT be marked `coverage_sufficient=true`.
+- **FR-033**: Candidate confirmation MUST treat natural mismatch feedback such as "这个不对", "我要的是 X 不是 Y", and "继续重新安排" as continuation into re-search or P2-5 fallback rather than repeating confirmation for the mismatched candidate.
+- **FR-034**: Natural parameter extraction MUST normalize common date/time ranges, destinations, people/party descriptions, resources, and task objects into compatible execution field aliases without requiring developer-style `key: value` input.
+- **FR-035**: Recoverable auto-compose execution validation failures caused by missing user inputs MUST enter input-completion pending state and continue after the user supplies natural-language values.
+- **FR-036**: Multi-first-level execution results MUST be aggregated into a user-facing summary that includes the main non-weather business result when present; weather-only rendering MUST NOT hide itinerary, meeting, task, risk, or equivalent complex outputs.
 
 ### Key Entities
 
@@ -183,6 +189,7 @@ After successful execution, the user can save the complex second-level skill and
 - **Provider Evidence**: Metadata showing provider/source type, adapter name if applicable, mock/demo status, report paths, artifact refs, and semantic validation outcome.
 - **Constraint Propagation Context**: Query-derived and input-derived location/city/date constraints passed into data-source skill execution.
 - **Personal Asset Execution Inputs**: Default and last-successful input values captured from confirmed second-level execution and reused by personal-space triggers.
+- **Constraint Match**: LLM-structured metadata that records whether the candidate matches the current request constraints, confidence, matched constraints, mismatched constraints, missing constraints, and the reason for any demotion.
 
 ### Governance Requirements
 
@@ -207,6 +214,11 @@ After successful execution, the user can save the complex second-level skill and
 - **SC-010**: Required regression commands pass or record explicit environment blockers.
 - **SC-011**: Real `/api/chat` validation either completes the complex mainline through save and trigger or records the exact external provider/remote capability boundary that prevents completion.
 - **SC-012**: Regression tests prove saved complex assets persist `trip_dates`, trigger confirmation inherits it, explicit trigger input overrides work, and manual fire no longer fails because confirmed inputs were dropped.
+- **SC-013**: Automated tests prove an LLM-declared candidate constraint mismatch cannot become the first sufficient candidate, while an LLM-declared match can continue to confirmation.
+- **SC-014**: Automated tests prove natural mismatch rejection continues to P2-5 fallback and auto-compose missing-input validation enters input completion rather than final failure.
+- **SC-015**: Automated tests prove natural date, party, and destination extraction works through compatible field aliases.
+- **SC-016**: Automated renderer tests prove a complex multi-first-level result includes the main business result and is not reduced to a weather summary.
+- **SC-017**: Real validation covers both the representative travel prompt and one non-travel complex prompt to prove the matcher and continuation behavior are not tourism-specific.
 
 ## Assumptions
 

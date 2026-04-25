@@ -231,6 +231,7 @@ class CandidatePresentationSummary(BaseModel):
     covered_capability_areas: List[str] = Field(default_factory=list)
     missing_capability_areas: List[str] = Field(default_factory=list)
     coverage_sufficient: bool = True
+    constraint_match: Dict[str, Any] = Field(default_factory=dict)
 
 
 class CapabilityCoverage(BaseModel):
@@ -239,6 +240,27 @@ class CapabilityCoverage(BaseModel):
     missing_capability_areas: List[str] = Field(default_factory=list)
     coverage_sufficient: bool = True
     coverage_reason: str = ""
+    constraint_match: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ConstraintMatchDecision(BaseModel):
+    is_match: bool = True
+    confidence: float = 0.0
+    matched_constraints: List[str] = Field(default_factory=list)
+    mismatched_constraints: List[str] = Field(default_factory=list)
+    missing_constraints: List[str] = Field(default_factory=list)
+    reason: str = ""
+    source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC
+    fallback_reason: str = ""
+
+    @field_validator("confidence")
+    @classmethod
+    def _constraint_confidence_range(cls, value: float) -> float:
+        if value < 0:
+            return 0.0
+        if value > 1:
+            return 1.0
+        return value
 
 
 class NaturalLanguageContinuationResult(BaseModel):
@@ -348,6 +370,7 @@ class NaturalLanguageRouteFailure(BaseModel):
 __all__ = [
     "CapabilityCoverage",
     "CandidatePresentationSummary",
+    "ConstraintMatchDecision",
     "DialogIntentDecision",
     "DialogIntentType",
     "NaturalLanguageNextAction",

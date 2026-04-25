@@ -53,6 +53,18 @@ When `/api/chat` proposes a P2-7 trigger for a saved asset, it builds the trigge
 
 Trigger confirmation displays the final `input_values` that will be persisted. Manual fire and due-trigger execution continue to use the trigger's stored `input_values`; if an asset still lacks a required input, the execution path records a structured failure instead of fabricating parameters.
 
+## Natural Complex Interaction Bugfix 2
+
+P2-8 now treats wrong local or personal-space candidates as a general constraint-matching problem rather than a city or travel-specific rule. Routing attaches `constraint_match` metadata produced by an LLM-assisted structured matcher. The matcher compares the current user request with candidate definitions, manifest-derived capability metadata, and saved personal-space inputs such as `default_inputs` and `last_successful_inputs`. Its output records whether the candidate matches, confidence, matched constraints, mismatched constraints, missing constraints, and the reason.
+
+High-confidence mismatches are demoted or withheld from direct confirmation and cannot be marked as coverage-sufficient. This applies to any explicit conflict in task object, business domain, location, time, resource, entity, or saved-input constraints. The implementation does not special-case Hangzhou, Shanghai, tourism, landmarks, a fixed prompt, a fixed skill id, or a fixed asset id.
+
+Candidate confirmation also recognizes natural mismatch feedback. If the user says the candidate is wrong, not the requested object, or asks to continue with a corrected target, `/api/chat` starts the same P2-5 fallback continuation instead of repeating confirmation for the mismatched candidate. Plain cancellation still cancels.
+
+Natural input normalization now maps common date/time ranges, destinations, and people/party descriptions into compatible field aliases such as `dates`, `trip_dates`, `travel_dates`, `date_range`, `travelers`, `people`, `party`, `city`, `destination`, and `location`. If auto-compose has already produced a candidate but validation fails only because required user inputs are missing, chat moves into input completion pending and resumes after the user supplies natural-language values.
+
+The P2-8 renderer remains an orchestration-level minimum renderer, not the formal P2-10 first-level renderer skill. It now aggregates multi-first-level execution results so supporting data such as weather does not hide the main complex business result. For travel requests this means itinerary, hotel, food, and route output is visible; for non-travel workflows this can include agenda, risk, task, and schedule summaries when those are present in execution evidence.
+
 ## Boundary
 
 P2-8 does not implement P3 memory, recommendation, learning, formal dialog policy, or dynamic orchestration. It does not implement Market, Store, login, identity, permission governance, remote second-level skill retrieval, distributed scheduler workers, or a formal first-level renderer skill.

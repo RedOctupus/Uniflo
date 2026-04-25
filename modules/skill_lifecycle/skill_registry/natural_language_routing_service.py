@@ -14,6 +14,7 @@ from shared.schemas.natural_language_routing import (
     CandidatePresentationSummary,
     CapabilityCoverage,
     CapabilitySummary,
+    ConstraintMatchDecision,
     NaturalLanguageCapabilityContext,
     NaturalLanguageClassificationDecision,
     NaturalLanguageClassifierSource,
@@ -54,6 +55,10 @@ LLMClassifier = Callable[
     [NaturalLanguageRouteRequest, NaturalLanguageCapabilityContext],
     Awaitable[NaturalLanguageClassificationDecision | dict[str, Any]] | NaturalLanguageClassificationDecision | dict[str, Any],
 ]
+LLMConstraintMatcher = Callable[
+    [str, dict[str, Any]],
+    Awaitable[ConstraintMatchDecision | dict[str, Any]] | ConstraintMatchDecision | dict[str, Any],
+]
 AutoComposeSecondLevelSkill = Callable[
     [SecondLevelAutoCompositionRequest], Awaitable[SecondLevelAutoCompositionResult | SecondLevelAutoCompositionFailure]
 ]
@@ -71,6 +76,7 @@ class NaturalLanguageRoutingService:
         auto_compose_second_level_skill: Optional[AutoComposeSecondLevelSkill] = None,
         list_skill_manifests: Optional[ListSkillManifests] = None,
         llm_classifier: Optional[LLMClassifier] = None,
+        llm_constraint_matcher: Optional[LLMConstraintMatcher] = None,
         second_level_root: Path | None = None,
     ) -> None:
         self.list_personal_assets = list_personal_assets or self._default_list_personal_assets
@@ -81,6 +87,7 @@ class NaturalLanguageRoutingService:
         )
         self.list_skill_manifests = list_skill_manifests or self._default_list_skill_manifests
         self.llm_classifier = llm_classifier or self._default_llm_classifier
+        self.llm_constraint_matcher = llm_constraint_matcher or self._default_llm_constraint_matcher
         self.second_level_root = second_level_root or SECOND_LEVEL_ROOT
 
     async def route(
@@ -158,7 +165,7 @@ class NaturalLanguageRoutingService:
                 capability_context=capability_context,
             )
 
-        candidates = self._search_candidates(payload, explanation)
+        candidates = await self._search_candidates(payload, explanation)
         if isinstance(candidates, NaturalLanguageRouteFailure):
             return candidates
 
@@ -188,7 +195,7 @@ class NaturalLanguageRoutingService:
                 )
             )
             relaxed_payload = payload.model_copy(update={"min_candidate_score": 0.0})
-            relaxed_candidates = self._search_candidates(relaxed_payload, explanation)
+            relaxed_candidates = await self._search_candidates(relaxed_payload, explanation)
             if isinstance(relaxed_candidates, NaturalLanguageRouteFailure):
                 return relaxed_candidates
             if relaxed_candidates:
@@ -350,6 +357,59 @@ class NaturalLanguageRoutingService:
             raise ValueError("LLM classifier did not return a JSON object")
         return NaturalLanguageClassificationDecision.model_validate(data)
 
+    async def _default_llm_constraint_matcher(
+        self,
+        user_input: str,
+        capability_summary: dict[str, Any],
+    ) -> ConstraintMatchDecision:
+        llm_config = config.llm.get("default")
+        if (
+            not llm_config
+            or not llm_config.model
+            or not llm_config.base_url
+            or (
+                not llm_config.api_key
+                and llm_config.api_type != "aws"
+                and not llm_config.base_url.startswith(("http://127.0.0.1", "http://localhost"))
+            )
+        ):
+            raise RuntimeError("LLM configuration is unavailable")
+
+        from modules.orchestration.runtime.llm_impl import LLM
+
+        prompt = {
+            "user_input": user_input,
+            "candidate": capability_summary,
+            "output_schema": {
+                "is_match": True,
+                "confidence": "0..1",
+                "matched_constraints": ["constraints that align"],
+                "mismatched_constraints": ["explicit conflicts"],
+                "missing_constraints": ["important user constraints not covered"],
+                "reason": "short reason",
+            },
+        }
+        raw = await LLM().ask(
+            [
+                {
+                    "role": "user",
+                    "content": (
+                        "Decide whether this OpenUniflo reusable skill candidate matches the user's current request. "
+                        "Use semantic constraints, not fixed domain lists: task object, business domain, location, time, resources, people, entities, and saved default inputs all matter. "
+                        "If the user explicitly asks for one object/location/domain/entity and the candidate is clearly for another, return is_match=false with high confidence. "
+                        "Return exactly one JSON object matching output_schema, with no markdown.\n"
+                        + json.dumps(prompt, ensure_ascii=False)
+                    ),
+                }
+            ],
+            stream=False,
+            temperature=0,
+        )
+        data = self._json_object(raw)
+        if not data:
+            raise ValueError("LLM constraint matcher did not return a JSON object")
+        return ConstraintMatchDecision.model_validate(data)
+
     def _capability_context(
         self, payload: NaturalLanguageRouteRequest
     ) -> NaturalLanguageCapabilityContext:
@@ -430,6 +490,8 @@ class NaturalLanguageRoutingService:
         complex_terms = [
             "可复用", "复用", "流程", "每周", "每天", "定期", "多步", "组合",
             "自动", "整理", "汇总", "总结", "决策", "保存", "生成报告",
+            "完整行程", "完整方案", "风险清单", "待确认事项", "跟进任务", "议程",
+            "路线", "行程", "安排一个完整", "排一下",
             "workflow", "reusable", "repeat", "weekly", "daily", "pipeline",
             "summarize", "report", "decision", "automate",
         ]
@@ -469,7 +531,7 @@ class NaturalLanguageRoutingService:
             "Input does not contain a concrete skill-oriented task signal.",
         )
 
-    def _search_candidates(
+    async def _search_candidates(
         self,
         payload: NaturalLanguageRouteRequest,
         explanation: list[NaturalLanguageRouteExplanationStep],
@@ -500,12 +562,15 @@ class NaturalLanguageRoutingService:
             )
         else:
             for asset in listed.items:
-                candidate = self._candidate_from_asset(asset, payload)
+                candidate = await self._candidate_from_asset(asset, payload)
                 if candidate is None:
                     stale_assets += 1
                     continue
                 personal_count += 1
-                if candidate.score >= payload.min_candidate_score:
+                if (
+                    candidate.score >= payload.min_candidate_score
+                    and not self._is_confident_constraint_mismatch(candidate.capability_coverage)
+                ):
                     merged[candidate.second_level_skill_id] = candidate
             explanation.append(
                 self._step(
@@ -521,8 +586,10 @@ class NaturalLanguageRoutingService:
         try:
             for definition in self._iter_local_definitions():
                 local_count += 1
-                candidate = self._candidate_from_definition(definition, payload)
+                candidate = await self._candidate_from_definition(definition, payload)
                 if candidate.score < payload.min_candidate_score:
+                    continue
+                if self._is_confident_constraint_mismatch(candidate.capability_coverage):
                     continue
                 if candidate.second_level_skill_id not in merged:
                     merged[candidate.second_level_skill_id] = candidate
@@ -546,7 +613,7 @@ class NaturalLanguageRoutingService:
 
         return sorted(merged.values(), key=lambda item: item.score, reverse=True)
 
-    def _candidate_from_asset(
+    async def _candidate_from_asset(
         self,
         asset: PersonalSpaceSecondLevelSkillAsset,
         payload: NaturalLanguageRouteRequest,
@@ -555,17 +622,18 @@ class NaturalLanguageRoutingService:
             definition = self.load_second_level_skill(asset.source_second_level_skill_id)
         except Exception:
             return None
-        candidate = self._candidate_from_definition(
+        candidate = await self._candidate_from_definition(
             definition,
             payload,
             source=SecondLevelCandidateSource.PERSONAL_SPACE_ASSET,
             asset=asset,
         )
-        candidate.score = min(1.0, candidate.score + 0.08)
-        candidate.match_reasons.append("Matched a user-owned personal-space asset.")
+        if not self._is_confident_constraint_mismatch(candidate.capability_coverage):
+            candidate.score = min(1.0, candidate.score + 0.08)
+            candidate.match_reasons.append("Matched a user-owned personal-space asset.")
         return candidate
 
-    def _candidate_from_definition(
+    async def _candidate_from_definition(
         self,
         definition: SecondLevelSkillDefinition,
         payload: NaturalLanguageRouteRequest,
@@ -577,6 +645,18 @@ class NaturalLanguageRoutingService:
         required_inputs = list(definition.input_contract.required)
         capability = self._capability_summary(definition, asset)
         coverage = self._capability_coverage(payload.user_input, capability)
+        constraint_match = await self._constraint_match(payload.user_input, capability)
+        coverage.constraint_match = constraint_match.model_dump(mode="json")
+        if constraint_match.confidence >= 0.65 and not constraint_match.is_match:
+            score = max(0.0, score - 0.55)
+            if "constraint_match" not in coverage.missing_capability_areas:
+                coverage.missing_capability_areas.append("constraint_match")
+            coverage.coverage_sufficient = False
+            coverage.coverage_reason = (
+                "LLM constraint matcher found mismatched constraints: "
+                + "; ".join(constraint_match.mismatched_constraints or [constraint_match.reason])
+            )
+            reasons.append(coverage.coverage_reason)
         if coverage.required_capability_areas and not coverage.coverage_sufficient:
             score = max(0.0, score - 0.22)
             reasons.append(coverage.coverage_reason)
@@ -797,6 +877,12 @@ class NaturalLanguageRoutingService:
             "user_goal": definition.user_goal,
             "intent": definition.intent,
             "tags": asset.tags if asset else [],
+            "asset_inputs": {
+                "default_inputs": asset.default_inputs,
+                "last_successful_inputs": asset.last_successful_inputs,
+            }
+            if asset
+            else {},
             "first_level_refs": [
                 {
                     "skill_id": ref.skill_id,
@@ -808,6 +894,46 @@ class NaturalLanguageRoutingService:
                 for ref in definition.first_level_skill_refs
             ],
         }
+
+    async def _constraint_match(
+        self,
+        user_input: str,
+        capability_summary: dict[str, Any],
+    ) -> ConstraintMatchDecision:
+        try:
+            raw = await self._maybe_await(
+                self.llm_constraint_matcher(user_input, capability_summary)
+            )
+            decision = (
+                raw
+                if isinstance(raw, ConstraintMatchDecision)
+                else ConstraintMatchDecision.model_validate(raw)
+            )
+        except Exception as exc:
+            return ConstraintMatchDecision(
+                is_match=True,
+                confidence=0.0,
+                reason="Constraint matcher unavailable; leaving candidate neutral.",
+                source=NaturalLanguageClassifierSource.FALLBACK,
+                fallback_reason=f"constraint_matcher_failed:{self._safe_error(exc)}",
+            )
+        if decision.confidence < 0.45:
+            return decision.model_copy(
+                update={
+                    "is_match": True,
+                    "source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": "constraint_match_confidence_too_low",
+                }
+            )
+        return decision.model_copy(update={"source": NaturalLanguageClassifierSource.LLM})
+
+    @staticmethod
+    def _is_confident_constraint_mismatch(coverage: CapabilityCoverage) -> bool:
+        match = coverage.constraint_match or {}
+        return bool(
+            match.get("is_match") is False
+            and float(match.get("confidence") or 0.0) >= 0.65
+        )
 
     @staticmethod
     def _input_output_summary(definition: SecondLevelSkillDefinition) -> dict[str, Any]:
@@ -853,6 +979,16 @@ class NaturalLanguageRoutingService:
                 "coverage insufficient: missing "
                 + ", ".join(coverage.missing_capability_areas)
             )
+        constraint_match = coverage.constraint_match or {}
+        if constraint_match and constraint_match.get("is_match") is False:
+            risks.append(
+                "constraint mismatch: "
+                + str(
+                    constraint_match.get("reason")
+                    or "; ".join(constraint_match.get("mismatched_constraints") or [])
+                    or "candidate does not match current request constraints"
+                )
+            )
         return CandidatePresentationSummary(
             name=str(capability_summary.get("name") or capability_summary.get("definition_name") or ""),
             match_reason=" ".join(reasons[:2]) or f"candidate score={score:.2f}",
@@ -870,6 +1006,7 @@ class NaturalLanguageRoutingService:
             covered_capability_areas=coverage.covered_capability_areas,
             missing_capability_areas=coverage.missing_capability_areas,
             coverage_sufficient=coverage.coverage_sufficient,
+            constraint_match=constraint_match,
         )
 
     @classmethod
@@ -905,7 +1042,7 @@ class NaturalLanguageRoutingService:
         areas: list[str] = []
         local_terms = [
             "酒店", "住宿", "住得", "餐饮", "餐厅", "吃饭", "美食", "景点",
-            "门票", "外滩", "南京路", "城隍庙", "东方明珠", "本地生活",
+            "门票", "想看看", "本地生活",
             "travel", "hotel", "restaurant", "attraction", "ticket",
         ]
         weather_terms = ["天气", "气温", "降雨", "weather", "forecast"]
@@ -1044,21 +1181,44 @@ class NaturalLanguageRoutingService:
     @staticmethod
     def _validation_inputs_from_text(text: str) -> dict[str, Any]:
         values: dict[str, Any] = {"query": text}
-        for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
-            if city in text:
-                values["city"] = city
-                values["destination"] = city
-                values["location"] = city
-                break
-        if "下周末" in text:
+        date_match = re.search(
+            r"((?:20\d{2}年)?\d{1,2}月\d{1,2}日)\s*(?:到|至|—|-|~)\s*((?:20\d{2}年)?\d{1,2}月\d{1,2}日)",
+            text or "",
+        )
+        if date_match:
+            date_range = f"{date_match.group(1)}到{date_match.group(2)}"
+            values["trip_dates"] = date_range
+            values["travel_dates"] = date_range
+            values["date_range"] = date_range
+            values["dates"] = date_range
+        elif "下周末" in text:
             values["trip_dates"] = "下周末"
-            values["date_range"] = "next_weekend"
+            values["date_range"] = "下周末"
         elif "周末" in text:
             values["trip_dates"] = "周末"
-            values["date_range"] = "weekend"
+            values["date_range"] = "周末"
         elif any(term in text for term in ["两天", "2天", "二天"]):
             values["trip_dates"] = values.get("trip_dates", "两天")
-            values["date_range"] = values.get("date_range", "two_days")
+            values["date_range"] = values.get("date_range", "两天")
+        city_match = re.search(
+            r"(?:去|到|在)([\u4e00-\u9fff]{2,8})(?:玩|旅游|旅行|出差|行程|会议|活动|门票|酒店|天气)",
+            text or "",
+        ) or re.search(
+            r"(?:安排|更新这个)([\u4e00-\u9fff]{2,8})(?:行程|会议|活动|门票|酒店|天气)",
+            text or "",
+        )
+        if city_match:
+            values["city"] = city_match.group(1)
+            values["destination"] = city_match.group(1)
+            values["location"] = city_match.group(1)
+        travelers_match = re.search(
+            r"(两个大人一个孩子|两个大人.*?一个孩子|一大一小|一家三口|一个孩子|带孩子|\d+\s*个?大人\s*\d+\s*个?孩子|\d+\s*个?孩子)",
+            text or "",
+        )
+        if travelers_match:
+            values["travelers"] = travelers_match.group(1)
+            values["people"] = travelers_match.group(1)
+            values["party"] = travelers_match.group(1)
         return values
 
     @staticmethod

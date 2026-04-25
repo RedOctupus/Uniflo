@@ -136,6 +136,7 @@
 - Provider/data-source hardening supports US2 through US5 and must complete before real validation.
 - Documentation and validation depend on implementation completion.
 - Bugfix closeout Phase 10 depends on US5 and is the final P2-8 trigger-input preservation correction.
+- Bugfix closeout Phase 11 depends on Phases 1-10 and closes the remaining natural complex interaction gaps without creating a new feature number.
 
 ## Parallel Opportunities
 
@@ -153,3 +154,22 @@
 5. Harden semantic verification, metadata, and data-source parameterization.
 6. Confirm save/trigger regression.
 7. Update docs and record automated/real validation.
+
+---
+
+## Phase 11: Bugfix Closeout 2 - Natural Complex Interaction Gaps
+
+**Goal**: Prevent mismatched local/personal candidates, continue natural rejection, extract natural inputs, recover from auto-compose input mismatch, and render complex multi-result outputs.
+
+**Independent Test**: A first-time Hangzhou family-trip request and a non-travel product-release meeting request do not accept wrong old candidates, can recover missing inputs naturally, and expose the main complex result rather than weather-only text.
+
+- [X] T046 [P] Add LLM constraint mismatch and match routing tests in `tests/skill_library/test_natural_language_routing.py`
+- [X] T047 [P] Add candidate mismatch continuation, natural input extraction, auto-compose input mismatch continuation, and complex renderer tests in `tests/service/test_chat_natural_language_continuation.py`
+- [X] T048 Add `constraint_match` metadata contracts in `shared/schemas/natural_language_routing.py`
+- [X] T049 Implement LLM-assisted request-vs-candidate constraint matching and mismatch demotion in `modules/skill_lifecycle/skill_registry/natural_language_routing_service.py`
+- [X] T050 Implement natural candidate mismatch continuation in `modules/orchestration/api/chat_service.py`
+- [X] T051 Implement natural input normalization and compatible field alias extraction in `modules/orchestration/api/chat_service.py` and routing validation input helpers
+- [X] T052 Convert recoverable auto-compose input mismatch failures into input-completion pending state in `modules/orchestration/api/chat_service.py`
+- [X] T053 Aggregate multi-first-level complex execution results in `modules/orchestration/api/chat_service.py`
+- [X] T054 Update P2-8 spec, plan, tasks, quickstart, and architecture docs for bugfix closeout 2
+- [X] T055 Run required automated validation, real travel validation, real non-travel validation, mock pollution check, and commit with `fix(p2-mainline): close natural complex interaction gaps`

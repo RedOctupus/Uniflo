@@ -13,6 +13,7 @@ from modules.skill_lifecycle.skill_registry.natural_language_routing_service imp
     NaturalLanguageRoutingService,
 )
 from shared.schemas.natural_language_routing import (
+    ConstraintMatchDecision,
     NaturalLanguageClassificationDecision,
     NaturalLanguageClassifierSource,
     NaturalLanguageNextAction,
@@ -105,6 +106,40 @@ def make_asset() -> PersonalSpaceSecondLevelSkillAsset:
         tags=["weather", "上海", "forecast"],
         status=PersonalAssetStatus.ACTIVE,
         source_second_level_skill_id="sls_weather",
+    )
+
+
+def make_trip_definition(
+    *,
+    second_level_skill_id: str = "sls_shanghai_trip",
+    name: str = "上海亲子旅游行程规划师",
+) -> SecondLevelSkillDefinition:
+    return SecondLevelSkillDefinition(
+        second_level_skill_id=second_level_skill_id,
+        name=name,
+        description="为上海亲子两日游生成天气、酒店、餐饮和路线安排。",
+        user_goal="安排上海亲子两日游",
+        intent="family_trip_planning",
+        first_level_skill_refs=[
+            SecondLevelFirstLevelSkillRef(
+                skill_id="local_life_travel",
+                name="Local Life Travel Data",
+                platform="local_life",
+                category="travel",
+                source_type="local_factory",
+            ),
+            SecondLevelFirstLevelSkillRef(
+                skill_id="weather_forecast_open_meteo",
+                name="Open-Meteo Weather Forecast",
+                platform="weather",
+                category="forecast",
+                source_type="local_factory",
+            ),
+        ],
+        execution_policy=SecondLevelExecutionPolicy(
+            mode=SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS,
+            expected_first_level_skill_count=2,
+        ),
     )
 
 
@@ -440,6 +475,89 @@ async def test_complex_need_marks_weather_only_candidate_coverage_insufficient(t
     assert candidate.presentation is not None
     assert candidate.presentation.coverage_sufficient is False
     assert candidate.presentation.missing_capability_areas == coverage.missing_capability_areas
+
+
+@pytest.mark.asyncio
+async def test_llm_constraint_mismatch_prevents_wrong_candidate_being_sufficient(tmp_path):
+    definition = make_trip_definition()
+    write_definition(tmp_path, definition)
+    asset = PersonalSpaceSecondLevelSkillAsset(
+        asset_id="psa_shanghai_trip",
+        user_id="user_a",
+        display_name="上海亲子旅游行程规划师",
+        description="上次保存的上海亲子两日游方案。",
+        tags=["trip", "family"],
+        status=PersonalAssetStatus.ACTIVE,
+        source_second_level_skill_id=definition.second_level_skill_id,
+        default_inputs={"destination": "上海", "trip_dates": "下周末"},
+        last_successful_inputs={"destination": "上海", "travelers": "带孩子"},
+    )
+
+    async def fake_constraint_matcher(user_input, capability_summary):
+        assert "杭州" in user_input
+        if capability_summary.get("asset_inputs"):
+            assert capability_summary["asset_inputs"]["default_inputs"]["destination"] == "上海"
+        return ConstraintMatchDecision(
+            is_match=False,
+            confidence=0.91,
+            matched_constraints=["family trip planning"],
+            mismatched_constraints=["requested destination is Hangzhou, candidate saved destination is Shanghai"],
+            missing_constraints=[],
+            reason="The saved asset is for a different destination.",
+        )
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[asset]),
+        load_second_level_skill=lambda second_level_skill_id: definition,
+        list_skill_manifests=lambda **kwargs: [],
+        llm_constraint_matcher=fake_constraint_matcher,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "我5月2日到5月3日想带一个孩子去杭州玩两天，帮我安排完整行程、天气、吃饭、酒店和每天路线。",
+            "user_id": "user_a",
+            "min_candidate_score": 0.0,
+            "allow_auto_compose_fallback": False,
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert not result.candidates
+
+
+@pytest.mark.asyncio
+async def test_llm_constraint_match_allows_candidate_confirmation(tmp_path):
+    definition = make_trip_definition()
+    write_definition(tmp_path, definition)
+
+    async def fake_constraint_matcher(_user_input, _capability_summary):
+        return ConstraintMatchDecision(
+            is_match=True,
+            confidence=0.88,
+            matched_constraints=["same destination and task object"],
+            reason="Candidate matches the requested planning task.",
+        )
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [],
+        llm_constraint_matcher=fake_constraint_matcher,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "我5月2日到5月3日想带一个孩子去上海玩两天，帮我安排完整行程、天气、吃饭、酒店和每天路线。",
+            "user_id": "user_a",
+            "min_candidate_score": 0.0,
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.candidates[0].second_level_skill_id == "sls_shanghai_trip"
+    assert result.candidates[0].capability_coverage.constraint_match["is_match"] is True
 
 
 @pytest.mark.asyncio

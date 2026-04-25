@@ -10,6 +10,7 @@ from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.natural_language_routing import (
     CapabilityCoverage,
+    ConstraintMatchDecision,
     DialogIntentType,
     NaturalLanguageNextAction,
     NaturalLanguagePendingStateType,
@@ -47,6 +48,7 @@ from shared.schemas.second_level_skill import (
     SecondLevelExecutionPolicyMode,
     SecondLevelFailureStage,
     SecondLevelFirstLevelSkillRef,
+    SecondLevelInputContract,
     SecondLevelSkillDefinition,
     SecondLevelSkillExecutionResult,
     SecondLevelSkillFailure,
@@ -351,6 +353,123 @@ def test_candidate_insufficiency_rejection_continues_to_auto_compose(tmp_path, m
     assert runtime._pending_state(first["session_id"])["state_type"] == "candidate_confirmation"
 
 
+def test_candidate_mismatch_feedback_continues_to_auto_compose(tmp_path, monkeypatch):
+    auto_calls = []
+    candidate = SecondLevelRouteCandidate(
+        candidate_id="psa_shanghai_trip",
+        source=SecondLevelCandidateSource.PERSONAL_SPACE_ASSET,
+        score=0.55,
+        why_suitable="旧的上海亲子行程。",
+        required_inputs=["query", "dates", "travelers", "destination"],
+        capability_summary={"name": "上海亲子旅游行程规划师"},
+        capability_coverage=CapabilityCoverage(
+            required_capability_areas=["local_life_travel_data", "itinerary_route_planning"],
+            covered_capability_areas=["local_life_travel_data", "itinerary_route_planning"],
+            missing_capability_areas=["constraint_match"],
+            coverage_sufficient=False,
+            coverage_reason="LLM found constraint mismatch.",
+            constraint_match={
+                "is_match": False,
+                "confidence": 0.9,
+                "mismatched_constraints": ["requested Hangzhou, candidate Shanghai"],
+                "reason": "Different destination.",
+            },
+        ),
+        second_level_skill_id="sls_shanghai_trip",
+    )
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.CONFIRMATION_REQUIRED,
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.CONFIRM_SECOND_LEVEL_CANDIDATE,
+            candidates=[candidate],
+        )
+
+    async def fake_auto_compose(request):
+        auto_calls.append(request)
+        return _auto_compose_result("sls_hangzhou_auto")
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
+    runtime = _runtime(tmp_path)
+    runtime._candidate_feedback_classifier = lambda _text, _pending: ConstraintMatchDecision(
+        is_match=False,
+        confidence=0.93,
+        mismatched_constraints=["user rejected candidate constraints"],
+        reason="User says the candidate is for the wrong target.",
+    )
+
+    first = asyncio.run(runtime.run("我5月2日到5月3日想带一个孩子去杭州玩两天，帮我安排完整行程。"))
+    second = asyncio.run(
+        runtime.run("这个不对，我要的是杭州，不是上海。继续帮我安排杭州。", session_id=first["session_id"])
+    )
+
+    assert second["metadata"]["pending_state"] == "candidate_confirmation"
+    assert auto_calls
+    assert "杭州" in auto_calls[0]["user_need"]
+
+
+def test_natural_parameter_extraction_supports_travel_aliases(tmp_path):
+    runtime = _runtime(tmp_path)
+    pending = {
+        "original_user_input": "我5月2日到5月3日想带一个孩子去杭州玩两天，帮我安排完整行程。",
+        "candidate": {},
+    }
+
+    extraction = asyncio.run(
+        runtime._extract_parameters(
+            pending=pending,
+            current_reply="用第一个",
+            required=["dates", "travelers", "destination"],
+        )
+    )
+
+    assert extraction.values["dates"] == "5月2日到5月3日"
+    assert extraction.values["travelers"] == "一个孩子"
+    assert extraction.values["destination"] == "杭州"
+
+
+def test_auto_compose_input_mismatch_enters_input_completion(tmp_path, monkeypatch):
+    definition = _definition("sls_trip_auto")
+    definition.input_contract = SecondLevelInputContract(
+        required=["dates", "travelers", "destination"],
+        schema_summary={},
+    )
+    failure = SecondLevelAutoCompositionFailure(
+        stage=SecondLevelAutoCompositionFailureStage.EXECUTION_VALIDATION_FAILED,
+        error_code="SECOND_LEVEL_INPUT_MISMATCH",
+        message="missing inputs",
+        recoverable=True,
+        definition=definition,
+        validation=SecondLevelSkillFailure(
+            stage=SecondLevelFailureStage.INPUT_VALIDATION_FAILED,
+            error_code="SECOND_LEVEL_INPUT_MISMATCH",
+            message="missing travelers",
+            details={"missing_inputs": ["travelers"]},
+            recoverable=True,
+        ),
+    )
+
+    async def fake_route(_request):
+        return _weather_only_trip_candidate_route()
+
+    async def fake_auto_compose(_request):
+        return failure
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("我5月2日到5月3日想去杭州玩两天，考虑天气、吃饭、酒店和路线。"))
+    second = asyncio.run(runtime.run("这个只包含天气，继续创建完整方案", session_id=first["session_id"]))
+
+    assert second["metadata"]["pending_state"] == "input_completion"
+    assert "travelers" in second["metadata"]["missing_inputs"]
+    assert "dates" not in second["metadata"]["missing_inputs"]
+    assert "destination" not in second["metadata"]["missing_inputs"]
+
+
 def test_chat_auto_compose_remote_confirmation_resumes_after_user_confirm(tmp_path, monkeypatch):
     auto_calls = []
     successful = _auto_compose_result("sls_trip_auto")
@@ -575,6 +694,69 @@ def test_weather_execution_renderer_returns_user_readable_summary(tmp_path, monk
     assert "25" in rendered["user_facing_answer"]
     assert "open-meteo" in rendered["data_source_summary"]
     assert final["content"].startswith("上海")
+
+
+def test_complex_execution_renderer_includes_travel_result_not_only_weather(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return _candidate_route(required_inputs=["query"])
+
+    weather_result = {
+        "provider": "open-meteo",
+        "records": [
+            {
+                "title": "杭州 2026-05-02 天气预报",
+                "location": "杭州",
+                "extra": {
+                    "date": "2026-05-02",
+                    "temperature_max": 24,
+                    "temperature_min": 16,
+                    "provider": "open-meteo",
+                },
+            }
+        ],
+    }
+    travel_result = {
+        "provider": "meituan-travel",
+        "records": [
+            {
+                "title": "杭州亲子两日游完整行程",
+                "extra": {
+                    "cli_output": (
+                        "Day 1 行程：西湖和河坊街；酒店：湖滨商圈；"
+                        "餐饮：午餐选择本地餐厅；路线：酒店到西湖再到河坊街。"
+                    )
+                },
+            }
+        ],
+    }
+
+    async def fake_execute(request):
+        return SecondLevelSkillExecutionResult(
+            second_level_skill_id=request["second_level_skill_id"],
+            run_id="run_complex",
+            output_summary={
+                "success": True,
+                "first_level_results": [
+                    {"steps": [{"output": __import__("json").dumps(weather_result, ensure_ascii=False)}]},
+                    {"steps": [{"output": __import__("json").dumps(travel_result, ensure_ascii=False)}]},
+                ],
+            },
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "execute_second_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("我5月2日到5月3日想带一个孩子去杭州玩两天，帮我安排完整行程。"))
+    asyncio.run(runtime.run("用第一个", session_id=first["session_id"]))
+    final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
+
+    answer = final["metadata"]["rendered_execution"]["user_facing_answer"]
+    assert "天气" in answer
+    assert "行程" in answer
+    assert "酒店" in answer
+    assert "餐饮" in answer
+    assert "路线" in answer
 
 
 def _install_executing_second_level(monkeypatch, execute_result=None):
