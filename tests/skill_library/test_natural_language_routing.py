@@ -197,6 +197,47 @@ def make_auto_compose_result() -> SecondLevelAutoCompositionResult:
     )
 
 
+def make_auto_compose_failure() -> SecondLevelAutoCompositionFailure:
+    definition = make_definition(
+        second_level_skill_id="sls_auto_failed",
+        name="Suzhou Family Trip Planner",
+        user_goal="Plan a Suzhou family trip.",
+        intent="family_trip_planning",
+    )
+    plan = SecondLevelCompositionPlan(
+        name=definition.name,
+        description=definition.description,
+        user_goal=definition.user_goal,
+        intent=definition.intent,
+        rationale="Needs weather and lodging first-level capabilities.",
+        first_level_needs=[
+            {"query": "Suzhou weather forecast", "reason": "weather"},
+            {"query": "Suzhou lodging recommendations", "reason": "lodging"},
+        ],
+        execution_policy=SecondLevelExecutionPolicy(
+            mode=SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS,
+            expected_first_level_skill_count=2,
+        ),
+    )
+    return SecondLevelAutoCompositionFailure(
+        stage=SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_FAILED,
+        error_code="FIRST_LEVEL_ACQUISITION_FAILED",
+        message="Missing lodging capability.",
+        recoverable=True,
+        plan=plan,
+        acquisition_results=[
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.LOCAL_HIT,
+                skill_id="skills/default/open-meteo-weather",
+            ),
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.FAILED,
+                failure="no lodging capability",
+            ),
+        ],
+    )
+
+
 @pytest.mark.asyncio
 async def test_llm_classifier_success_uses_structured_decision(tmp_path):
     captured = {}
@@ -267,6 +308,44 @@ async def test_llm_classifier_exception_falls_back_to_deterministic(tmp_path):
     assert isinstance(result, NaturalLanguageRouteResult)
     assert result.route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE
     assert result.classification.classifier_source == NaturalLanguageClassifierSource.FALLBACK
+
+
+@pytest.mark.asyncio
+async def test_auto_compose_failure_is_preserved_as_fallback_result(tmp_path):
+    async def fake_classifier(_request, _context):
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            confidence=0.9,
+            reason="Complex reusable trip planning.",
+            candidate_need_summary="Suzhou family trip",
+            suggested_required_inputs=["query"],
+            whether_existing_second_level_may_match=False,
+            whether_first_level_is_enough=False,
+        )
+
+    failure = make_auto_compose_failure()
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [],
+        llm_classifier=fake_classifier,
+        auto_compose_second_level_skill=lambda _request: failure,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "我下个月想带孩子去苏州玩两天，帮我安排天气和住宿。",
+            "user_id": "user_a",
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+    assert result.status == NaturalLanguageRouteStatus.FAILED
+    assert result.fallback_result is not None
+    assert result.fallback_result.error_code == "FIRST_LEVEL_ACQUISITION_FAILED"
+    assert result.fallback_result.plan is not None
+    assert len(result.fallback_result.acquisition_results) == 2
 
 
 @pytest.mark.asyncio
@@ -643,7 +722,7 @@ async def test_local_miss_calls_p2_5_fallback_with_confirmation_safe_request(tmp
 
 
 @pytest.mark.asyncio
-async def test_p2_5_failure_returns_bounded_route_failure(tmp_path):
+async def test_p2_5_failure_preserves_fallback_result_for_chat_recovery(tmp_path):
     async def fake_auto(request):
         return SecondLevelAutoCompositionFailure(
             stage=SecondLevelAutoCompositionFailureStage.LLM_UNAVAILABLE,
@@ -663,8 +742,10 @@ async def test_p2_5_failure_returns_bounded_route_failure(tmp_path):
     )
 
     assert result.status == NaturalLanguageRouteStatus.FAILED
-    assert result.error_code == "LLM_UNAVAILABLE"
-    assert result.recoverable is True
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.fallback_result is not None
+    assert result.fallback_result.error_code == "LLM_UNAVAILABLE"
+    assert result.fallback_result.recoverable is True
 
 
 @pytest.mark.asyncio

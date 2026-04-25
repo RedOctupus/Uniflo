@@ -577,6 +577,66 @@ def test_auto_compose_missing_first_level_capability_is_recoverable(tmp_path):
     )
 
 
+def test_route_fallback_failure_enters_auto_compose_capability_choice(tmp_path, monkeypatch):
+    plan = SecondLevelCompositionPlan(
+        name="Suzhou Family Trip Planner",
+        description="Plan a Suzhou family trip.",
+        user_goal="Plan Suzhou family trip with weather and lodging.",
+        intent="family_trip_planning",
+        rationale="Needs multiple first-level capabilities.",
+        first_level_needs=[
+            {"query": "Suzhou weather forecast", "reason": "weather"},
+            {"query": "Suzhou lodging recommendations", "reason": "lodging"},
+        ],
+        execution_policy=SecondLevelExecutionPolicy(
+            mode=SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS,
+            expected_first_level_skill_count=2,
+        ),
+    )
+    failure = SecondLevelAutoCompositionFailure(
+        stage=SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_FAILED,
+        error_code="FIRST_LEVEL_ACQUISITION_FAILED",
+        message="missing lodging capability",
+        recoverable=True,
+        plan=plan,
+        acquisition_results=[
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.LOCAL_HIT,
+                skill_id="skills/default/open-meteo-weather",
+            ),
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.FAILED,
+                failure="no lodging capability",
+            ),
+        ],
+    )
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.FAILED,
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FAILED,
+            classification_reason="auto-compose fallback failed",
+            fallback_result=failure,
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(
+        runtime.run("我下个月想带孩子去苏州玩两天，帮我安排天气和住宿。")
+    )
+
+    gap = result["metadata"]["recoverable_capability_gap"]
+    assert result["status"] == "waiting_input"
+    assert result["metadata"]["pending_state"] == "auto_compose_capability_choice"
+    assert gap["covered_capability_areas"] == ["weather"]
+    assert gap["missing_capability_areas"] == ["lodging"]
+    assert result["metadata"]["policy_evidence"]["safety_blocks"][0]["code"] == (
+        "missing_first_level_capability"
+    )
+
+
 def test_chat_auto_compose_remote_confirmation_resumes_after_user_confirm(tmp_path, monkeypatch):
     auto_calls = []
     successful = _auto_compose_result("sls_trip_auto")
@@ -972,6 +1032,67 @@ def test_first_level_weather_uses_real_provider_gate(tmp_path, monkeypatch):
     assert result["metadata"]["route_type"] == "first_level_route"
     assert acquire_calls[0]["query"] == "天津明天天气"
     assert result["metadata"]["execution"]["skill_id"] == "weather_forecast"
+    assert "open-meteo" in result["metadata"]["rendered_execution"]["data_source_summary"]
+
+
+def test_first_level_weather_clean_env_uses_default_open_meteo_execution(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="查一下上海明天天气",
+        )
+
+    async def fake_acquire(request):
+        assert request["query"] == "查一下上海明天天气"
+        manifest = SkillManifest(
+            skill_id="skills/default/open-meteo-weather",
+            name="open-meteo-weather",
+            platform="weather",
+            category="forecast",
+            source_type="local_default",
+            source_ref="skills/default/open-meteo-weather",
+            adapter_name="open_meteo",
+            created_at="2026-04-26T00:00:00Z",
+            updated_at="2026-04-26T00:00:00Z",
+        )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.LOCAL_HIT,
+            skill_id=manifest.skill_id,
+            manifest=manifest,
+            source_ref=manifest.source_ref,
+        )
+
+    async def fake_execute(
+        self, *, prompt, run_id, acquisition_payload, policy_evidence
+    ):
+        assert acquisition_payload["skill_id"] == "skills/default/open-meteo-weather"
+        return True, "上海 2026-04-27 天气：15~27°C。数据源：open-meteo。", {
+            "status": "completed",
+            "skill_id": acquisition_payload["skill_id"],
+            "inputs": {"query": prompt},
+            "policy_evidence": policy_evidence,
+            "rendered_execution": {
+                "user_facing_answer": "上海 2026-04-27 天气：15~27°C。数据源：open-meteo。",
+                "data_source_summary": "open-meteo",
+                "limitations": [],
+            },
+            "provider_failure": {},
+        }
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(ChatAgentRuntime, "_execute_acquired_first_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(runtime.run("查一下上海明天天气"))
+
+    assert result["status"] == "success"
+    assert result["metadata"]["route_type"] == "first_level_route"
+    assert result["metadata"]["acquisition"]["status"] == "local_hit"
+    assert result["metadata"]["acquisition"]["skill_id"] == "skills/default/open-meteo-weather"
+    assert result["metadata"]["execution"]["status"] == "completed"
     assert "open-meteo" in result["metadata"]["rendered_execution"]["data_source_summary"]
 
 

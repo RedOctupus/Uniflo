@@ -1,76 +1,52 @@
-# Implementation Plan: P2-11 Closeout Bugfix - Unified First-Level Skill Policy Path
+# Implementation Plan: P2-11 Closeout Continuation - Clean-Env Weather + Recoverable Auto-Compose Failure
 
-**Branch**: `025-llm-agent-policy` | **Date**: 2026-04-26 | **Spec**: [spec.md](./spec.md)  
-**Input**: Closeout bugfix for `/specs/025-llm-agent-policy/spec.md`
+**Branch**: `025-llm-agent-policy` | **Date**: 2026-04-26 | **Spec**: [spec.md](./spec.md)
+**Input**: Continuation closeout bugfix for `/specs/025-llm-agent-policy/spec.md`
 
 ## Summary
 
-This closeout removes the remaining `/api/chat` weather-specific first-level shortcut and makes every first-level route use one path: LLM-agent policy normalization, P2-2 acquisition, runnable Skill verification, generic Skill execution, structured rendering, and policy/provider evidence. It also makes complex second-level missing-capability failures recoverable instead of terminal, while preserving provider safety guardrails and P2-10 remote/dependency confirmation semantics.
+This continuation fixes two P2-11 closeout blockers found during clean-environment real validation. First, a weather request with empty `skills/user` must still use the unified first-level route and hit a stable provider-backed Open-Meteo local/default Skill rather than entering remote install confirmation. Second, P2-5 `FIRST_LEVEL_ACQUISITION_FAILED` must retain structured evidence through routing so `/api/chat` can return recoverable `auto_compose_capability_choice` pending instead of terminal failure with no pending state.
 
 ## Technical Context
 
-**Language/Version**: Python 3.12+, Markdown  
-**Primary Dependencies**: FastAPI, Pydantic, pytest, existing LLM runtime, chat service, Skill lifecycle, Skill execution engine, data-ingest, task-trigger, personal-space, and remote Skill acquisition services
-**Storage**: Existing chat session metadata, local Skill registry files, personal-space SQLite store, task-trigger SQLite store, execution artifacts, and validation report files  
-**Testing**: pytest service, skill-library, data-ingest, task-trigger, personal-space, startup regressions, `git diff --check`, real API/LLM/provider validation  
-**Target Platform**: Local OpenUniflo backend/runtime environment  
-**Project Type**: Layered Python backend service with React/Vite frontend present but not materially changed  
-**Performance Goals**: Keep policy and execution calls bounded by existing timeouts; preserve deterministic guardrails when LLM/provider is unavailable
-**Constraints**: No new `026-*` spec, P2-12 dataflow, P2-13 renderer Skill, P3 memory/recommendation/learning, P4 identity/Market, full provider rewrite, or hardcoded validation prompts/cities/providers
-**Scale/Scope**: Closeout only for P2-11 mainline first-level policy execution, evidence, second-level recoverable failure, docs, tests, real validation, and cleanup
+**Language/Version**: Python 3.12+, Markdown
+**Primary Dependencies**: FastAPI, Pydantic, pytest, existing LLM runtime, chat service, Skill lifecycle, Skill registry, Skill execution engine, data-ingest, Open-Meteo connector, task-trigger, personal-space
+**Storage**: Existing local Skill registry roots (`skills/default`, `skills/user`), `skills/second_level`, chat session metadata, personal-space/task-trigger SQLite stores, ignored runtime logs/artifacts
+**Testing**: pytest service, skill-library, data-ingest, task-trigger, personal-space, startup regressions, `git diff --check`, real `/api/chat` validation with `.env`
+**Target Platform**: Local OpenUniflo backend/runtime environment
+**Project Type**: Layered Python backend service with existing frontend untouched
+**Performance Goals**: Preserve existing first-level/auto-compose timeout behavior and avoid extra LLM/provider calls beyond the existing unified policy/acquisition/execution path
+**Constraints**: No new `026-*` spec, no P2-12 dataflow linkage, no P2-13 renderer Skill, no P3/P4 scope, no chat-service weather branch, no prompt/city-specific hacks, no mock/demo success
+**Scale/Scope**: Two blocker fixes plus docs/tests/real validation/cleanup only
 
 ## Constitution Check
 
-- **Product positioning**: Pass. The closeout improves Uniflo's natural-language intent-to-usable-result path through Skills, data access, traceability, and governance.
-- **Reference boundary**: Pass. Spec Kit remains workflow governance only; no external implementation is copied.
-- **Spec readiness**: Pass. The existing P2-11 spec covers policy behavior; this plan narrows the bugfix to residual first-level and recoverable second-level gaps.
-- **Governance-sensitive scope**: Pass. The change affects Skill orchestration, provider/tool execution, mutation gates, provenance, and auditability; tests and real validation are defined.
-- **Incremental delivery**: Pass. Work splits into spec artifact updates, first-level execution unification, evidence coverage, second-level recoverable pending, tests, validation, cleanup, and commit.
-- **Validation**: Pass. Required automated and real validations cover each affected route and failure mode.
+- **Product positioning**: Pass. The fix preserves Uniflo's natural-language Skill orchestration and real provider result path.
+- **Reference boundary**: Pass. No external implementation blueprint is copied; Spec Kit remains workflow governance only.
+- **Spec readiness**: Pass. Existing P2-11 spec covers policy, evidence, provider honesty, and P2 regression requirements; this plan narrows to closeout blocker continuation.
+- **Governance-sensitive scope**: Pass. Changes affect Skill acquisition, routing failure recovery, metadata evidence, and real validation, with explicit tests.
+- **Incremental delivery**: Pass. Work is limited to stable default weather capability, recoverable P2-5 failure propagation, docs, validation, cleanup, and commit.
+- **Validation**: Pass. Required automated and real validation commands are listed.
 
 ## Project Structure
 
-### Documentation (this feature)
-
 ```text
-specs/025-llm-agent-policy/
-├── spec.md
-├── plan.md
-├── research.md
-├── data-model.md
-├── quickstart.md
-├── validation-report.md
-├── contracts/
-│   └── llm-agent-policy.md
-├── checklists/
-│   └── requirements.md
-└── tasks.md
-```
+skills/default/
+├── meituan-travel/
+└── open-meteo-weather/        # new stable provider-backed first-level Skill
 
-### Source Code (repository root)
+modules/skill_lifecycle/skill_registry/
+└── natural_language_routing_service.py
 
-```text
-modules/
-├── orchestration/
-│   ├── api/chat_service.py
-│   └── skill_runtime/
-│       ├── input_normalization.py
-│       ├── llm_agent_policy.py
-│       └── tools.py
-├── skill_lifecycle/skill_registry/
-│   ├── acquisition_service.py
-│   └── auto_composition_service.py
-└── data_ingest/core/connectors.py
+modules/orchestration/api/
+└── chat_service.py
 
 tests/
 ├── service/
-├── skill_library/
-├── data_ingest/
-├── task_triggers/
-└── personal_space/
+└── skill_library/
 ```
 
-**Structure Decision**: Keep the policy service and Skill execution ownership in existing orchestration and Skill lifecycle modules. Do not add a new slice, package, renderer, Market, memory, or recommendation subsystem.
+**Structure Decision**: Put the stable weather capability in `skills/default` so P2-2 local registry/acquisition can find it in a clean user-skill environment. Keep `/api/chat` generic and route all first-level execution through acquisition/execution.
 
 ## Complexity Tracking
 
@@ -78,55 +54,43 @@ No constitution violations are introduced.
 
 ## Phase 0: Research
 
-See [research.md](./research.md). Existing decisions remain valid:
+Existing inspection confirmed:
 
-- Treat LLM-agent output as an untrusted structured proposal.
-- Use policy evidence for both successful decisions and guardrail fallback.
-- Keep deterministic code as guardrails and provider safety, not as main business understanding.
+- `skills/default` only contains `meituan-travel`; clean `skills/user` has no weather local hit.
+- `acquire_first_level_skill()` searches local, then remote, then create fallback; a remote weather candidate can preempt create fallback and trigger remote confirmation.
+- `SkillFactory`/`SkillCreationService` already generate valid Open-Meteo first-level Skills through `data_ingest_fetch`, so a checked-in default Skill can use the same generic runtime contract.
+- Natural-language routing currently converts `SecondLevelAutoCompositionFailure` into `NaturalLanguageRouteFailure`, preserving only `stage/details` and losing full `plan/acquisition_results` before chat can create recoverable pending.
 
-Closeout-specific decision:
+Closeout continuation decisions:
 
-- First-level weather, local-life, travel, local Skills, remote Skills, and P2-1-created Skills all enter the same P2-2 acquisition and generic Skill execution path. Open-Meteo is a provider-backed local Skill/source, not a chat-service branch.
+- Use a checked-in default Open-Meteo Skill instead of changing `/api/chat` or making remote ordering special for weather.
+- Preserve P2-5 failure payload via `NaturalLanguageRouteResult.fallback_result`, then let chat's existing `_handle_auto_compose_chat_result()` build pending recovery.
 
 ## Phase 1: Design & Contracts
 
-See [data-model.md](./data-model.md), [contracts/llm-agent-policy.md](./contracts/llm-agent-policy.md), and [quickstart.md](./quickstart.md).
-
-Closeout additions:
-
-- `/api/chat` first-level responses must include acquisition, execution, rendered result, and policy evidence for every runnable acquisition status.
-- P2-5 missing first-level capability failures must produce a recoverable pending state with required, covered, and missing capability areas plus continuation choices.
-- Metadata must honestly identify `llm_agent`, `fallback`, or `deterministic_guardrail`; no path may claim LLM success when it used fallback.
+- Add `skills/default/open-meteo-weather` as a local default Skill:
+  - `platform=weather`, `category=forecast`, `adapter_name=open_meteo`.
+  - `capabilities.domains=["weather"]`, `resources=["forecast"]`, `intents=["search"]`, `executable_modes=["single_skill_run"]`.
+  - `skill.json` calls `data_ingest_fetch` with `platform=weather`, `category=forecast`, `query={{query}}`, `adapter_name=open_meteo`, and no mock config.
+- Update natural-language routing fallback failure handling:
+  - Return a `NaturalLanguageRouteResult` with `route_type=second_level_route`, `fallback_result=<SecondLevelAutoCompositionFailure>`, and existing classification/evidence when P2-5 fails.
+  - Preserve `plan`, `acquisition_results`, `definition`, `validation`, and `explanation` through `fallback_result`.
+- Update chat route handling:
+  - If route result has failed `fallback_result`, call `_handle_auto_compose_chat_result()` instead of terminal route failure.
+  - Strengthen `_auto_compose_missing_capability_choice_pending()` to build minimal required/covered/missing capability evidence from `plan`, `acquisition_results`, `details`, `explanation`, and original user input.
 
 ### Re-check Constitution After Design
 
-Pass. The closeout remains within P2-11, removes residual hardcoded first-level mainline behavior, keeps mutation gates explicit, preserves provenance, and excludes P2-12/P2-13/P3/P4 scope.
+Pass. The continuation stays inside P2-11, removes clean-env validation blockers, preserves confirmation gates and evidence, and does not introduce P2-12/P2-13/P3/P4 scope.
 
 ## Implementation Strategy
 
-### Increment 1: Spec Artifacts
-
-- Update this plan, tasks, quickstart, validation report, and any relevant follow-up docs for the closeout.
-- Do not create a new feature directory.
-
-### Increment 2: Unified First-Level Execution
-
-- Remove the `_is_weather_data_request()` -> `_execute_first_level_weather()` mainline branch.
-- Have `_start_first_level_acquisition()` always call P2-2 acquisition with policy-normalized verification inputs.
-- Add a generic post-acquisition execution helper that loads the acquired Skill by `skill_id`, maps inputs through policy using the manifest/input schema, executes through `SkillEngineExecuteTool`, applies provider/tool safety checks, and renders with existing structured rendering.
-- Preserve remote/dependency pending confirmation before any install, dependency action, or execution.
-
-### Increment 3: Evidence And Recoverability
-
-- Add policy evidence to chat-only, first-level local/remote/create/failure, second-level candidate, P2-5 fallback failure, and trigger clarification/confirmation metadata.
-- Add recoverable second-level missing-capability pending with continuation choices: continue remote search, use covered capabilities in degraded mode, or cancel.
-
-### Increment 4: Tests, Real Validation, Cleanup
-
-- Add mechanism-based tests for unified first-level routing, no weather shortcut, generic non-weather Skill path, recoverable second-level failure, and evidence coverage.
-- Run all required automated validations.
-- Run real `.env` `/api/chat` validation with real LLM and provider/network; record scenario inputs, metadata/evidence summary, and conclusions.
-- Remove validation-created user Skills, second-level Skills, personal assets, triggers, logs, and runtime artifacts before `speckit-git-commit`.
+1. Update Spec Kit artifacts for this continuation.
+2. Add mechanism tests for clean-env default weather acquisition and recoverable auto-compose failure propagation.
+3. Add stable `skills/default/open-meteo-weather`.
+4. Preserve P2-5 failure payload through natural-language routing and route it to chat's recoverable pending handler.
+5. Harden missing-capability metadata construction for partial payloads.
+6. Run automated validation, real `.env` validation, cleanup, `git diff --check`, and commit through `speckit-git-commit`.
 
 ## Validation Plan
 
@@ -146,7 +110,11 @@ git diff --check
 
 Real validation:
 
-1. Load `.env` and start `/api/chat` with real LLM/provider settings.
-2. Validate chat-only, first-level weather, first-level local-life/travel, complex second-level/P2-5 missing capability, trigger clarification/confirmation, and cleanup checks using natural language.
-3. Confirm weather and Meituan/default capabilities are reached through acquisition/execution evidence, not chat-service hardcoded branches.
-4. Record policy source, model/provider, confidence, normalized inputs, safety blocks, fallback reason, acquisition/execution evidence, pending states, provider/source evidence, and cleanup outcome.
+1. Confirm `skills/user` and `skills/second_level` contain no temporary validation Skills.
+2. Start `/api/chat` with real `.env`, real LLM, and real provider/network.
+3. Validate:
+   - `查一下上海明天天气` returns success through first-level acquisition/execution, not remote confirmation.
+   - `我下个月想带孩子去苏州玩两天，帮我安排一个包含天气、景点门票、餐饮和住宿建议的行程。` either enters candidate/parameter/execution path or `auto_compose_capability_choice` pending; never terminal failed/null pending.
+   - `帮我找北京故宫附近适合带孩子吃饭和玩的地方` hits `skills/default/meituan-travel` through acquisition/execution.
+   - `每天早上8点帮我运行这个上海天气能力` enters trigger clarification, persists pending, and does not mutate.
+4. Clean validation-created Skills, second-level Skills, personal assets, triggers, and runtime artifacts before commit.

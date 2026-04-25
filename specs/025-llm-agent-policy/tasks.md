@@ -161,6 +161,7 @@
 - US3 depends on US2 mapping surfaces and foundational safety-block contracts.
 - US4 depends on US1-US3.
 - Phase 8 closeout runs after the original P2-11 implementation and before final commit.
+- Phase 9 closeout continuation runs after Phase 8 and fixes clean-env validation blockers before final commit.
 - Validation and cleanup run after implementation and docs.
 
 ## Parallel Opportunities
@@ -171,6 +172,7 @@
 - T028 through T030 can be prepared in parallel.
 - T035 and T036 can be prepared in parallel.
 - Documentation tasks T037 through T040 can be drafted after implementation stabilizes.
+- Phase 9 tests T061 through T064 can be prepared in parallel before implementation.
 
 ## Implementation Strategy
 
@@ -181,3 +183,34 @@
 5. Run automated validation.
 6. Run real validation with `.env`, clean artifacts, and commit using `speckit-git-commit`.
 7. Closeout: remove residual weather shortcut, unify first-level acquisition/execution, add recoverable second-level missing-capability pending, rerun required validations, clean artifacts, and commit using `speckit-git-commit`.
+8. Closeout continuation: add stable default Open-Meteo Skill, preserve auto-compose failure payload through routing, rerun required validations and real clean-env checks, clean artifacts, and commit using `speckit-git-commit`.
+
+---
+
+## Phase 9: P2-11 Closeout Continuation - Clean-Env Weather + Recoverable Auto-Compose Failure
+
+**Goal**: Fix clean-env weather acquisition and ensure P2-5 first-level acquisition failures become recoverable chat pending states.
+
+**Independent Test**: With no validation-created user Skill, weather acquisition returns a stable local/default Open-Meteo runnable Skill; P2-5 `FIRST_LEVEL_ACQUISITION_FAILED` returned through routing becomes `auto_compose_capability_choice` instead of terminal route failure.
+
+### Tests for Continuation
+
+- [X] T061 [P] Add clean-env default Open-Meteo acquisition test in tests/skill_library/test_skill_acquisition.py
+- [X] T062 [P] Add chat first-level weather clean-env execution evidence test in tests/service/test_chat_natural_language_continuation.py
+- [X] T063 [P] Add natural-language routing P2-5 failure fallback_result preservation test in tests/skill_library/test_natural_language_routing.py
+- [X] T064 [P] Add chat recoverable pending test for route-level auto-compose fallback failure in tests/service/test_chat_natural_language_continuation.py
+
+### Implementation for Continuation
+
+- [X] T065 Add provider-backed Open-Meteo default Skill bundle in skills/default/open-meteo-weather/
+- [X] T066 Preserve SecondLevelAutoCompositionFailure payload as route fallback_result in modules/skill_lifecycle/skill_registry/natural_language_routing_service.py
+- [X] T067 Route failed fallback_result to _handle_auto_compose_chat_result in modules/orchestration/api/chat_service.py
+- [X] T068 Harden missing capability metadata construction for partial failure payloads in modules/orchestration/api/chat_service.py
+- [X] T069 Update specs/025-llm-agent-policy/quickstart.md and specs/025-llm-agent-policy/validation-report.md with blocker reproduction/fix/real validation
+
+### Validation for Continuation
+
+- [X] T070 Run required automated pytest commands from specs/025-llm-agent-policy/quickstart.md
+- [X] T071 Run real clean-env `.env` API validation for weather, complex second-level, local-life/travel, trigger clarification, and cleanup
+- [X] T072 Clean validation-created Skills, second-level Skills, personal assets, triggers, and runtime artifacts
+- [X] T073 Run git diff --check and final staged-scope review

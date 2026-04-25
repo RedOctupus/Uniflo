@@ -788,13 +788,15 @@ class NaturalLanguageRoutingService:
             )
         )
         if isinstance(result, SecondLevelAutoCompositionFailure):
-            return self._failure(
-                NaturalLanguageRouteFailureStage.AUTO_COMPOSE_FALLBACK_FAILED,
-                result.error_code,
-                result.message,
-                {"stage": result.stage.value, "details": result.details},
-                explanation,
-                recoverable=result.recoverable,
+            return NaturalLanguageRouteResult(
+                status=NaturalLanguageRouteStatus.FAILED,
+                route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+                next_action=NaturalLanguageNextAction.FAILED,
+                classification_reason=result.message,
+                fallback_result=result,
+                explanation=explanation,
+                classification=decision,
+                capability_context=capability_context,
             )
 
         definition = result.definition

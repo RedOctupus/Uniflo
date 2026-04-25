@@ -583,6 +583,15 @@ class ChatAgentRuntime:
 
         metadata = self._route_metadata(route_result)
         if route_result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE:
+            fallback_result = self._dump_model(route_result.fallback_result)
+            if fallback_result.get("status") == "failed":
+                return await self._handle_auto_compose_chat_result(
+                    session_id,
+                    run_id,
+                    fallback_result,
+                    original_user_input=prompt,
+                    fallback_reason="route_auto_compose_fallback_failed",
+                )
             if route_result.candidates:
                 candidate = route_result.candidates[0]
                 candidate_payload = candidate.model_dump(mode="json")
@@ -719,6 +728,10 @@ class ChatAgentRuntime:
         plan = payload.get("plan") or {}
         acquisition_results = payload.get("acquisition_results") or []
         first_level_needs = plan.get("first_level_needs") or []
+        if not first_level_needs:
+            first_level_needs = self._first_level_needs_from_failure_payload(
+                payload, original_user_input
+            )
         required = [
             str(item.get("reason") or item.get("query") or f"first_level_need_{index + 1}")
             for index, item in enumerate(first_level_needs)
@@ -820,6 +833,36 @@ class ChatAgentRuntime:
             },
             requires_input=True,
         )
+
+    @staticmethod
+    def _first_level_needs_from_failure_payload(
+        payload: dict[str, Any],
+        original_user_input: str,
+    ) -> list[dict[str, Any]]:
+        needs: list[dict[str, Any]] = []
+        details = payload.get("details") if isinstance(payload.get("details"), dict) else {}
+        detail_query = str(details.get("query") or "").strip()
+        if detail_query:
+            needs.append(
+                {
+                    "query": detail_query,
+                    "reason": str(details.get("reason") or detail_query).strip(),
+                }
+            )
+        for step in payload.get("explanation") or []:
+            metadata = step.get("metadata") if isinstance(step, dict) else {}
+            if not isinstance(metadata, dict):
+                continue
+            query = str(metadata.get("query") or "").strip()
+            if not query:
+                continue
+            reason = str(metadata.get("reason") or query).strip()
+            if not any(item.get("query") == query for item in needs):
+                needs.append({"query": query, "reason": reason})
+        if needs:
+            return needs
+        message = str(payload.get("message") or original_user_input or "first_level_capability")
+        return [{"query": message, "reason": message}]
 
     async def _handle_pending_interaction(
         self,

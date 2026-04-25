@@ -1,4 +1,4 @@
-# Quickstart: P2-11 Closeout Bugfix - Unified First-Level Skill Policy Path
+# Quickstart: P2-11 Closeout Continuation - Clean-Env Weather + Recoverable Auto-Compose Failure
 
 ## Automated Validation
 
@@ -28,12 +28,22 @@ Minimum automated scenarios:
 - Remote/dependency confirmation cannot be bypassed by ambiguous replies.
 - P2-1 through P2-10 regressions remain compatible.
 - First-level weather, local-life, local Skill, remote Skill, and create fallback requests all use P2-2 acquisition and generic Skill execution; no `/api/chat` weather shortcut remains.
+- Clean `skills/user` weather requests hit the stable `skills/default/open-meteo-weather` provider-backed Skill before remote install confirmation.
 - P2-5 missing first-level capabilities return recoverable pending metadata with required/covered/missing capability areas and continuation choices.
+- P2-5 fallback failures preserve `fallback_result` through routing so `/api/chat` can return `auto_compose_capability_choice` instead of terminal failed/null pending.
 
 ## Real Validation
 
 1. Confirm `.env` is present locally and not staged.
-2. Start API with real LLM/provider settings:
+2. Confirm no validation-created temporary Skills are present:
+
+```bash
+find skills/user skills/second_level -mindepth 1 -maxdepth 2 -type d -print
+```
+
+The command should print no temporary validation Skill directories before the run.
+
+3. Start API with real LLM/provider settings:
 
 ```bash
 set -a
@@ -42,7 +52,7 @@ set +a
 PYTHONPATH=. .venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
 ```
 
-3. Drive `/api/chat` with natural language only:
+4. Drive `/api/chat` with natural language only:
 
 - chat-only request;
 - first-level weather request through unified acquisition/execution;
@@ -59,16 +69,18 @@ PYTHONPATH=. .venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
 Acceptance checks:
 
 - Open-Meteo appears only as provider-backed Skill/source evidence, not as a chat-service branch.
+- In clean env, weather acquisition reports stable local/default/provider-backed Skill evidence and does not enter `remote_confirmation`.
 - `skills/default/meituan-travel` may be selected only through registry/acquisition data, not chat-service hardcoding.
-- Complex second-level missing capability returns a pending choice to continue remote search, continue degraded with covered capabilities, or cancel.
+- Complex second-level either reaches candidate/parameter/execution when all required first-level capabilities are available, or missing capability returns a pending choice to continue remote search, continue degraded with covered capabilities, or cancel.
+- `status=failed` with `pending_state=null` is not acceptable for `FIRST_LEVEL_ACQUISITION_FAILED`.
 
-4. If remote install or dependency confirmation is triggered, verify P2-10 semantics:
+5. If remote install or dependency confirmation is triggered, verify P2-10 semantics:
 
 - ambiguous reply keeps pending state;
 - explicit rejection cancels;
 - explicit confirmation continues only with preserved evidence.
 
-5. Record in `validation-report.md`:
+6. Record in `validation-report.md`:
 
 - route type and pending state;
 - policy source and model/provider;
@@ -80,6 +92,7 @@ Acceptance checks:
 - provider/source evidence;
 - mutation ids, Skill ids, asset ids, trigger ids where applicable;
 - cleanup outcome.
+- the two continuation blockers, their reproduction status, fix evidence, real validation results, and cleanup status.
 
 ## Cleanup
 

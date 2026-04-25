@@ -9,6 +9,7 @@ from modules.skill_lifecycle.skill_registry.acquisition_service import SkillAcqu
 from modules.skill_lifecycle.skill_registry.creation_service import SkillCreationService
 from modules.skill_lifecycle.skill_registry.factory import SkillFactory
 from modules.skill_lifecycle.skill_registry.registry import LocalSkillLibrary
+from shared.config.backend_config import PROJECT_ROOT
 from modules.skill_lifecycle.skill_registry.sources.local import LocalSkillSource
 from modules.skill_lifecycle.skill_registry.usability import SkillUsabilityVerifier
 from modules.orchestration.runtime.tools.base import ToolResult
@@ -536,6 +537,48 @@ async def test_weather_create_fallback_defaults_to_open_meteo_and_does_not_mock_
     assert result.status == SkillAcquisitionStatus.FAILED
     assert SkillAcquisitionStage.LOCAL_CREATE_FALLBACK not in stages(result)
     assert any(step.blocked_reason == "provider unavailable" for step in result.explanation)
+
+
+@pytest.mark.asyncio
+async def test_clean_env_weather_hits_default_open_meteo_before_remote(tmp_path):
+    library = LocalSkillLibrary(
+        tmp_path / "skills" / "user",
+        default_root=PROJECT_ROOT / "skills" / "default",
+    )
+    local = SpyLocalSkillSource(library)
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item()])
+    service = SkillAcquisitionService(
+        library=library,
+        local_source=local,
+        source_manager=FakeSourceManager({SkillSourceType.SKILLHUB: remote}),
+        creation_service=CountingCreationService(
+            SkillCreationService(
+                library=library,
+                factory=SkillFactory(library),
+                local_source=local,
+                allowed_roots=[library.root],
+            )
+        ),
+    )
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "查一下上海明天天气",
+            "allow_local_search": True,
+            "allow_remote_search": True,
+            "allow_create_fallback": True,
+            "verification_inputs": {"query": "查一下上海明天天气"},
+            "remote_sources": ["skillhub"],
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.LOCAL_HIT
+    assert result.skill_id == "skills/default/open-meteo-weather"
+    assert result.manifest is not None
+    assert result.manifest.adapter_name == "open_meteo"
+    assert result.manifest.source_type == "local_default"
+    assert remote.search_calls == 0
+    assert stages(result) == [SkillAcquisitionStage.LOCAL_HIT]
 
 
 @pytest.mark.asyncio
