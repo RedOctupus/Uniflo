@@ -102,6 +102,7 @@ class NaturalLanguagePendingStateType(str, Enum):
     TRIGGER_CONFIRMATION = "trigger_confirmation"
     AUTO_COMPOSE_REMOTE_CONFIRMATION = "auto_compose_remote_confirmation"
     AUTO_COMPOSE_DEPENDENCY_CONFIRMATION = "auto_compose_dependency_confirmation"
+    AUTO_COMPOSE_CAPABILITY_CHOICE = "auto_compose_capability_choice"
 
 
 class CapabilitySummary(BaseModel):

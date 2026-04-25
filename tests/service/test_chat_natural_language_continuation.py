@@ -116,6 +116,25 @@ def _runtime(tmp_path) -> ChatAgentRuntime:
     )
 
 
+async def _fake_first_level_execution(
+    self, *, prompt, run_id, acquisition_payload, policy_evidence
+):
+    return True, "一级能力执行完成", {
+        "status": "completed",
+        "skill_id": acquisition_payload.get("skill_id", ""),
+        "inputs": {"query": prompt},
+        "policy_evidence": policy_evidence
+        or {
+            "policy_source": "deterministic_guardrail",
+            "confidence": 1.0,
+            "normalized_inputs": {"query": prompt},
+            "safety_blocks": [],
+        },
+        "rendered_execution": {"user_facing_answer": "一级能力执行完成"},
+        "provider_failure": {},
+    }
+
+
 def _candidate_route(required_inputs=None) -> NaturalLanguageRouteResult:
     candidate = SecondLevelRouteCandidate(
         candidate_id="sls_weather",
@@ -281,6 +300,8 @@ def test_chat_only_still_uses_agent_path(tmp_path, monkeypatch):
 
     assert result["content"] == "普通聊天回答"
     assert result["metadata"]["agent"] == "chat-only-agent"
+    assert result["metadata"]["policy_evidence"]["policy_source"] == "deterministic_guardrail"
+    assert result["metadata"]["policy_evidence"]["next_action"] == "chat"
 
 
 def test_second_level_candidate_confirmation_missing_input_and_execution(tmp_path, monkeypatch):
@@ -490,6 +511,70 @@ def test_auto_compose_input_mismatch_enters_input_completion(tmp_path, monkeypat
     assert "travelers" in second["metadata"]["missing_inputs"]
     assert "dates" not in second["metadata"]["missing_inputs"]
     assert "destination" not in second["metadata"]["missing_inputs"]
+
+
+def test_auto_compose_missing_first_level_capability_is_recoverable(tmp_path):
+    successful = _auto_compose_result("sls_trip_auto")
+    plan = SecondLevelCompositionPlan(
+        name=successful.plan.name,
+        description=successful.plan.description,
+        user_goal=successful.plan.user_goal,
+        intent=successful.plan.intent,
+        rationale=successful.plan.rationale,
+        first_level_needs=[
+            {"query": "weather forecast", "reason": "weather"},
+            {"query": "hotel recommendations", "reason": "lodging"},
+        ],
+        execution_policy=SecondLevelExecutionPolicy(
+            mode=SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS,
+            expected_first_level_skill_count=2,
+        ),
+    )
+    weather_hit = SkillAcquisitionResult(
+        status=SkillAcquisitionStatus.LOCAL_HIT,
+        skill_id="weather_forecast",
+    )
+    failure = SecondLevelAutoCompositionFailure(
+        stage=SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_FAILED,
+        error_code="FIRST_LEVEL_ACQUISITION_FAILED",
+        message="missing lodging capability",
+        recoverable=True,
+        plan=plan,
+        acquisition_results=[
+            weather_hit,
+            SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.FAILED,
+                failure="no hotel capability",
+            ),
+        ],
+    )
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(
+        runtime._handle_auto_compose_chat_result(
+            "session-capability-gap",
+            "run-capability-gap",
+            failure,
+            original_user_input="安排一个包含天气和住宿的旅行方案",
+            fallback_reason="test_missing_first_level",
+        )
+    )
+
+    gap = result["metadata"]["recoverable_capability_gap"]
+    assert result["status"] == "waiting_input"
+    assert result["metadata"]["pending_state"] == "auto_compose_capability_choice"
+    assert gap["required_capability_areas"]
+    assert gap["covered_capability_areas"] == ["weather"]
+    assert gap["missing_capability_areas"] == ["lodging"]
+    assert gap["can_continue_remote_search"] is True
+    assert set(gap["choices"]) == {"continue_remote_search", "continue_degraded", "cancel"}
+    assert result["metadata"]["policy_evidence"]["policy_source"] == "deterministic_guardrail"
+    assert result["metadata"]["policy_evidence"]["safety_blocks"][0]["code"] == (
+        "missing_first_level_capability"
+    )
+    assert runtime._pending_state("session-capability-gap")["state_type"] == (
+        NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value
+    )
 
 
 def test_chat_auto_compose_remote_confirmation_resumes_after_user_confirm(tmp_path, monkeypatch):
@@ -834,6 +919,8 @@ def test_weather_execution_renderer_returns_user_readable_summary(tmp_path, monk
 
 
 def test_first_level_weather_uses_real_provider_gate(tmp_path, monkeypatch):
+    acquire_calls = []
+
     async def fake_route(_request):
         return NaturalLanguageRouteResult(
             status=NaturalLanguageRouteStatus.ROUTED,
@@ -842,40 +929,49 @@ def test_first_level_weather_uses_real_provider_gate(tmp_path, monkeypatch):
             first_level_query="天津明天天气",
         )
 
-    class FakeWeatherResult:
-        def model_dump(self, mode="json"):
-            return {
-                "provider": "open-meteo",
-                "records": [
-                    {
-                        "title": "天津 2026-04-26 天气",
-                        "location": "天津",
-                        "extra": {
-                            "provider": "open-meteo",
-                            "date": "2026-04-26",
-                            "temperature_min": 12,
-                            "temperature_max": 23,
-                        },
-                    }
-                ],
-                "errors": [],
-            }
+    async def fake_acquire(request):
+        acquire_calls.append(request)
+        manifest = SkillManifest(
+            skill_id="weather_forecast",
+            name="Weather Forecast",
+            platform="weather",
+            category="forecast",
+            created_at="2026-04-25T00:00:00Z",
+            updated_at="2026-04-25T00:00:00Z",
+        )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.LOCAL_HIT,
+            skill_id=manifest.skill_id,
+            manifest=manifest,
+        )
 
-    async def fake_fetch(**kwargs):
-        assert kwargs["context"]["adapter_name"] == "open_meteo"
-        return FakeWeatherResult()
-
-    import modules.data_ingest as data_ingest
+    async def fake_execute(
+        self, *, prompt, run_id, acquisition_payload, policy_evidence
+    ):
+        return True, "天津 2026-04-26 天气：12~23°C。", {
+            "status": "completed",
+            "skill_id": acquisition_payload.get("skill_id"),
+            "inputs": {"query": prompt},
+            "policy_evidence": policy_evidence,
+            "rendered_execution": {
+                "user_facing_answer": "天津 2026-04-26 天气：12~23°C。",
+                "data_source_summary": "open-meteo",
+                "limitations": [],
+            },
+            "provider_failure": {},
+        }
 
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
-    monkeypatch.setattr(data_ingest, "fetch", fake_fetch)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(ChatAgentRuntime, "_execute_acquired_first_level_skill", fake_execute)
     runtime = _runtime(tmp_path)
 
     result = asyncio.run(runtime.run("查一下天津明天天气"))
 
     assert result["status"] == "success"
     assert result["metadata"]["route_type"] == "first_level_route"
-    assert result["metadata"]["provider"] == "open-meteo"
+    assert acquire_calls[0]["query"] == "天津明天天气"
+    assert result["metadata"]["execution"]["skill_id"] == "weather_forecast"
     assert "open-meteo" in result["metadata"]["rendered_execution"]["data_source_summary"]
 
 
@@ -1295,13 +1391,76 @@ def test_first_level_route_calls_acquisition(tmp_path, monkeypatch):
 
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(
+        ChatAgentRuntime,
+        "_execute_acquired_first_level_skill",
+        _fake_first_level_execution,
+    )
     runtime = _runtime(tmp_path)
 
     result = asyncio.run(runtime.run("帮我看看天气"))
 
     assert result["status"] == "success"
     assert calls[0]["query"] == "天气能力"
+    assert calls[0]["verification_inputs"]["query"] == "天气能力"
     assert result["metadata"]["acquisition"]["status"] == "local_hit"
+    assert result["metadata"]["execution"]["status"] == "completed"
+    assert result["metadata"]["policy_evidence"]["policy_source"] in {
+        "deterministic_guardrail",
+        "fallback",
+        "test_fake",
+    }
+
+
+def test_first_level_default_skill_uses_same_acquisition_execution_path(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="亲子餐饮和本地生活建议",
+            classification_reason="first-level-default-skill",
+        )
+
+    async def fake_acquire(request):
+        calls.append(request)
+        manifest = SkillManifest(
+            skill_id="meituan-travel",
+            name="Meituan Travel",
+            platform="local_life",
+            category="travel",
+            created_at="2026-04-25T00:00:00Z",
+            updated_at="2026-04-25T00:00:00Z",
+        )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.LOCAL_HIT,
+            skill_id=manifest.skill_id,
+            manifest=manifest,
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(
+        ChatAgentRuntime,
+        "_execute_acquired_first_level_skill",
+        _fake_first_level_execution,
+    )
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(runtime.run("帮我找北京故宫附近适合带孩子吃饭和玩的地方"))
+
+    assert result["status"] == "success"
+    assert calls[0]["query"] == "亲子餐饮和本地生活建议"
+    assert calls[0]["verification_inputs"]["query"] == "亲子餐饮和本地生活建议"
+    assert result["metadata"]["route_type"] == "first_level_route"
+    assert result["metadata"]["execution"]["skill_id"] == "meituan-travel"
+    assert result["metadata"]["policy_evidence"]["policy_source"] in {
+        "deterministic_guardrail",
+        "fallback",
+        "test_fake",
+    }
 
 
 def test_first_level_remote_pending_is_not_successful_execution(tmp_path, monkeypatch):
@@ -1327,6 +1486,11 @@ def test_first_level_remote_pending_is_not_successful_execution(tmp_path, monkey
 
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(
+        ChatAgentRuntime,
+        "_execute_acquired_first_level_skill",
+        _fake_first_level_execution,
+    )
     runtime = _runtime(tmp_path)
 
     result = asyncio.run(runtime.run("帮我获取远程天气能力"))
@@ -1362,6 +1526,11 @@ def test_remote_pending_ambiguous_reply_does_not_confirm_or_clear_pending(tmp_pa
 
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(
+        ChatAgentRuntime,
+        "_execute_acquired_first_level_skill",
+        _fake_first_level_execution,
+    )
     runtime = _runtime(tmp_path)
 
     first = asyncio.run(runtime.run("帮我获取远程天气能力"))
@@ -1411,6 +1580,11 @@ def test_remote_pending_explicit_confirm_and_reject_continue_safely(tmp_path, mo
 
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(
+        ChatAgentRuntime,
+        "_execute_acquired_first_level_skill",
+        _fake_first_level_execution,
+    )
     runtime = _runtime(tmp_path)
 
     first = asyncio.run(runtime.run("帮我获取远程天气能力"))
@@ -1452,6 +1626,11 @@ def test_dependency_pending_ambiguous_reply_does_not_confirm_or_clear_pending(tm
 
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(
+        ChatAgentRuntime,
+        "_execute_acquired_first_level_skill",
+        _fake_first_level_execution,
+    )
     runtime = _runtime(tmp_path)
 
     first = asyncio.run(runtime.run("帮我验证依赖能力"))
@@ -1500,6 +1679,11 @@ def test_dependency_pending_explicit_confirm_and_reject_continue_safely(tmp_path
 
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(
+        ChatAgentRuntime,
+        "_execute_acquired_first_level_skill",
+        _fake_first_level_execution,
+    )
     runtime = _runtime(tmp_path)
 
     first = asyncio.run(runtime.run("帮我验证依赖能力"))
@@ -1900,6 +2084,10 @@ def test_chat_trigger_clarification_missing_time_continues_to_confirmation(tmp_p
     assert first["status"] == "waiting_input"
     assert first["metadata"]["pending_state"] == "trigger_clarification"
     assert "时间或频率" in first["metadata"]["missing"]
+    assert first["metadata"]["policy_evidence"]["policy_source"] == "deterministic_guardrail"
+    assert first["metadata"]["policy_evidence"]["safety_blocks"][0]["code"] == (
+        "missing_trigger_inputs"
+    )
     assert runtime._pending_state(first["session_id"])["state_type"] == "trigger_clarification"
 
     second = asyncio.run(runtime.run("每天早上8点", session_id=first["session_id"]))

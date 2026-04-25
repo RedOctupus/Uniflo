@@ -119,6 +119,39 @@
 
 ---
 
+## Phase 8: P2-11 Closeout Bugfix - Unified First-Level Skill Policy Path
+
+**Goal**: Remove residual `/api/chat` weather-specific first-level shortcut and make first-level execution and missing second-level capability handling fully policy/evidence driven.
+
+**Independent Test**: Weather and non-weather first-level requests both enter P2-2 acquisition and generic Skill execution; complex second-level missing capabilities return recoverable pending options instead of terminal failure.
+
+### Tests for Closeout
+
+- [X] T045 [P] Add first-level weather no-shortcut acquisition/execution test in tests/service/test_chat_natural_language_continuation.py
+- [X] T046 [P] Add generic non-weather/default Skill first-level acquisition/execution evidence test in tests/service/test_chat_natural_language_continuation.py
+- [X] T047 [P] Add recoverable second-level missing-capability pending test in tests/service/test_chat_natural_language_continuation.py
+- [X] T048 [P] Add evidence coverage assertions for chat-only, first-level pending, P2-5 fallback failure, and trigger clarification in tests/service/test_chat_natural_language_continuation.py
+
+### Implementation for Closeout
+
+- [X] T049 Remove or demote weather-specific `/api/chat` first-level shortcut in modules/orchestration/api/chat_service.py
+- [X] T050 Add generic first-level post-acquisition execution helper in modules/orchestration/api/chat_service.py
+- [X] T051 Apply LLM-agent policy normalization to generic first-level execution inputs in modules/orchestration/api/chat_service.py
+- [X] T052 Add structured first-level acquisition/execution/policy evidence metadata in modules/orchestration/api/chat_service.py
+- [X] T053 Add recoverable pending handling for P2-5 missing first-level capabilities in modules/orchestration/api/chat_service.py
+- [X] T054 Preserve remote/dependency confirmation semantics and ambiguous-reply blocks for unified first-level execution in modules/orchestration/api/chat_service.py
+- [X] T055 Update specs/025-llm-agent-policy/quickstart.md and specs/025-llm-agent-policy/validation-report.md for closeout validation evidence
+- [X] T056 Update docs/architecture/followups/README.md if closeout status or residual risks change
+
+### Validation for Closeout
+
+- [X] T057 Run required automated pytest commands from specs/025-llm-agent-policy/quickstart.md
+- [X] T058 Run real `.env` API/LLM/provider validation through `/api/chat` for chat-only, first-level weather, first-level local-life/travel, complex second-level pending, trigger clarification, and cleanup
+- [X] T059 Clean validation-created user Skills, second-level Skills, personal assets, triggers, logs, and runtime artifacts
+- [X] T060 Run git diff --check and final staged-scope review
+
+---
+
 ## Dependencies & Execution Order
 
 - Phase 1 before all implementation work.
@@ -127,6 +160,7 @@
 - US2 depends on foundational policy contracts.
 - US3 depends on US2 mapping surfaces and foundational safety-block contracts.
 - US4 depends on US1-US3.
+- Phase 8 closeout runs after the original P2-11 implementation and before final commit.
 - Validation and cleanup run after implementation and docs.
 
 ## Parallel Opportunities
@@ -146,3 +180,4 @@
 4. Add provider and command safety blocks.
 5. Run automated validation.
 6. Run real validation with `.env`, clean artifacts, and commit using `speckit-git-commit`.
+7. Closeout: remove residual weather shortcut, unify first-level acquisition/execution, add recoverable second-level missing-capability pending, rerun required validations, clean artifacts, and commit using `speckit-git-commit`.

@@ -1,4 +1,4 @@
-# Quickstart: P2-11 LLM-Agent Dialog + Tool Argument Policy
+# Quickstart: P2-11 Closeout Bugfix - Unified First-Level Skill Policy Path
 
 ## Automated Validation
 
@@ -6,10 +6,13 @@ Run targeted tests first:
 
 ```bash
 .venv/bin/pytest tests/service/test_chat_natural_language_continuation.py -q
-.venv/bin/pytest tests/service/test_data_ingest_fetch_tool.py -q
-.venv/bin/pytest tests/skill_library/test_skill_acquisition.py tests/skill_library/test_auto_composition.py tests/skill_library/test_natural_language_routing.py tests/skill_library/test_second_level_skill.py -q
+.venv/bin/pytest tests/service/test_data_ingest_fetch_tool.py tests/service/test_skill_runtime_input_normalization.py -q
+.venv/bin/pytest tests/data_ingest/test_service.py -q
+.venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
+.venv/bin/pytest tests/skill_library/test_auto_composition.py -q
+.venv/bin/pytest tests/skill_library/test_natural_language_routing.py tests/skill_library/test_second_level_skill.py -q
 .venv/bin/pytest tests/task_triggers tests/service/test_task_trigger_api.py tests/personal_space -q
-.venv/bin/pytest tests/service/test_api_startup_import.py tests/data_ingest/test_service.py -q
+.venv/bin/pytest tests/service/test_api_startup_import.py -q
 git diff --check
 ```
 
@@ -24,6 +27,8 @@ Minimum automated scenarios:
 - Trigger create/control intent remains confirmation-gated.
 - Remote/dependency confirmation cannot be bypassed by ambiguous replies.
 - P2-1 through P2-10 regressions remain compatible.
+- First-level weather, local-life, local Skill, remote Skill, and create fallback requests all use P2-2 acquisition and generic Skill execution; no `/api/chat` weather shortcut remains.
+- P2-5 missing first-level capabilities return recoverable pending metadata with required/covered/missing capability areas and continuation choices.
 
 ## Real Validation
 
@@ -40,7 +45,8 @@ PYTHONPATH=. .venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
 3. Drive `/api/chat` with natural language only:
 
 - chat-only request;
-- first-level weather or local-life request;
+- first-level weather request through unified acquisition/execution;
+- first-level local-life/travel request through unified acquisition/execution;
 - second-level route or P2-5 fallback for a complex task;
 - candidate confirmation;
 - input completion;
@@ -49,6 +55,12 @@ PYTHONPATH=. .venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
 - save or adjust after execution;
 - trigger creation or control intent;
 - one LLM-agent mapping case that proves the path is not provider-specific hardcoding.
+
+Acceptance checks:
+
+- Open-Meteo appears only as provider-backed Skill/source evidence, not as a chat-service branch.
+- `skills/default/meituan-travel` may be selected only through registry/acquisition data, not chat-service hardcoding.
+- Complex second-level missing capability returns a pending choice to continue remote search, continue degraded with covered capabilities, or cancel.
 
 4. If remote install or dependency confirmation is triggered, verify P2-10 semantics:
 

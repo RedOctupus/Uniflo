@@ -12,8 +12,12 @@ from fastapi.responses import StreamingResponse
 
 from modules.audit_trace.store import workflow_store
 from modules.orchestration.agents.uniflo import UniFlo
+from modules.orchestration.runtime.tools.command_execute import CommandExecute
+from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
+from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.run.engine import RunEngine
 from modules.orchestration.skill_runtime.llm_agent_policy import policy_service
+from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
 from modules.skill_lifecycle.public_api import (
     acquire_first_level_skill,
     auto_compose_second_level_skill,
@@ -348,6 +352,9 @@ class ChatAgentRuntime:
                             "steps": step_count,
                             "agent": agent.name,
                             "timestamp": _utc_now(),
+                            "policy_evidence": self._chat_only_policy_evidence(
+                                resolved_session_id
+                            ),
                         },
                     }
                 async with agent.state_context(AgentState.RUNNING):
@@ -418,6 +425,9 @@ class ChatAgentRuntime:
                                             "steps": step_count,
                                             "agent": agent.name,
                                             "timestamp": _utc_now(),
+                                            "policy_evidence": self._chat_only_policy_evidence(
+                                                resolved_session_id
+                                            ),
                                         },
                                     }
                                 elif (
@@ -483,6 +493,9 @@ class ChatAgentRuntime:
                     "steps": step_count,
                     "agent": agent.name,
                     "timestamp": _utc_now(),
+                    "policy_evidence": self._chat_only_policy_evidence(
+                        resolved_session_id
+                    ),
                 },
             }
 
@@ -521,6 +534,12 @@ class ChatAgentRuntime:
             }
         )
         if getattr(route_result, "route_type", None) == "chat_only":
+            self._store.update_chat_session_metadata(
+                session_id,
+                updates={
+                    "chat_policy_evidence": self._route_policy_evidence(route_result),
+                },
+            )
             return None
         self._store.append_chat_message(
             session_id,
@@ -682,6 +701,126 @@ class ChatAgentRuntime:
             requires_input=True,
         )
 
+    async def _auto_compose_missing_capability_choice_pending(
+        self,
+        *,
+        session_id: str,
+        run_id: str,
+        payload: dict[str, Any],
+        original_user_input: str,
+        fallback_reason: str,
+        dialog_intent: DialogIntentDecision | None = None,
+    ) -> dict[str, Any] | None:
+        if payload.get("error_code") not in {
+            "FIRST_LEVEL_ACQUISITION_FAILED",
+            "FIRST_LEVEL_ACQUISITION_EXCEPTION",
+        }:
+            return None
+        plan = payload.get("plan") or {}
+        acquisition_results = payload.get("acquisition_results") or []
+        first_level_needs = plan.get("first_level_needs") or []
+        required = [
+            str(item.get("reason") or item.get("query") or f"first_level_need_{index + 1}")
+            for index, item in enumerate(first_level_needs)
+            if isinstance(item, dict)
+        ]
+        covered: list[str] = []
+        missing: list[str] = []
+        missing_evidence: list[dict[str, Any]] = []
+        for index, need in enumerate(first_level_needs):
+            need_label = (
+                str(need.get("reason") or need.get("query") or f"first_level_need_{index + 1}")
+                if isinstance(need, dict)
+                else f"first_level_need_{index + 1}"
+            )
+            result = acquisition_results[index] if index < len(acquisition_results) else {}
+            status = str((result or {}).get("status") or "")
+            if status in {"local_hit", "remote_install", "local_create_fallback"}:
+                covered.append(need_label)
+            else:
+                missing.append(need_label)
+                missing_evidence.append(
+                    {
+                        "capability_area": need_label,
+                        "acquisition_status": status or "not_started",
+                        "acquisition_evidence": result or {},
+                    }
+                )
+        if not missing:
+            details = payload.get("details") or {}
+            query = str(details.get("query") or payload.get("message") or "first_level_capability")
+            missing = [query]
+            missing_evidence = [
+                {
+                    "capability_area": query,
+                    "acquisition_status": str(details.get("status") or "failed"),
+                    "acquisition_evidence": details,
+                }
+            ]
+        recoverable = {
+            "required_capability_areas": required or [*covered, *missing],
+            "covered_capability_areas": covered,
+            "missing_capability_areas": missing,
+            "missing_acquisition_evidence": missing_evidence,
+            "can_continue_remote_search": True,
+            "can_continue_degraded": bool(covered),
+            "choices": ["continue_remote_search", "continue_degraded", "cancel"],
+            "policy_evidence": {
+                "policy_source": "deterministic_guardrail",
+                "confidence": 1.0,
+                "normalized_inputs": {
+                    "failure_stage": payload.get("stage", ""),
+                    "error_code": payload.get("error_code", ""),
+                },
+                "fallback_reason": fallback_reason,
+                "safety_blocks": [
+                    {
+                        "code": "missing_first_level_capability",
+                        "message": "Auto-compose could not acquire all required first-level capabilities.",
+                        "recoverable": True,
+                    }
+                ],
+            },
+        }
+        pending = NaturalLanguagePendingState(
+            state_type=NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE,
+            original_user_input=original_user_input,
+            metadata={
+                "pending_state": NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value,
+                "fallback_reason": fallback_reason,
+                "auto_compose_failure": payload,
+                "recoverable_capability_gap": recoverable,
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
+            },
+        )
+        self._save_pending_state(session_id, pending)
+        content = (
+            "自动创建完整候选时缺少部分一级能力，未用 mock 或不匹配能力冒充成功。"
+            "你可以选择继续远程查找缺失能力、先用已覆盖能力生成基础方案，或取消。"
+        )
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-8-auto-compose",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {
+                "pending_state": NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value,
+                "recoverable_capability_gap": recoverable,
+                "auto_compose_failure": payload,
+                "policy_evidence": recoverable.get("policy_evidence") or {},
+            },
+            requires_input=True,
+        )
+
     async def _handle_pending_interaction(
         self,
         prompt: str,
@@ -703,6 +842,10 @@ class ChatAgentRuntime:
             NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value,
         }:
             return await self._continue_auto_compose_acquisition(
+                prompt, session_id, run_id, pending, dialog_intent=intent
+            )
+        if state_type == NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value:
+            return await self._handle_auto_compose_capability_choice(
                 prompt, session_id, run_id, pending, dialog_intent=intent
             )
         if state_type == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value:
@@ -896,6 +1039,17 @@ class ChatAgentRuntime:
                         "trigger_action": action,
                         "missing": ["target_trigger"],
                         "triggers": candidates[:5],
+                        "policy_evidence": self._trigger_guardrail_evidence(
+                            "trigger_target_missing",
+                            normalized_inputs={"trigger_action": action},
+                            safety_blocks=[
+                                {
+                                    "code": "missing_target_trigger",
+                                    "reason": "Trigger control cannot mutate without an explicit target.",
+                                }
+                            ],
+                            next_action="clarify_target_trigger",
+                        ),
                     },
                 )
             pending = NaturalLanguagePendingState(
@@ -913,6 +1067,20 @@ class ChatAgentRuntime:
                     "pending_state": "trigger_confirmation",
                     "trigger_action": action,
                     "trigger": target,
+                    "policy_evidence": self._trigger_guardrail_evidence(
+                        "trigger_control_requires_confirmation",
+                        normalized_inputs={
+                            "trigger_action": action,
+                            "trigger_id": target.get("trigger_id"),
+                        },
+                        safety_blocks=[
+                            {
+                                "code": "mutation_requires_confirmation",
+                                "reason": "Trigger control is blocked until explicit confirmation.",
+                            }
+                        ],
+                        next_action="await_trigger_confirmation",
+                    ),
                 },
             )
 
@@ -936,6 +1104,18 @@ class ChatAgentRuntime:
                     "pending_state": "trigger_clarification",
                     "missing": proposal["missing"],
                     "partial_proposal": proposal.get("partial_proposal") or {},
+                    "policy_evidence": self._trigger_guardrail_evidence(
+                        "trigger_create_missing_inputs",
+                        normalized_inputs=proposal.get("partial_proposal") or {},
+                        safety_blocks=[
+                            {
+                                "code": "missing_trigger_inputs",
+                                "reason": "Trigger creation cannot continue without required asset/time inputs.",
+                                "missing": proposal["missing"],
+                            }
+                        ],
+                        next_action="clarify_trigger_inputs",
+                    ),
                 },
             )
         pending = NaturalLanguagePendingState(
@@ -957,6 +1137,17 @@ class ChatAgentRuntime:
                 "pending_state": "trigger_confirmation",
                 "trigger_action": "create",
                 "proposed_trigger": request,
+                "policy_evidence": self._trigger_guardrail_evidence(
+                    "trigger_create_requires_confirmation",
+                    normalized_inputs=request,
+                    safety_blocks=[
+                        {
+                            "code": "mutation_requires_confirmation",
+                            "reason": "Trigger creation is blocked until explicit confirmation.",
+                        }
+                    ],
+                    next_action="await_trigger_confirmation",
+                ),
             },
         )
 
@@ -1079,6 +1270,18 @@ class ChatAgentRuntime:
                         "pending_state": "trigger_clarification",
                         "missing": proposal["missing"],
                         "partial_proposal": proposal.get("partial_proposal") or {},
+                        "policy_evidence": self._trigger_guardrail_evidence(
+                            "trigger_create_missing_inputs",
+                            normalized_inputs=proposal.get("partial_proposal") or {},
+                            safety_blocks=[
+                                {
+                                    "code": "missing_trigger_inputs",
+                                    "reason": "Trigger creation cannot continue without required asset/time inputs.",
+                                    "missing": proposal["missing"],
+                                }
+                            ],
+                            next_action="clarify_trigger_inputs",
+                        ),
                     },
                 )
 
@@ -1101,6 +1304,17 @@ class ChatAgentRuntime:
                     "pending_state": "trigger_confirmation",
                     "trigger_action": "create",
                     "proposed_trigger": request,
+                    "policy_evidence": self._trigger_guardrail_evidence(
+                        "trigger_create_requires_confirmation",
+                        normalized_inputs=request,
+                        safety_blocks=[
+                            {
+                                "code": "mutation_requires_confirmation",
+                                "reason": "Trigger creation is blocked until explicit confirmation.",
+                            }
+                        ],
+                        next_action="await_trigger_confirmation",
+                    ),
                 },
             )
 
@@ -1133,6 +1347,17 @@ class ChatAgentRuntime:
                         "trigger_action": action,
                         "missing": ["target_trigger"],
                         "triggers": candidates[:5],
+                        "policy_evidence": self._trigger_guardrail_evidence(
+                            "trigger_target_missing",
+                            normalized_inputs={"trigger_action": action},
+                            safety_blocks=[
+                                {
+                                    "code": "missing_target_trigger",
+                                    "reason": "Trigger control cannot mutate without an explicit target.",
+                                }
+                            ],
+                            next_action="clarify_target_trigger",
+                        ),
                     },
                 )
 
@@ -1151,6 +1376,20 @@ class ChatAgentRuntime:
                     "pending_state": "trigger_confirmation",
                     "trigger_action": action,
                     "trigger": target,
+                    "policy_evidence": self._trigger_guardrail_evidence(
+                        "trigger_control_requires_confirmation",
+                        normalized_inputs={
+                            "trigger_action": action,
+                            "trigger_id": target.get("trigger_id"),
+                        },
+                        safety_blocks=[
+                            {
+                                "code": "mutation_requires_confirmation",
+                                "reason": "Trigger control is blocked until explicit confirmation.",
+                            }
+                        ],
+                        next_action="await_trigger_confirmation",
+                    ),
                 },
             )
 
@@ -1160,8 +1399,41 @@ class ChatAgentRuntime:
             "failed",
             session_id,
             run_id,
-            {"pending_state": "trigger_clarification", "trigger_action": action},
+            {
+                "pending_state": "trigger_clarification",
+                "trigger_action": action,
+                "policy_evidence": self._trigger_guardrail_evidence(
+                    "trigger_clarification_invalid_state",
+                    normalized_inputs={"trigger_action": action},
+                    safety_blocks=[
+                        {
+                            "code": "invalid_trigger_pending_state",
+                            "reason": "Pending trigger state did not contain a supported action.",
+                        }
+                    ],
+                    next_action="restart_trigger_request",
+                ),
+            },
         )
+
+    @staticmethod
+    def _trigger_guardrail_evidence(
+        reason: str,
+        *,
+        normalized_inputs: dict[str, Any] | None = None,
+        safety_blocks: list[dict[str, Any]] | None = None,
+        next_action: str = "",
+    ) -> dict[str, Any]:
+        return {
+            "policy_source": "deterministic_guardrail",
+            "confidence": 1.0,
+            "normalized_inputs": normalized_inputs or {},
+            "field_sources": {},
+            "schema_errors": [],
+            "fallback_reason": reason,
+            "safety_blocks": safety_blocks or [],
+            "next_action": next_action,
+        }
 
     async def _build_trigger_create_proposal(self, prompt: str, user_id: str) -> dict[str, Any]:
         assets = self._dump_model(list_second_level_skill_assets(user_id)).get("items") or []
@@ -2054,6 +2326,108 @@ class ChatAgentRuntime:
             dialog_intent=intent,
         )
 
+    async def _handle_auto_compose_capability_choice(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
+    ) -> dict[str, Any]:
+        normalized = (prompt or "").strip().lower()
+        metadata = pending.get("metadata") or {}
+        gap = metadata.get("recoverable_capability_gap") or {}
+        if dialog_intent and dialog_intent.intent == DialogIntentType.REJECT_OR_CANCEL and dialog_intent.safe_to_advance:
+            self._clear_pending_state(session_id)
+            content = "已取消继续创建完整方案。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="completed",
+                step_count=1,
+                agent_name="P2-8-auto-compose",
+            )
+            return self._chat_return(
+                content,
+                "success",
+                session_id,
+                run_id,
+                {
+                    "pending_state": "cancelled",
+                    "recoverable_capability_gap": gap,
+                    "dialog_intent": dialog_intent.model_dump(mode="json"),
+                },
+            )
+        if any(term in normalized for term in ["降级", "基础", "已有", "covered", "degraded"]):
+            self._clear_pending_state(session_id)
+            content = "已选择先用已覆盖能力生成基础方案；缺失能力未被 mock 或不匹配能力替代。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="completed",
+                step_count=1,
+                agent_name="P2-8-auto-compose",
+            )
+            return self._chat_return(
+                content,
+                "success",
+                session_id,
+                run_id,
+                {
+                    "degraded": True,
+                    "recoverable_capability_gap": gap,
+                    "policy_evidence": gap.get("policy_evidence") or {},
+                    "dialog_intent": dialog_intent.model_dump(mode="json")
+                    if dialog_intent
+                    else {},
+                },
+            )
+        if any(term in normalized for term in ["远程", "继续", "查找", "remote", "continue"]):
+            content = "我会继续保留缺失能力的远程查找选择；实际安装或依赖操作仍需要后续明确确认。"
+            self._save_pending_state(session_id, pending)
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="waiting_input",
+                step_count=1,
+                agent_name="P2-8-auto-compose",
+            )
+            return self._chat_return(
+                content,
+                "waiting_input",
+                session_id,
+                run_id,
+                {
+                    "pending_state": NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value,
+                    "recoverable_capability_gap": gap,
+                    "remote_search_requested": True,
+                    "policy_evidence": gap.get("policy_evidence") or {},
+                },
+                requires_input=True,
+            )
+        self._save_pending_state(session_id, pending)
+        content = "请选择：继续远程查找缺失能力、先用已有能力生成基础方案，或取消。"
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-8-auto-compose",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {
+                "pending_state": NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value,
+                "recoverable_capability_gap": gap,
+                "policy_evidence": gap.get("policy_evidence") or {},
+            },
+            requires_input=True,
+        )
+
     async def _auto_compose_missing_input_pending(
         self,
         *,
@@ -2218,6 +2592,16 @@ class ChatAgentRuntime:
                     },
                     requires_input=True,
                 )
+            recoverable_gap = await self._auto_compose_missing_capability_choice_pending(
+                session_id=session_id,
+                run_id=run_id,
+                payload=payload,
+                original_user_input=original_user_input,
+                fallback_reason=fallback_reason,
+                dialog_intent=dialog_intent,
+            )
+            if recoverable_gap is not None:
+                return recoverable_gap
             content = "自动创建完整候选失败：" + json.dumps(payload, ensure_ascii=False)
             self._record_assistant_message(
                 session_id,
@@ -2362,162 +2746,192 @@ class ChatAgentRuntime:
         run_id: str,
         metadata: dict[str, Any],
     ) -> dict[str, Any]:
-        if self._is_weather_data_request(prompt):
-            return await self._execute_first_level_weather(
-                prompt, session_id, run_id, metadata
-            )
+        verification_inputs, policy_evidence = await self._normalize_first_level_inputs(
+            prompt=prompt,
+            fallback_inputs={"query": prompt},
+            manifest={},
+        )
         result = await acquire_first_level_skill(
             {
                 "query": prompt,
                 "allow_local_search": True,
                 "allow_remote_search": True,
                 "allow_create_fallback": True,
-                "verification_inputs": {"query": prompt},
+                "verification_inputs": verification_inputs,
             }
         )
         return await self._finish_acquisition_result(
-            prompt, session_id, run_id, result, metadata
-        )
-
-    async def _execute_first_level_weather(
-        self,
-        prompt: str,
-        session_id: str,
-        run_id: str,
-        metadata: dict[str, Any],
-    ) -> dict[str, Any]:
-        try:
-            from modules.data_ingest import fetch
-            from modules.orchestration.skill_runtime.input_normalization import (
-                normalize_tool_args_with_policy,
-            )
-
-            tool_args, policy_evidence = await normalize_tool_args_with_policy(
-                tool_name="data_ingest_fetch",
-                args={
-                    "platform": "weather",
-                    "category": "forecast",
-                    "query": prompt,
-                    "adapter_name": "open_meteo",
-                    "adapter_config": {},
-                },
-                user_inputs={"query": prompt},
-            )
-
-            result = await fetch(
-                platform=tool_args.get("platform") or "weather",
-                category=tool_args.get("category") or "forecast",
-                query=tool_args.get("query") or prompt,
-                context={
-                    "adapter_name": tool_args.get("adapter_name") or "open_meteo",
-                    "adapter_config": tool_args.get("adapter_config") or {},
-                },
-            )
-            payload = result.model_dump(mode="json")
-        except Exception as exc:
-            content = "真实天气 provider 获取失败：" + self._safe_error(exc)
-            self._record_assistant_message(
-                session_id,
-                content=content,
-                status="failed",
-                step_count=1,
-                agent_name="P2-9-first-level-weather",
-            )
-            return self._chat_return(
-                content,
-                "failed",
-                session_id,
-                run_id,
-                {
-                    **metadata,
-                    "route_type": "first_level_route",
-                    "provider": "open-meteo",
-                    "provider_failure": {
-                        "error_code": "WEATHER_PROVIDER_FAILED",
-                        "message": self._safe_error(exc),
-                    },
-                },
-            )
-
-        provider = ""
-        for record in payload.get("records") or []:
-            extra = record.get("extra") or {}
-            provider = provider or str(extra.get("provider") or "")
-        provider = provider or str(payload.get("provider") or "open-meteo")
-        if "mock" in provider.lower() or not payload.get("records"):
-            content = "真实天气 provider 没有返回可用记录，未作为成功结果。"
-            self._record_assistant_message(
-                session_id,
-                content=content,
-                status="failed",
-                step_count=1,
-                agent_name="P2-9-first-level-weather",
-            )
-            return self._chat_return(
-                content,
-                "failed",
-                session_id,
-                run_id,
-                {
-                    **metadata,
-                    "route_type": "first_level_route",
-                    "provider": provider,
-                    "provider_failure": {
-                        "error_code": "MOCK_OR_EMPTY_WEATHER_PROVIDER",
-                        "provider": provider,
-                        "record_count": len(payload.get("records") or []),
-                    },
-                },
-            )
-
-        rendered = self._render_execution_result(
-            original_user_request=prompt,
-            candidate={
-                "capability_summary": {
-                    "first_level_refs": [
-                        {
-                            "skill_id": "weather_forecast_open_meteo",
-                            "name": "Open-Meteo Weather Forecast",
-                            "platform": "weather",
-                            "category": "forecast",
-                            "source_type": "local_factory",
-                        }
-                    ]
-                }
-            },
-            inputs={"query": prompt},
-            execution_payload={"status": "completed", "run_id": run_id},
-            execution_summary={
-                "success": True,
-                "first_level_results": [
-                    {"steps": [{"output": json.dumps(payload, ensure_ascii=False)}]}
-                ],
-            },
-        )
-        self._record_assistant_message(
-            session_id,
-            content=rendered.user_facing_answer,
-            status="completed",
-            step_count=1,
-            agent_name="P2-9-first-level-weather",
-        )
-        self._mark_session_active(
-            session_id, agent_name="P2-9-first-level-weather", step_count=1
-        )
-        return self._chat_return(
-            rendered.user_facing_answer,
-            "success",
+            prompt,
             session_id,
             run_id,
-                {
-                    **metadata,
-                    "route_type": "first_level_route",
-                    "provider": provider,
-                    "policy_evidence": policy_evidence,
-                    "rendered_execution": rendered.model_dump(mode="json"),
-                    "first_level_result": payload,
-                },
+            result,
+            {**metadata, "policy_evidence": policy_evidence},
         )
+
+    async def _normalize_first_level_inputs(
+        self,
+        *,
+        prompt: str,
+        fallback_inputs: dict[str, Any],
+        manifest: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        input_schema = manifest.get("input_schema") if isinstance(manifest, dict) else {}
+        required = list(input_schema.keys()) if isinstance(input_schema, dict) and input_schema else ["query"]
+        allowed = list(
+            dict.fromkeys(
+                [
+                    *required,
+                    *fallback_inputs.keys(),
+                    "query",
+                    "city",
+                    "location",
+                    "destination",
+                    "to_city",
+                    "from_city",
+                    "date",
+                    "date_range",
+                    "travelers",
+                    "keyword",
+                    "search_query",
+                ]
+            )
+        )
+        decision = await policy_service.normalize_arguments(
+            PolicyContext(
+                policy_task=PolicyTask.SKILL_INPUTS,
+                user_text=prompt,
+                original_user_input=prompt,
+                known_inputs=fallback_inputs,
+                required_inputs=required,
+                skill_context={
+                    "skill_id": manifest.get("skill_id", ""),
+                    "skill_name": manifest.get("name", ""),
+                    "skill_description": manifest.get("description", ""),
+                    "input_schema": input_schema or {},
+                    "platform": manifest.get("platform", ""),
+                    "category": manifest.get("category", ""),
+                },
+                tool_context={"allowed_fields": allowed},
+                risk_level=PolicyRisk.MEDIUM,
+            ),
+            fallback_inputs=fallback_inputs,
+        )
+        normalized = dict(fallback_inputs)
+        for key, value in (decision.normalized_inputs or {}).items():
+            if key in allowed and value not in (None, ""):
+                normalized[key] = value
+        return normalized, policy_service.evidence(decision)
+
+    async def _execute_acquired_first_level_skill(
+        self,
+        *,
+        prompt: str,
+        run_id: str,
+        acquisition_payload: dict[str, Any],
+        policy_evidence: dict[str, Any],
+    ) -> tuple[bool, str, dict[str, Any]]:
+        manifest = acquisition_payload.get("manifest") or {}
+        skill_id = acquisition_payload.get("skill_id") or manifest.get("skill_id") or ""
+        if not skill_id:
+            return False, "Runnable acquisition did not include a skill_id.", {
+                "status": "failed",
+                "error_code": "missing_skill_id",
+                "policy_evidence": policy_evidence,
+            }
+        inputs, execution_policy_evidence = await self._normalize_first_level_inputs(
+            prompt=prompt,
+            fallback_inputs={"query": prompt},
+            manifest=manifest,
+        )
+        skill_engine = SkillEngineExecuteTool()
+        skill_engine.bind_tool_collection(ToolCollection(DataIngestFetchTool(), CommandExecute()))
+        try:
+            tool_result = await skill_engine.execute(
+                skill_id=skill_id,
+                inputs=inputs,
+                run_id=f"{run_id}_first_level",
+            )
+        except Exception as exc:
+            return False, f"一级能力执行失败：{exc}", {
+                "status": "failed",
+                "skill_id": skill_id,
+                "inputs": inputs,
+                "policy_evidence": execution_policy_evidence or policy_evidence,
+                "error_code": "first_level_execution_exception",
+                "error": str(exc),
+                "rendered_execution": {},
+                "provider_failure": {},
+            }
+        report = self._json_dict(getattr(tool_result, "output", None))
+        if not report and getattr(tool_result, "error", None):
+            report = self._json_dict(getattr(tool_result, "error", ""))
+        execution_summary = self._first_level_execution_summary(report, tool_result)
+        candidate = {
+            "capability_summary": {
+                "first_level_refs": [
+                    {
+                        "skill_id": skill_id,
+                        "name": manifest.get("name", ""),
+                        "platform": manifest.get("platform", ""),
+                        "category": manifest.get("category", ""),
+                        "source_type": manifest.get("source_type", "")
+                        or acquisition_payload.get("source_type", ""),
+                    }
+                ]
+            }
+        }
+        rendered = self._render_execution_result(
+            original_user_request=prompt,
+            candidate=candidate,
+            inputs=inputs,
+            execution_payload={
+                "status": "completed" if tool_result.success else "failed",
+                "run_id": report.get("run_id") or f"{run_id}_first_level",
+                "skill_execution_report_path": report.get("result_path", ""),
+            },
+            execution_summary=execution_summary,
+        )
+        provider_failure = (
+            {"error_code": item, "message": rendered.user_facing_answer}
+            if any(
+                item
+                in {
+                    "mock_provider_rejected",
+                    "provider_error",
+                    "provider_empty_result",
+                    "mock data",
+                }
+                for item in (rendered.limitations or [])
+            )
+            else {}
+        )
+        metadata = {
+            "status": "completed" if tool_result.success and not provider_failure else "failed",
+            "skill_id": skill_id,
+            "inputs": inputs,
+            "policy_evidence": execution_policy_evidence or policy_evidence,
+            "tool_result_status": getattr(tool_result, "status", ""),
+            "report": report,
+            "summary": execution_summary,
+            "rendered_execution": rendered.model_dump(mode="json"),
+            "provider_failure": provider_failure,
+        }
+        if not tool_result.success:
+            return False, getattr(tool_result, "error_summary", None) or "First-level Skill execution failed.", metadata
+        if provider_failure:
+            return False, rendered.user_facing_answer, metadata
+        return True, rendered.user_facing_answer, metadata
+
+    @staticmethod
+    def _first_level_execution_summary(report: dict[str, Any], tool_result: Any) -> dict[str, Any]:
+        steps = report.get("steps") if isinstance(report, dict) else []
+        if not isinstance(steps, list):
+            steps = []
+        return {
+            "success": bool(getattr(tool_result, "success", False)),
+            "summary": report.get("summary", "") if isinstance(report, dict) else "",
+            "first_level_results": [{"steps": steps}],
+        }
 
     async def _continue_first_level_acquisition(
         self,
@@ -2651,6 +3065,7 @@ class ChatAgentRuntime:
                     "pending_state": "remote_confirmation",
                     "confirmation_required": True,
                     "no_execution_until_confirmed": True,
+                    "policy_evidence": metadata.get("policy_evidence") or {},
                 },
                 requires_input=True,
             )
@@ -2688,12 +3103,49 @@ class ChatAgentRuntime:
                     "pending_state": "dependency_confirmation",
                     "confirmation_required": True,
                     "no_execution_until_confirmed": True,
+                    "policy_evidence": metadata.get("policy_evidence") or {},
                 },
                 requires_input=True,
             )
 
         self._clear_pending_state(session_id)
         success = status != SkillAcquisitionStatus.FAILED
+        if success:
+            execution_ok, execution_content, execution_metadata = (
+                await self._execute_acquired_first_level_skill(
+                    prompt=prompt,
+                    run_id=run_id,
+                    acquisition_payload=payload,
+                    policy_evidence=metadata.get("policy_evidence") or {},
+                )
+            )
+            self._record_assistant_message(
+                session_id,
+                content=execution_content,
+                status="completed" if execution_ok else "failed",
+                step_count=1,
+                agent_name="P2-6B-first-level",
+            )
+            self._mark_session_active(
+                session_id, agent_name="P2-6B-first-level", step_count=1
+            )
+            return self._chat_return(
+                execution_content,
+                "success" if execution_ok else "failed",
+                session_id,
+                run_id,
+                {
+                    **metadata,
+                    "route_type": "first_level_route",
+                    "acquisition": payload,
+                    "execution": execution_metadata,
+                    "policy_evidence": execution_metadata.get("policy_evidence")
+                    or metadata.get("policy_evidence")
+                    or {},
+                    "rendered_execution": execution_metadata.get("rendered_execution", {}),
+                    "provider_failure": execution_metadata.get("provider_failure", {}),
+                },
+            )
         content = (
             f"已获取一级能力：{payload.get('skill_id', '')}，状态：{status.value}。"
             if success
@@ -2714,7 +3166,12 @@ class ChatAgentRuntime:
             "success" if success else "failed",
             session_id,
             run_id,
-            {"acquisition": payload},
+            {
+                **metadata,
+                "route_type": "first_level_route",
+                "acquisition": payload,
+                "policy_evidence": metadata.get("policy_evidence") or {},
+            },
         )
 
     @staticmethod
@@ -3215,6 +3672,10 @@ class ChatAgentRuntime:
                 "confirm_execution",
                 "reject_or_cancel",
             ],
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value: [
+                "provide_missing_input",
+                "reject_or_cancel",
+            ],
             NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value: [
                 "save",
                 "end_without_save",
@@ -3548,13 +4009,6 @@ class ChatAgentRuntime:
                 "provider": provider or provider_from_refs or "unknown",
             }
         return {}
-
-    @staticmethod
-    def _is_weather_data_request(text: str) -> bool:
-        value = (text or "").lower()
-        if any(term in value for term in ["能力", "skill", "复用"]):
-            return False
-        return any(term in value for term in ["天气", "气温", "降雨", "weather", "forecast"])
 
     @staticmethod
     def _has_multiple_first_level_results(execution_summary: dict[str, Any]) -> bool:
@@ -4056,6 +4510,7 @@ class ChatAgentRuntime:
             if route_result.classification
             else {}
         )
+        policy_evidence = ChatAgentRuntime._route_policy_evidence(route_result)
         return {
             "steps": 1,
             "agent": "P2-6B-router",
@@ -4065,6 +4520,47 @@ class ChatAgentRuntime:
             "classifier_source": classification.get("classifier_source"),
             "fallback_reason": classification.get("fallback_reason", ""),
             "classification": classification,
+            "policy_evidence": policy_evidence,
+        }
+
+    @staticmethod
+    def _route_policy_evidence(route_result: Any) -> dict[str, Any]:
+        classification = (
+            route_result.classification.model_dump(mode="json")
+            if getattr(route_result, "classification", None)
+            else {}
+        )
+        source = classification.get("classifier_source") or getattr(route_result, "classifier_source", "")
+        fallback_reason = classification.get("fallback_reason") or getattr(
+            route_result, "fallback_reason", ""
+        )
+        confidence = classification.get("confidence") or getattr(route_result, "confidence", 0.0)
+        return {
+            "policy_source": source or "fallback",
+            "confidence": confidence or 0.0,
+            "normalized_inputs": {
+                "route_type": getattr(getattr(route_result, "route_type", ""), "value", "")
+                or str(getattr(route_result, "route_type", "") or ""),
+                "first_level_query": getattr(route_result, "first_level_query", "") or "",
+            },
+            "fallback_reason": fallback_reason or "",
+            "safety_blocks": [],
+            "next_action": getattr(getattr(route_result, "next_action", ""), "value", "")
+            or str(getattr(route_result, "next_action", "") or ""),
+        }
+
+    def _chat_only_policy_evidence(self, session_id: str) -> dict[str, Any]:
+        metadata = self._store.get_chat_session_metadata(session_id)
+        evidence = metadata.get("chat_policy_evidence")
+        if isinstance(evidence, dict) and evidence:
+            return evidence
+        return {
+            "policy_source": "deterministic_guardrail",
+            "confidence": 0.0,
+            "normalized_inputs": {"route_type": "chat_only"},
+            "fallback_reason": "chat_only_agent_path",
+            "safety_blocks": [],
+            "next_action": "chat",
         }
 
     @staticmethod
