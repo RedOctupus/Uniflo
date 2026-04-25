@@ -45,7 +45,7 @@
 | P2-6A | 自然语言主交互路由 + 本地二级 skill 检索 + 未命中回退 P2-5 | `P2-Core Interaction` | 用户只描述需求；系统判断是否需要 skill，先查本地二级 skill，未命中跳过 Market 并回退 P2-5 | `已完成` | 已形成 main interaction router、metadata search、候选解释和 pending confirmation gate；参数补全/确认执行留给 P2-6B |
 | P2-6B | LLM/检索辅助分类 + 参数补全、确认、执行体验 | `P2-Core Interaction` | 用户通过自然语言/少量确认动作完成分类、候选确认、补参数、确认执行、修改或取消 | `已完成` | 执行后保存和不满意调整已由 P2-6C 补齐 |
 | P2-6C | 执行后保存 / 不满意后调整二级 skill | `P2-Core Interaction` | 执行后询问保存；用户不满意时可调整二级 skill 并重新验证 | `已完成` | 复杂版本管理、diff UI、自动学习不在本切片 |
-| P2-6D | 自然语言参数抽取 / Dialog Intent / 真实 Provider / 结果渲染收尾 | `P2-Core Interaction` | 用户不需要 `query:`，确认语不污染参数；候选和结果标注真实 provider、mock 风险和可读摘要 | `已完成` | 正式 first-level renderer skill、memory、触发执行和 Market 不在本切片 |
+| P2-6D | 自然语言参数抽取 / Dialog Intent / 真实 Provider / 结果渲染收尾 | `P2-Core Interaction` | 用户不需要 `query:`，确认语不污染参数；候选和结果标注真实 provider、mock 风险和可读摘要 | `已完成` | Closeout 已确认正式 first-level renderer skill、完整 LLM dialog policy、Market/provider governance 后置且不阻塞 P2-7；memory、触发执行和 Market 不在本切片 |
 | P2-7 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时或按最小条件触发执行 | `未开始` | 缺 trigger contract、运行历史、启停删除控制 |
 | P3 | Memory Baseline / Routing | `P3-Intelligence` | 对话内摘要、全局跨对话历史、记忆抽取/检索/注入和路由 | `未开始` | 依赖 P2 本地对象稳定，不作为 P2-6A 检索前置 |
 | P3 | Recommendation / Learning | `P3-Intelligence` | 推荐、反馈、排序调整、质量趋势 | `未开始` | 缺评估、治理和用户可控边界 |

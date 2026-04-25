@@ -23,3 +23,20 @@ Follow-up governance work:
 creation now defaults to Open-Meteo rather than mock, and mock/demo candidates are
 visible and deprioritized. This does not solve remote provider package quality;
 remote failures must still remain structured failures.
+
+## P2-6D Closeout Deferral
+
+Open-Meteo in `P2-6D` is a local-factory-created first-level skill that uses a
+real provider. It satisfies P2 main-loop real validation and must not be treated
+as mock data.
+
+It is not yet a Market-governed capability:
+
+- no Market publication workflow
+- no remote installation governance for this local factory artifact
+- no identity or permission model
+- no version governance or distribution policy
+
+This remains deferred to P4 identity / Market / governance work. It does not
+block `P2-7`, because trigger execution only requires local or personal-space
+saved second-level skills and can use the existing local real-provider skill.

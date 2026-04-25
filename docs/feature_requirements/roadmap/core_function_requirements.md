@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，以及执行后保存/调整闭环；后续优先做触发执行。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，以及 P2-6D 自然语言真实可用性收尾。P2-6D closeout 已将 renderer 产品化、完整 dialog policy、Market/provider governance 后置且判定不阻塞 P2-7；后续优先做触发执行。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -60,7 +60,7 @@ P1 不包含：
 | Skill Supply | `P2` 已完成基础 | 一级 skill creation / acquisition / remote verification 已形成可复用供给链。 |
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
-| Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备；触发执行是下一阶段核心能力。 |
+| Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备。P2-6D closeout 剩余风险已落入 follow-up，触发执行是下一阶段核心能力。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
 

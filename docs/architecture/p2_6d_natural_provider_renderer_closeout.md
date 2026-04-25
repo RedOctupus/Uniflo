@@ -38,3 +38,67 @@ This slice implements an orchestration-level renderer. It is intentionally not t
 ## Validation Boundary
 
 Automated validation covers natural-language query extraction, dialog intent fallback, provider policy, candidate presentation, renderer output, P2-6B/P2-6C regressions, and personal-space save/adjustment continuity. Real `/api/chat` validation must use real LLM/network/provider when available; blocker details must be recorded instead of substituting mock success.
+
+## Remaining Risks And Deferral Decision
+
+The following risks remain after `P2-6D`, but they do not block entry into
+`P2-7` because `P2-7` can trigger already saved local/personal-space
+second-level skills through the existing execution path.
+
+### Orchestration Renderer Is Not A Formal First-level Skill
+
+Current impact:
+
+- Users already receive readable execution results in `/api/chat`.
+- The renderer is still an orchestration-layer helper, not a first-level skill.
+- Renderer execution is therefore not audited, reused, published, or listed in
+  `used_skills` / audit relations as a normal skill invocation.
+
+Deferral decision:
+
+- Do not implement the formal renderer skill in `P2-6D` closeout.
+- Keep the dedicated follow-up in
+  `followups/second_level_skill_result_renderer_followup.md`.
+- Implement the formal first-level renderer skill in a separate slice,
+  recommended during P2 closeout or before P3 memory/dialog enhancement.
+- This does not block `P2-7`: trigger execution can call saved second-level
+  skills and reuse the current orchestration renderer for user-facing output.
+
+### Dialog Intent Is Not A Complete LLM Dialog Policy
+
+Current impact:
+
+- `P2-6D` has schema-backed `DialogIntentDecision` output and deterministic
+  fallback.
+- High-risk actions such as execution, save, remote install, and dependency
+  install still require explicit state-appropriate intent.
+- Complex natural-language replies, multi-intent replies, questions, and
+  nuanced modification requests can still exceed the current policy.
+
+Deferral decision:
+
+- Do not implement a complete LLM dialog policy in `P2-6D` closeout.
+- Track the full policy as a follow-up. Clear production misclassifications can
+  still be handled as focused `P2-6D` bugfixes.
+- Implement the broader policy in a later slice, recommended around P3
+  memory/dialog enhancement.
+- This does not block `P2-7`: trigger creation and trigger control can keep
+  explicit confirmation gates and safe defaults.
+
+### Open-Meteo Provider Is Local Factory, Not Market-governed
+
+Current impact:
+
+- The weather skill used for real validation is local-factory-created and uses
+  the real Open-Meteo provider.
+- It satisfies the P2 main-loop real-provider validation and is not mock data.
+- It does not yet have Market publication, remote installation governance,
+  identity, permissions, or version governance.
+
+Deferral decision:
+
+- Do not solve Market/identity/provider governance in `P2-6D` closeout.
+- Keep this under the remote provider governance follow-up and the P4
+  identity/Market/governance track.
+- This does not block `P2-7`: trigger execution only needs local or
+  personal-space saved second-level skills, not Market distribution.

@@ -147,5 +147,11 @@ This follow-up is not:
 - Triggering evidence: `P2-3` real validation produced auditable execution
   evidence, but the final user-facing conclusion was not a canonical
   second-level output.
+- Deferral decision: do not implement the formal renderer skill in `P2-6D`
+  closeout; keep it as a separate slice, recommended during P2 closeout or
+  before P3 memory/dialog enhancement.
+- P2-7 impact: not blocking. P2-7 can trigger saved second-level skills and use
+  the current orchestration renderer for user-facing output while this formal
+  first-level skill remains deferred.
 - Recommended priority: before promoting second-level skills as fully
   productized user-facing reusable assets.

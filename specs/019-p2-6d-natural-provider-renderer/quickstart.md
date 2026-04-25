@@ -82,3 +82,23 @@ Real validation bugs found and fixed before final validation:
 - Candidate provider inference initially flagged a real Open-Meteo candidate as mock because nested presentation metadata was included in risk scanning.
 - Open-Meteo geocoding initially failed for natural query text containing date words; connector extraction now recognizes known Chinese city names before geocoding.
 - Weather renderer initially selected the first returned record for a `明天` query; renderer now selects the relative-day record when available.
+
+## Closeout Note
+
+`P2-6D` real validation passed for non-streaming `/api/chat`, streaming
+`/api/chat`, post-execution save, adjustment, first-level weather route, and
+mock policy checks.
+
+Three known risks are intentionally deferred and do not block entry into
+`P2-7`:
+
+1. The execution renderer is still an orchestration helper, not a formal
+   first-level renderer skill. P2-7 can trigger saved second-level skills and
+   reuse the current renderer output while the formal skill remains a separate
+   follow-up.
+2. Dialog intent is schema-backed with deterministic fallback, but it is not a
+   complete LLM dialog policy. P2-7 can keep explicit confirmation gates and
+   safe defaults for trigger creation and trigger control.
+3. Open-Meteo weather is a local-factory real provider, not Market-governed.
+   P2-7 only needs local or personal-space saved second-level skills; Market,
+   identity, permission, and provider governance remain P4 work.
