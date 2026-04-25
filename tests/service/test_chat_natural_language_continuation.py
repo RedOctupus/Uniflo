@@ -430,6 +430,27 @@ def test_natural_parameter_extraction_supports_travel_aliases(tmp_path):
     assert extraction.values["destination"] == "杭州"
 
 
+def test_parameter_extraction_maps_natural_travelers_to_info_key(tmp_path):
+    runtime = _runtime(tmp_path)
+    pending = {
+        "original_user_input": "我下周末想去天津玩两天，带一个孩子，帮我安排一下吃住玩和天气注意事项。",
+        "candidate": {"required_inputs": ["query", "travelers_info", "destination_info", "trip_dates_info"]},
+    }
+
+    extraction = asyncio.run(
+        runtime._extract_parameters(
+            pending=pending,
+            current_reply="可以，按这个方案继续",
+            required=["query", "travelers_info", "destination_info", "trip_dates_info"],
+        )
+    )
+
+    assert extraction.values["travelers_info"] == "一个孩子"
+    assert extraction.values["destination_info"] == "天津"
+    assert extraction.values["trip_dates_info"] == "下周末"
+    assert "可以，按这个方案继续" not in extraction.values["query"]
+
+
 def test_auto_compose_input_mismatch_enters_input_completion(tmp_path, monkeypatch):
     definition = _definition("sls_trip_auto")
     definition.input_contract = SecondLevelInputContract(

@@ -208,6 +208,54 @@ def test_skill_input_normalizer_uses_llm_for_tool_args(monkeypatch):
     asyncio.run(_run_skill_input_normalizer_uses_llm_for_tool_args(monkeypatch))
 
 
+async def _run_skill_input_normalizer_merges_constraints_into_provider_config(monkeypatch):
+    class FakeLLM:
+        async def ask(self, *args, **kwargs):
+            return json.dumps(
+                {
+                    "args": {
+                        "platform": "weather",
+                        "category": "forecast",
+                        "query": "查一下天津明天天气",
+                        "adapter_name": "open_meteo",
+                        "constraints": {"location": "Tianjin", "date_range": "明天"},
+                    },
+                    "confidence": 0.92,
+                    "changed_fields": ["constraints.location"],
+                    "reason": "normalized location into provider-consumable constraints",
+                }
+            )
+
+    fake_config = SimpleNamespace(
+        model="fake-model",
+        base_url="http://127.0.0.1:9999/v1",
+        api_key="",
+        api_type="openai",
+    )
+    monkeypatch.setitem(config.llm, "default", fake_config)
+    monkeypatch.setattr("modules.orchestration.runtime.llm_impl.LLM", lambda: FakeLLM())
+
+    normalized = await normalize_tool_args_with_llm(
+        tool_name="data_ingest_fetch",
+        args={
+            "platform": "weather",
+            "category": "forecast",
+            "query": "查一下天津明天天气",
+            "adapter_name": "open_meteo",
+            "adapter_config": {},
+        },
+        user_inputs={"query": "查一下天津明天天气"},
+    )
+
+    assert normalized["adapter_config"]["location"] == "Tianjin"
+    assert normalized["adapter_config"]["date_range"] == "明天"
+    assert normalized["constraints"]["location"] == "Tianjin"
+
+
+def test_skill_input_normalizer_merges_constraints_into_provider_config(monkeypatch):
+    asyncio.run(_run_skill_input_normalizer_merges_constraints_into_provider_config(monkeypatch))
+
+
 def test_weather_location_extraction_is_not_tianjin_hardcoded():
     assert _extract_weather_location("查一下泸州明天天气") == "泸州"
     assert _extract_weather_location("帮我看看大理周末天气") == "大理"

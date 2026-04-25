@@ -2818,7 +2818,17 @@ class ChatAgentRuntime:
     @staticmethod
     def _normalized_value_for_key(values: dict[str, Any], key: str) -> Any:
         lowered_key = key.lower()
-        if lowered_key in {"trip_dates", "travel_dates", "date_range", "dates"}:
+        if lowered_key in {
+            "trip_dates",
+            "travel_dates",
+            "date_range",
+            "dates",
+            "trip_date",
+            "travel_date",
+            "date_info",
+            "travel_date_info",
+            "trip_dates_info",
+        }:
             return (
                 values.get(key)
                 or values.get("date_range")
@@ -2826,14 +2836,40 @@ class ChatAgentRuntime:
                 or values.get("travel_dates")
                 or values.get("dates")
             )
-        if lowered_key in {"travelers", "people", "party"}:
+        if lowered_key in {
+            "travelers",
+            "travellers",
+            "traveler",
+            "traveller",
+            "people",
+            "party",
+            "travelers_info",
+            "travellers_info",
+            "traveler_info",
+            "traveller_info",
+            "people_info",
+            "party_info",
+        }:
             return (
                 values.get(key)
                 or values.get("travelers")
+                or values.get("travellers")
+                or values.get("traveler")
+                or values.get("traveller")
                 or values.get("people")
                 or values.get("party")
             )
-        if lowered_key in {"city", "destination", "location", "place"}:
+        if lowered_key in {
+            "city",
+            "destination",
+            "location",
+            "place",
+            "target_city",
+            "destination_city",
+            "travel_destination",
+            "destination_info",
+            "location_info",
+        }:
             return (
                 values.get(key)
                 or values.get("city")
@@ -2850,7 +2886,17 @@ class ChatAgentRuntime:
         if value:
             return str(value)
         lowered_key = key.lower()
-        if lowered_key in {"trip_dates", "travel_dates", "date_range", "dates"}:
+        if lowered_key in {
+            "trip_dates",
+            "travel_dates",
+            "date_range",
+            "dates",
+            "trip_date",
+            "travel_date",
+            "date_info",
+            "travel_date_info",
+            "trip_dates_info",
+        }:
             date_match = re.search(
                 r"(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s*(?:到|至|-|~)\s*20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})?)",
                 text,
@@ -2865,10 +2911,37 @@ class ChatAgentRuntime:
                 return "两天"
             if "明天" in text:
                 return "明天"
-        if lowered_key in {"city", "destination", "location"}:
-            for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
+        if lowered_key in {
+            "city",
+            "destination",
+            "location",
+            "place",
+            "target_city",
+            "destination_city",
+            "travel_destination",
+            "destination_info",
+            "location_info",
+        }:
+            for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州", "天津"]:
                 if city in text:
                     return city
+        if lowered_key in {
+            "travelers",
+            "travellers",
+            "traveler",
+            "traveller",
+            "people",
+            "party",
+            "travelers_info",
+            "travellers_info",
+            "traveler_info",
+            "traveller_info",
+            "people_info",
+            "party_info",
+        }:
+            normalized_value = ChatAgentRuntime._normalized_value_for_key(normalized, "travelers")
+            if normalized_value:
+                return str(normalized_value)
         return ""
 
     @staticmethod

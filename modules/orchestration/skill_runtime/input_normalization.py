@@ -136,6 +136,18 @@ def _merge_args(original: dict[str, Any], normalized: dict[str, Any]) -> dict[st
             merged[key] = {**merged[key], **value}
         else:
             merged[key] = value
+    if str(merged.get("adapter_name") or "").strip().lower() != "mock":
+        adapter_config = dict(merged.get("adapter_config") or {})
+        constraints = merged.get("constraints")
+        if isinstance(constraints, dict):
+            for key in ("city", "location", "destination", "to_city", "from_city", "date_range", "travelers"):
+                if constraints.get(key) not in (None, "") and adapter_config.get(key) in (None, ""):
+                    adapter_config[key] = constraints[key]
+        for key in ("city", "location", "destination", "to_city", "from_city", "date_range", "travelers"):
+            if merged.get(key) not in (None, "") and adapter_config.get(key) in (None, ""):
+                adapter_config[key] = merged[key]
+        if adapter_config:
+            merged["adapter_config"] = adapter_config
     return merged
 
 

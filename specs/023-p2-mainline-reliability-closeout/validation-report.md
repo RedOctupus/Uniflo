@@ -58,6 +58,26 @@ Real validation with `.env` and real network:
 - LLM-normalized args included `adapter_config.location = "Tianjin"` while preserving the original query.
 - Open-Meteo returned `total=3`, first record location `天津市, 中国`, provider `open-meteo`, errors `[]`.
 
+## Independent Closeout Recheck
+
+After the initial P2-9 commit, an independent real `/api/chat` recheck found two P2-9 reliability gaps:
+
+- Auto-composed candidates may ask for `travelers_info` / `destination_info` / `trip_dates_info`; the parameter extractor only mapped natural input into `travelers` / `destination` / `trip_dates`, so a normal user reply such as `带一个孩子` could stay stuck in `input_completion`.
+- The direct `first_level_route` weather shortcut called `fetch` after normalization but did not merge normalized `constraints` into provider `adapter_config`; this made it less reliable than the runtime `data_ingest_fetch` tool path.
+
+Both gaps were fixed in the same P2-9 closeout:
+
+- Natural parameter extraction now treats `*_info` aliases as the same semantic input families for dates, destinations, and travelers.
+- Generic input normalization now merges non-mock provider constraints such as `location`, `date_range`, and `travelers` into `adapter_config`, so direct skill execution and runtime tool execution consume normalized provider-facing arguments consistently.
+
+Post-fix real validation:
+
+- `查一下天津明天天气` returned `status=success`, `route_type=first_level_route`, provider `open-meteo`, `total=3`, and rendered `天津市, 中国 2026-04-26 天气`.
+- The clean Tianjin family travel flow reached candidate confirmation, parameter confirmation, execution, post-execution review, save, trigger confirmation, trigger creation, and manual fire.
+- Saved asset `psa_9612d0a79970` inherited `city/destination/location=天津`, `trip_dates/date_range=下周末`, and `travelers=一个孩子`.
+- Trigger `trg_ef791958874b` inherited the same inputs; manual fire returned `status=success`, run `run_9ccc6ecd27f145dd9a471bb231e9b89d`, Open-Meteo weather records, and `skills/default/meituan-travel` output.
+- Validation-generated asset, trigger, and second-level skill directories were cleaned after recheck.
+
 ## Mock And Cleanup
 
 No mock provider was accepted as a real success during validation. Earlier failed validation attempts created temporary second-level skills and personal-space runtime objects; exact generated IDs were deleted before the final clean validation pass. After validation, the final generated skill directory `skills/second_level/sls_23f9338d90c9`, asset `psa_7b7253a6e81f`, and trigger `trg_109c8faebad6` were deleted. No validation mock skill, `.env`, log, or runtime artifact is intended for commit.
