@@ -40,6 +40,20 @@
 
 它的目标是证明 framework 可用，不是提供“任意需求驱动自动 skill 生成”。
 
+## Mock Skill Cleanup And Real Validation Policy
+
+`adapter_name=mock` 只允许作为开发期受控样例或临时调试手段使用。
+
+真实场景验证不得生成新的 mock skill，也不得把 mock skill 的执行结果当作真实 provider 验证成功。真实验证应优先使用真实可用的 skill / provider，例如 weather 场景应优先使用 `open_meteo` 或已验证的远程真实 skill。
+
+开发调试如果临时生成了 mock skill，调试完成后必须清理：
+
+- 删除 `skills/user/` 下临时生成的 mock 一级 skill bundle。
+- 删除 `skills/second_level/` 下引用这些 mock 一级 skill 的临时二级 skill definition。
+- 清理 personal space 中指向这些临时二级 skill 的资产记录。
+
+候选展示和验收记录必须明确标注数据源是 `mock`、真实 provider、remote skill 还是 personal space asset。后续主链路真实可用性收尾应降低 mock/demo skill 的候选优先级，除非用户明确要求使用 mock/demo 数据。
+
 本切片明确不包含：
 
 - 本地检索 -> 远程检索/安装 -> 创建 fallback 闭环
