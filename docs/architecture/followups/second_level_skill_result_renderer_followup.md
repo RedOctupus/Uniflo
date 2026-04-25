@@ -140,9 +140,12 @@ This follow-up is not:
 
 ## Current Status
 
-- Functional status: documented follow-up only.
+- Functional status: partially mitigated by `P2-6D` orchestration-level
+  renderer for `/api/chat`.
+- Remaining gap: the renderer is still not a formal first-level skill and is
+  not recorded as a normal used skill in second-level execution evidence.
 - Triggering evidence: `P2-3` real validation produced auditable execution
   evidence, but the final user-facing conclusion was not a canonical
   second-level output.
-- Recommended priority: before promoting second-level skills as user-facing
-  reusable assets.
+- Recommended priority: before promoting second-level skills as fully
+  productized user-facing reusable assets.

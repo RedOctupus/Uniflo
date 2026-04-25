@@ -428,6 +428,9 @@ def _extract_weather_location(query: str) -> str:
     text = (query or "").strip()
     if not text:
         return "Shanghai"
+    for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
+        if city in text:
+            return city
 
     direct_city = re.search(
         r"(?:帮我)?(?:查|查询|看看|问问)?\s*([\u4e00-\u9fff]{2,10})(?:市)?"

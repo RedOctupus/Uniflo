@@ -21,10 +21,16 @@ from modules.skill_lifecycle.public_api import (
 )
 from modules.personal_space.public_api import save_second_level_skill_asset
 from shared.schemas.natural_language_routing import (
+    CandidatePresentationSummary,
+    DialogIntentDecision,
+    DialogIntentType,
     NaturalLanguagePendingState,
     NaturalLanguagePendingStateType,
+    NaturalLanguageClassifierSource,
     NaturalLanguageRouteResult,
     NaturalLanguageRouteType,
+    ParameterExtractionDecision,
+    RenderedExecutionResult,
 )
 from shared.schemas.runtime_messages import AgentState, Message
 from shared.schemas.skill_acquisition import (
@@ -60,6 +66,9 @@ class ChatAgentRuntime:
         self._store = store
         self._run_engine = run_engine
         self._agent_factory = agent_factory or UniFlo.create
+        self._dialog_intent_classifier: Optional[
+            Callable[[str, dict[str, Any]], DialogIntentDecision | dict[str, Any]]
+        ] = None
 
     @property
     def agent(self) -> Optional[UniFlo]:
@@ -512,13 +521,19 @@ class ChatAgentRuntime:
         if route_result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE:
             if route_result.candidates:
                 candidate = route_result.candidates[0]
+                candidate_payload = candidate.model_dump(mode="json")
+                presentation = self._candidate_presentation(candidate_payload)
+                candidate_payload["presentation"] = presentation.model_dump(mode="json")
                 pending = NaturalLanguagePendingState(
                     state_type=NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION,
                     original_user_input=prompt,
                     route_result=route_result.model_dump(mode="json"),
-                    candidate=candidate.model_dump(mode="json"),
+                    candidate=candidate_payload,
                     missing_inputs=list(candidate.required_inputs),
-                    metadata=metadata,
+                    metadata={
+                        **metadata,
+                        "candidate_presentation": presentation.model_dump(mode="json"),
+                    },
                 )
                 self._save_pending_state(session_id, pending)
                 content = self._candidate_prompt(route_result)
@@ -541,7 +556,11 @@ class ChatAgentRuntime:
                     "waiting_input",
                     session_id,
                     run_id,
-                    {**metadata, "pending_state": "candidate_confirmation"},
+                    {
+                        **metadata,
+                        "pending_state": "candidate_confirmation",
+                        "candidate_presentation": presentation.model_dump(mode="json"),
+                    },
                     requires_input=True,
                 )
             return await self._ask_for_clarification(
@@ -633,8 +652,9 @@ class ChatAgentRuntime:
             status="completed",
         )
         state_type = pending.get("state_type")
+        intent = self._classify_dialog_intent(prompt, pending)
         if state_type == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value:
-            if self._is_rejection(prompt):
+            if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
                 self._clear_pending_state(session_id)
                 content = "已取消这个候选。你可以重新描述需求，我会重新判断。"
                 self._record_assistant_message(
@@ -649,9 +669,12 @@ class ChatAgentRuntime:
                     "success",
                     session_id,
                     run_id,
-                    {"pending_state": "cancelled"},
+                    {
+                        "pending_state": "cancelled",
+                        "dialog_intent": intent.model_dump(mode="json"),
+                    },
                 )
-            if not self._is_confirmation(prompt):
+            if intent.intent != DialogIntentType.CONFIRM_CANDIDATE or not intent.safe_to_advance:
                 content = "请确认是否使用这个候选，或者告诉我取消。"
                 self._record_assistant_message(
                     session_id,
@@ -665,20 +688,23 @@ class ChatAgentRuntime:
                     "waiting_input",
                     session_id,
                     run_id,
-                    {"pending_state": state_type},
+                    {
+                        "pending_state": state_type,
+                        "dialog_intent": intent.model_dump(mode="json"),
+                    },
                     requires_input=True,
                 )
             return await self._collect_or_confirm_parameters(
-                prompt, session_id, run_id, pending
+                prompt, session_id, run_id, pending, dialog_intent=intent
             )
 
         if state_type == NaturalLanguagePendingStateType.INPUT_COMPLETION.value:
             return await self._collect_or_confirm_parameters(
-                prompt, session_id, run_id, pending
+                prompt, session_id, run_id, pending, dialog_intent=intent
             )
 
         if state_type == NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value:
-            if self._is_rejection(prompt):
+            if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
                 next_pending = dict(pending)
                 next_pending["state_type"] = NaturalLanguagePendingStateType.INPUT_COMPLETION.value
                 self._save_pending_state(session_id, next_pending)
@@ -695,10 +721,13 @@ class ChatAgentRuntime:
                     "waiting_input",
                     session_id,
                     run_id,
-                    {"pending_state": "input_completion"},
+                    {
+                        "pending_state": "input_completion",
+                        "dialog_intent": intent.model_dump(mode="json"),
+                    },
                     requires_input=True,
                 )
-            if not self._is_confirmation(prompt):
+            if intent.intent != DialogIntentType.CONFIRM_EXECUTION or not intent.safe_to_advance:
                 content = "请确认是否按这些参数执行，或说明要修改什么。"
                 self._record_assistant_message(
                     session_id,
@@ -712,10 +741,15 @@ class ChatAgentRuntime:
                     "waiting_input",
                     session_id,
                     run_id,
-                    {"pending_state": state_type},
+                    {
+                        "pending_state": state_type,
+                        "dialog_intent": intent.model_dump(mode="json"),
+                    },
                     requires_input=True,
                 )
-            return await self._execute_pending_second_level(session_id, run_id, pending)
+            return await self._execute_pending_second_level(
+                session_id, run_id, pending, dialog_intent=intent
+            )
 
         if state_type in {
             NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value,
@@ -743,7 +777,7 @@ class ChatAgentRuntime:
 
         if state_type == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value:
             return await self._handle_post_execution_review(
-                prompt, session_id, run_id, pending
+                prompt, session_id, run_id, pending, dialog_intent=intent
             )
 
         self._clear_pending_state(session_id)
@@ -765,12 +799,19 @@ class ChatAgentRuntime:
         session_id: str,
         run_id: str,
         pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
         candidate = pending.get("candidate") or {}
         required = list(candidate.get("required_inputs") or pending.get("missing_inputs") or ["query"])
         values = dict(pending.get("collected_inputs") or {})
-        source_text = " ".join([pending.get("original_user_input", ""), prompt])
-        values.update(self._extract_inputs(source_text, required))
+        extraction = self._extract_parameters(
+            pending=pending,
+            current_reply=prompt,
+            required=required,
+            dialog_intent=dialog_intent,
+        )
+        values.update(extraction.values)
         missing = [key for key in required if not values.get(key)]
         if missing:
             next_pending = dict(pending)
@@ -779,6 +820,13 @@ class ChatAgentRuntime:
                     "state_type": NaturalLanguagePendingStateType.INPUT_COMPLETION.value,
                     "collected_inputs": values,
                     "missing_inputs": missing,
+                    "metadata": {
+                        **(pending.get("metadata") or {}),
+                        "parameter_extraction": extraction.model_dump(mode="json"),
+                        "dialog_intent": dialog_intent.model_dump(mode="json")
+                        if dialog_intent
+                        else {},
+                    },
                 }
             )
             self._save_pending_state(session_id, next_pending)
@@ -795,7 +843,14 @@ class ChatAgentRuntime:
                 "waiting_input",
                 session_id,
                 run_id,
-                {"pending_state": "input_completion", "missing_inputs": missing},
+                {
+                    "pending_state": "input_completion",
+                    "missing_inputs": missing,
+                    "parameter_extraction": extraction.model_dump(mode="json"),
+                    "dialog_intent": dialog_intent.model_dump(mode="json")
+                    if dialog_intent
+                    else {},
+                },
                 requires_input=True,
             )
         next_pending = dict(pending)
@@ -804,6 +859,13 @@ class ChatAgentRuntime:
                 "state_type": NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value,
                 "collected_inputs": values,
                 "missing_inputs": [],
+                "metadata": {
+                    **(pending.get("metadata") or {}),
+                    "parameter_extraction": extraction.model_dump(mode="json"),
+                    "dialog_intent": dialog_intent.model_dump(mode="json")
+                    if dialog_intent
+                    else {},
+                },
             }
         )
         self._save_pending_state(session_id, next_pending)
@@ -820,12 +882,24 @@ class ChatAgentRuntime:
             "waiting_input",
             session_id,
             run_id,
-            {"pending_state": "parameter_confirmation", "inputs": values},
+            {
+                "pending_state": "parameter_confirmation",
+                "inputs": values,
+                "parameter_extraction": extraction.model_dump(mode="json"),
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
+            },
             requires_input=True,
         )
 
     async def _execute_pending_second_level(
-        self, session_id: str, run_id: str, pending: dict[str, Any]
+        self,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
         candidate = pending.get("candidate") or {}
         inputs = pending.get("collected_inputs") or {}
@@ -845,6 +919,13 @@ class ChatAgentRuntime:
             "message": payload.get("message", ""),
             "details": payload.get("details", {}),
         }
+        rendered = self._render_execution_result(
+            original_user_request=pending.get("original_user_input") or "",
+            candidate=candidate,
+            inputs=inputs,
+            execution_payload=payload,
+            execution_summary=execution_summary,
+        )
         review_metadata = {
             **(pending.get("metadata") or {}),
             "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
@@ -854,6 +935,10 @@ class ChatAgentRuntime:
             "execution_run_id": payload.get("run_id"),
             "execution_status": payload.get("status", "completed" if success else "failed"),
             "execution_summary": execution_summary,
+            "rendered_execution": rendered.model_dump(mode="json"),
+            "dialog_intent": dialog_intent.model_dump(mode="json")
+            if dialog_intent
+            else {},
             "execution": payload,
             "auto_composition": candidate.get("auto_composition") or {},
         }
@@ -867,11 +952,7 @@ class ChatAgentRuntime:
             }
         )
         self._save_pending_state(session_id, review_pending)
-        content = (
-            "已执行二级能力，结果摘要："
-            if success
-            else "二级能力执行失败："
-        ) + json.dumps(execution_summary, ensure_ascii=False)
+        content = rendered.user_facing_answer
         content += "\n是否保存这个可复用能力到个人空间？如果不满意，也可以直接说明希望如何调整；如果不需要保存，可以回复“结束”或“不保存”。"
         self._record_assistant_message(
             session_id,
@@ -895,6 +976,10 @@ class ChatAgentRuntime:
             {
                 "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
                 "execution": payload,
+                "rendered_execution": rendered.model_dump(mode="json"),
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
             },
             requires_input=True,
         )
@@ -905,12 +990,15 @@ class ChatAgentRuntime:
         session_id: str,
         run_id: str,
         pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
-        if self._is_adjustment_intent(prompt):
+        intent = dialog_intent or self._classify_dialog_intent(prompt, pending)
+        if intent.intent == DialogIntentType.ADJUSTMENT_REQUEST and intent.safe_to_advance:
             return await self._start_post_execution_adjustment(
-                prompt, session_id, run_id, pending
+                prompt, session_id, run_id, pending, dialog_intent=intent
             )
-        if self._is_end_review_intent(prompt) or self._is_rejection(prompt):
+        if intent.intent == DialogIntentType.END_WITHOUT_SAVE and intent.safe_to_advance:
             self._clear_pending_state(session_id)
             content = "好的，本次执行结果不会保存为个人空间能力。"
             self._record_assistant_message(
@@ -925,10 +1013,15 @@ class ChatAgentRuntime:
                 "success",
                 session_id,
                 run_id,
-                {"pending_state": "post_execution_review_cleared"},
+                {
+                    "pending_state": "post_execution_review_cleared",
+                    "dialog_intent": intent.model_dump(mode="json"),
+                },
             )
-        if self._is_save_intent(prompt):
-            return await self._save_post_execution_asset(session_id, run_id, pending)
+        if intent.intent == DialogIntentType.SAVE and intent.safe_to_advance:
+            return await self._save_post_execution_asset(
+                session_id, run_id, pending, dialog_intent=intent
+            )
 
         content = "请回复“保存”将这个能力加入个人空间，或说明希望如何调整；如果不需要保存，可以回复“结束”。"
         self._record_assistant_message(
@@ -943,12 +1036,20 @@ class ChatAgentRuntime:
             "waiting_input",
             session_id,
             run_id,
-            {"pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value},
+            {
+                "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
+                "dialog_intent": intent.model_dump(mode="json"),
+            },
             requires_input=True,
         )
 
     async def _save_post_execution_asset(
-        self, session_id: str, run_id: str, pending: dict[str, Any]
+        self,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
         candidate = pending.get("candidate") or {}
         metadata = pending.get("metadata") or {}
@@ -978,7 +1079,12 @@ class ChatAgentRuntime:
                 "failed",
                 session_id,
                 run_id,
-                {"save_failure": payload},
+                {
+                    "save_failure": payload,
+                    "dialog_intent": dialog_intent.model_dump(mode="json")
+                    if dialog_intent
+                    else {},
+                },
             )
 
         self._clear_pending_state(session_id)
@@ -1000,7 +1106,13 @@ class ChatAgentRuntime:
             "success",
             session_id,
             run_id,
-            {"personal_asset": asset},
+            {
+                "personal_asset": asset,
+                "rendered_execution": metadata.get("rendered_execution") or {},
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
+            },
         )
 
     async def _start_post_execution_adjustment(
@@ -1009,6 +1121,8 @@ class ChatAgentRuntime:
         session_id: str,
         run_id: str,
         pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
         candidate = pending.get("candidate") or {}
         metadata = pending.get("metadata") or {}
@@ -1088,6 +1202,8 @@ class ChatAgentRuntime:
                 "next_phase": "P2-6B",
             },
         }
+        presentation = self._candidate_presentation(adjusted_candidate)
+        adjusted_candidate["presentation"] = presentation.model_dump(mode="json")
         next_pending = NaturalLanguagePendingState(
             state_type=NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION,
             original_user_input=original,
@@ -1109,13 +1225,20 @@ class ChatAgentRuntime:
                 or candidate.get("second_level_skill_id"),
                 "adjustment_note": prompt.strip(),
                 "adjustment_context": user_need,
+                "candidate_presentation": presentation.model_dump(mode="json"),
+                "rendered_execution": metadata.get("rendered_execution") or {},
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
             },
         )
         self._save_pending_state(session_id, next_pending)
         content = (
             "我已根据你的调整要求生成新的候选能力："
             + (definition.get("name") or adjusted_candidate["candidate_id"])
-            + "。请确认是否使用这个调整后的候选。"
+            + "。"
+            + self._format_candidate_presentation(presentation)
+            + "\n请确认是否使用这个调整后的候选。"
         )
         self._record_assistant_message(
             session_id,
@@ -1132,6 +1255,10 @@ class ChatAgentRuntime:
             {
                 "pending_state": "candidate_confirmation",
                 "adjustment_candidate": adjusted_candidate,
+                "candidate_presentation": presentation.model_dump(mode="json"),
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
             },
             requires_input=True,
         )
@@ -1165,12 +1292,13 @@ class ChatAgentRuntime:
     ) -> dict[str, Any]:
         acquisition_request = dict(pending.get("acquisition_request") or {})
         state_type = pending.get("state_type")
+        intent = self._classify_dialog_intent(prompt, pending)
         if state_type == NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value:
-            if self._is_rejection(prompt):
+            if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
                 acquisition_request["remote_confirmation"] = (
                     SkillAcquisitionRemoteConfirmation.REJECT.value
                 )
-            elif self._is_confirmation(prompt):
+            elif intent.intent == DialogIntentType.CONFIRM_EXECUTION and intent.safe_to_advance:
                 acquisition_request["remote_confirmation"] = (
                     SkillAcquisitionRemoteConfirmation.CONFIRM.value
                 )
@@ -1180,13 +1308,14 @@ class ChatAgentRuntime:
                     run_id,
                     pending,
                     "远程能力安装需要明确确认。请回复确认/取消。",
+                    dialog_intent=intent,
                 )
         else:
-            if self._is_rejection(prompt):
+            if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
                 acquisition_request["dependency_confirmation"] = (
                     SkillAcquisitionDependencyConfirmation.REJECT.value
                 )
-            elif self._is_confirmation(prompt):
+            elif intent.intent == DialogIntentType.CONFIRM_EXECUTION and intent.safe_to_advance:
                 acquisition_request["dependency_confirmation"] = (
                     SkillAcquisitionDependencyConfirmation.CONFIRM.value
                 )
@@ -1196,6 +1325,7 @@ class ChatAgentRuntime:
                     run_id,
                     pending,
                     "依赖安装需要明确确认。请回复确认/取消。",
+                    dialog_intent=intent,
                 )
         result = await acquire_first_level_skill(acquisition_request)
         return await self._finish_acquisition_result(
@@ -1212,6 +1342,8 @@ class ChatAgentRuntime:
         run_id: str,
         pending: dict[str, Any],
         content: str,
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
         state_type = pending.get("state_type") or ""
         self._save_pending_state(session_id, pending)
@@ -1231,6 +1363,9 @@ class ChatAgentRuntime:
                 "pending_state": state_type,
                 "confirmation_required": True,
                 "no_execution_until_confirmed": True,
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
             },
             requires_input=True,
         )
@@ -1357,12 +1492,379 @@ class ChatAgentRuntime:
             values["query"] = text.strip()
         return values
 
+    def _extract_parameters(
+        self,
+        *,
+        pending: dict[str, Any],
+        current_reply: str,
+        required: list[str],
+        dialog_intent: DialogIntentDecision | None = None,
+    ) -> ParameterExtractionDecision:
+        values: dict[str, Any] = {}
+        original = pending.get("original_user_input") or ""
+        reply = (current_reply or "").strip()
+        ignored_reply = bool(
+            dialog_intent
+            and dialog_intent.intent
+            in {
+                DialogIntentType.CONFIRM_CANDIDATE,
+                DialogIntentType.CONFIRM_EXECUTION,
+                DialogIntentType.SAVE,
+                DialogIntentType.END_WITHOUT_SAVE,
+                DialogIntentType.ADJUSTMENT_REQUEST,
+                DialogIntentType.REJECT_OR_CANCEL,
+            }
+        )
+        extraction_texts = [original]
+        if reply and not ignored_reply:
+            extraction_texts.append(reply)
+        for text in extraction_texts:
+            values.update(self._extract_explicit_inputs(text, required))
+
+        if "query" in required and not values.get("query"):
+            query_source = original or ("" if ignored_reply else reply)
+            values["query"] = self._natural_query_from_text(query_source)
+
+        for key in required:
+            if key in {"query"}:
+                continue
+            if values.get(key):
+                continue
+            source_text = " ".join(extraction_texts)
+            explicit = self._extract_explicit_inputs(source_text, [key])
+            if explicit.get(key):
+                values[key] = explicit[key]
+
+        values = {key: value for key, value in values.items() if key in required and value}
+        missing = [key for key in required if not values.get(key)]
+        return ParameterExtractionDecision(
+            values=values,
+            missing_inputs=missing,
+            confidence=0.82 if values else 0.2,
+            reason=(
+                "Extracted required inputs from original request and non-dialog reply."
+                if values
+                else "No required inputs could be extracted."
+            ),
+            source=NaturalLanguageClassifierSource.DETERMINISTIC,
+            ignored_reply_as_dialog_intent=ignored_reply,
+        )
+
+    @staticmethod
+    def _extract_explicit_inputs(text: str, required: list[str]) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        for key in required:
+            pattern = rf"{re.escape(key)}\s*[:=：]\s*([^,，\n]+)"
+            match = re.search(pattern, text or "", flags=re.I)
+            if match:
+                values[key] = match.group(1).strip()
+        return values
+
+    @staticmethod
+    def _natural_query_from_text(text: str) -> str:
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return ""
+        cleaned = re.sub(r"^(请|麻烦|帮我|帮忙|可以|能不能|请帮我)+", "", cleaned)
+        trailing_patterns = [
+            r"(，|,|。)?并且以后.*$",
+            r"(，|,|。)?以后可以.*$",
+            r"(，|,|。)?以后.*复用.*$",
+            r"(，|,|。)?下次.*$",
+            r"(，|,|。)?保存.*$",
+        ]
+        for pattern in trailing_patterns:
+            cleaned = re.sub(pattern, "", cleaned)
+        cleaned = re.sub(r"(查一下|查询|查|看看|看一下|获取|预报)", "", cleaned)
+        cleaned = re.sub(r"(明天|后天|今天|未来\d+天|未来一周|一周)的天气", r"\1天气", cleaned)
+        cleaned = re.sub(r"\s+", "", cleaned)
+        if "天气" in text and "天气" not in cleaned:
+            cleaned += "天气"
+        return cleaned.strip(" ，,。.!！?？") or (text or "").strip()
+
+    def _classify_dialog_intent(
+        self, text: str, pending: dict[str, Any]
+    ) -> DialogIntentDecision:
+        deterministic = self._deterministic_dialog_intent(text, pending)
+        if self._dialog_intent_classifier is None:
+            return deterministic
+        try:
+            raw = self._dialog_intent_classifier(text, pending)
+            decision = (
+                raw
+                if isinstance(raw, DialogIntentDecision)
+                else DialogIntentDecision.model_validate(raw)
+            )
+        except Exception as exc:
+            return deterministic.model_copy(
+                update={
+                    "source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": f"dialog_intent_classifier_failed:{exc}",
+                }
+            )
+        if decision.confidence < 0.45:
+            return deterministic.model_copy(
+                update={
+                    "source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": "dialog_intent_confidence_too_low",
+                }
+            )
+        return decision
+
+    def _deterministic_dialog_intent(
+        self, text: str, pending: dict[str, Any]
+    ) -> DialogIntentDecision:
+        normalized = (text or "").strip().lower()
+        state_type = pending.get("state_type") or ""
+        asks_question = any(term in normalized for term in ["?", "？", "为什么", "风险", "是什么", "说明", "怎么"])
+        reject = self._is_rejection(normalized)
+        confirm = self._is_confirmation(normalized)
+
+        intent = DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS
+        safe = False
+        reason = "Reply is ambiguous or asks a question."
+
+        if reject:
+            intent = DialogIntentType.REJECT_OR_CANCEL
+            safe = True
+            reason = "Reply explicitly rejects or cancels."
+        elif state_type == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value:
+            if confirm and not asks_question:
+                intent = DialogIntentType.CONFIRM_CANDIDATE
+                safe = True
+                reason = "Reply confirms the selected candidate in candidate-confirmation state."
+        elif state_type == NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value:
+            if confirm and not asks_question:
+                intent = DialogIntentType.CONFIRM_EXECUTION
+                safe = True
+                reason = "Reply confirms execution in parameter-confirmation state."
+            elif normalized:
+                intent = DialogIntentType.PROVIDE_MISSING_INPUT
+                reason = "Reply may be a parameter correction."
+        elif state_type == NaturalLanguagePendingStateType.INPUT_COMPLETION.value:
+            if normalized and not asks_question:
+                intent = DialogIntentType.PROVIDE_MISSING_INPUT
+                safe = True
+                reason = "Reply provides missing input."
+        elif state_type in {
+            NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION.value,
+        }:
+            if confirm and not asks_question:
+                intent = DialogIntentType.CONFIRM_EXECUTION
+                safe = True
+                reason = "Reply explicitly confirms a high-risk acquisition continuation."
+        elif state_type == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value:
+            if self._is_adjustment_intent(normalized):
+                intent = DialogIntentType.ADJUSTMENT_REQUEST
+                safe = True
+                reason = "Reply asks to adjust the executed capability."
+            elif self._is_end_review_intent(normalized) or reject:
+                intent = DialogIntentType.END_WITHOUT_SAVE
+                safe = True
+                reason = "Reply explicitly ends review without saving."
+            elif self._is_save_intent(normalized):
+                intent = DialogIntentType.SAVE
+                safe = True
+                reason = "Reply explicitly asks to save for reuse."
+
+        return DialogIntentDecision(
+            intent=intent,
+            confidence=0.9 if safe else 0.45,
+            reason=reason,
+            source=NaturalLanguageClassifierSource.DETERMINISTIC,
+            safe_to_advance=safe,
+        )
+
+    def _render_execution_result(
+        self,
+        *,
+        original_user_request: str,
+        candidate: dict[str, Any],
+        inputs: dict[str, Any],
+        execution_payload: dict[str, Any],
+        execution_summary: dict[str, Any],
+    ) -> RenderedExecutionResult:
+        records, provider, artifacts = self._extract_data_records(
+            execution_payload, execution_summary
+        )
+        limitations: list[str] = []
+        if execution_payload.get("status") == "failed":
+            answer = "二级能力执行失败：" + (
+                execution_summary.get("message")
+                or execution_summary.get("summary")
+                or execution_payload.get("message")
+                or "未返回可用结果"
+            )
+            limitations.append(execution_summary.get("error_code") or "execution_failed")
+            return RenderedExecutionResult(
+                user_facing_answer=answer,
+                data_source_summary=provider or "unknown",
+                limitations=[item for item in limitations if item],
+                artifact_refs=artifacts,
+            )
+
+        data_errors = self._extract_data_errors(execution_summary)
+        if data_errors:
+            limitations.extend(data_errors[:3])
+
+        if records and self._looks_like_weather(candidate, inputs, records):
+            first = self._select_weather_record(
+                records, str(inputs.get("query") or original_user_request)
+            )
+            extra = first.get("extra") or {}
+            provider = provider or extra.get("provider") or "unknown"
+            location = first.get("location") or self._weather_location_from_query(
+                inputs.get("query") or original_user_request
+            )
+            date = extra.get("date") or "目标日期"
+            temp_min = extra.get("temperature_min")
+            temp_max = extra.get("temperature_max")
+            rain = extra.get("precipitation_probability_max")
+            wind = extra.get("wind_speed_10m_max")
+            parts = [f"{location} {date} 天气"]
+            if temp_min is not None or temp_max is not None:
+                parts.append(f"气温 {temp_min}~{temp_max}°C")
+            if rain is not None:
+                parts.append(f"降雨概率 {rain}%")
+            if wind is not None:
+                parts.append(f"最大风速 {wind} km/h")
+            source_text = (
+                "这是 mock 数据，不是真实天气"
+                if "mock" in str(provider).lower()
+                else f"数据源：{provider}"
+            )
+            if "mock" in str(provider).lower():
+                limitations.append("mock data")
+            answer = "；".join(parts) + f"。{source_text}。"
+            return RenderedExecutionResult(
+                user_facing_answer=answer,
+                data_source_summary=source_text,
+                limitations=limitations,
+                artifact_refs=artifacts,
+            )
+
+        summary = execution_summary.get("summary") or execution_payload.get("summary") or ""
+        if data_errors:
+            provider = provider or self._provider_from_refs(
+                ((candidate.get("capability_summary") or {}).get("first_level_refs") or [])
+            )
+            answer = (
+                "执行已完成，但真实 provider 没有返回可用记录。"
+                + "；".join(data_errors[:3])
+            )
+            return RenderedExecutionResult(
+                user_facing_answer=answer,
+                data_source_summary=provider or "unknown",
+                limitations=limitations,
+                artifact_refs=artifacts,
+            )
+        if records:
+            preview = "；".join(
+                str(record.get("title") or record.get("id") or record)[:80]
+                for record in records[:3]
+            )
+            answer = f"已完成执行，返回 {len(records)} 条结果。{preview}"
+        else:
+            answer = "已完成执行。" + (str(summary) if summary else "结果已记录在执行证据中。")
+        return RenderedExecutionResult(
+            user_facing_answer=answer,
+            data_source_summary=provider or "unknown",
+            limitations=limitations,
+            artifact_refs=artifacts,
+        )
+
+    def _extract_data_records(
+        self, execution_payload: dict[str, Any], execution_summary: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], str, list[str]]:
+        artifacts: list[str] = []
+        for key in ["skill_execution_report_path", "skill_execution_report_paths"]:
+            value = execution_payload.get(key)
+            if isinstance(value, list):
+                artifacts.extend(str(item) for item in value if item)
+            elif value:
+                artifacts.append(str(value))
+        records: list[dict[str, Any]] = []
+        provider = ""
+        for result in execution_summary.get("first_level_results") or []:
+            for step in result.get("steps") or []:
+                output = step.get("output")
+                data = self._json_dict(output)
+                if not data:
+                    continue
+                records.extend(data.get("records") or [])
+                for record in data.get("records") or []:
+                    extra = record.get("extra") or {}
+                    provider = provider or str(extra.get("provider") or "")
+                provider = provider or str(data.get("provider") or "")
+        return records, provider, list(dict.fromkeys(artifacts))
+
+    def _extract_data_errors(self, execution_summary: dict[str, Any]) -> list[str]:
+        errors: list[str] = []
+        for result in execution_summary.get("first_level_results") or []:
+            for step in result.get("steps") or []:
+                data = self._json_dict(step.get("output"))
+                for error in data.get("errors") or []:
+                    errors.append(str(error))
+        return errors
+
+    @staticmethod
+    def _json_dict(value: Any) -> dict[str, Any]:
+        if isinstance(value, dict):
+            return value
+        try:
+            parsed = json.loads(str(value))
+        except Exception:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @staticmethod
+    def _looks_like_weather(
+        candidate: dict[str, Any], inputs: dict[str, Any], records: list[dict[str, Any]]
+    ) -> bool:
+        text = json.dumps(candidate, ensure_ascii=False).lower() + json.dumps(
+            inputs, ensure_ascii=False
+        ).lower()
+        if any(term in text for term in ["weather", "forecast", "天气", "预报"]):
+            return True
+        return any("temperature" in json.dumps(record).lower() for record in records)
+
+    @staticmethod
+    def _weather_location_from_query(query: str) -> str:
+        for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
+            if city in str(query):
+                return city
+        return str(query or "目标地点")
+
+    @staticmethod
+    def _select_weather_record(records: list[dict[str, Any]], query: str) -> dict[str, Any]:
+        if not records:
+            return {}
+        if "后天" in query and len(records) > 2:
+            return records[2]
+        if "明天" in query and len(records) > 1:
+            return records[1]
+        return records[0]
+
     @staticmethod
     def _is_confirmation(text: str) -> bool:
         normalized = text.strip().lower()
         return any(
             term in normalized
-            for term in ["确认", "可以", "就用", "用第", "执行", "yes", "ok", "confirm", "go ahead", "use it"]
+            for term in [
+                "确认",
+                "可以",
+                "就用",
+                "用第",
+                "执行",
+                "开始",
+                "没问题",
+                "yes",
+                "ok",
+                "confirm",
+                "go ahead",
+                "use it",
+            ]
         )
 
     @staticmethod
@@ -1376,12 +1878,14 @@ class ChatAgentRuntime:
     @staticmethod
     def _is_save_intent(text: str) -> bool:
         normalized = text.strip().lower()
-        if any(term in normalized for term in ["不保存", "别保存", "don't save", "do not save"]):
+        if any(term in normalized for term in ["不保存", "不用存", "别保存", "don't save", "do not save"]):
             return False
         return any(
             term in normalized
             for term in [
                 "保存",
+                "存下来",
+                "存下",
                 "加入我的空间",
                 "加到我的空间",
                 "以后复用",
@@ -1400,6 +1904,7 @@ class ChatAgentRuntime:
             for term in [
                 "不保存",
                 "不用保存",
+                "不用存",
                 "别保存",
                 "结束",
                 "不用了",
@@ -1427,6 +1932,8 @@ class ChatAgentRuntime:
                 "结果不对",
                 "需要增加",
                 "加上",
+                "同时考虑",
+                "考虑",
                 "不对",
                 "adjust",
                 "change",
@@ -1502,10 +2009,88 @@ class ChatAgentRuntime:
     def _candidate_prompt(route_result: NaturalLanguageRouteResult) -> str:
         lines = ["我找到了可复用的候选能力，请确认是否使用："]
         for index, candidate in enumerate(route_result.candidates, start=1):
-            summary = candidate.capability_summary.get("name") or candidate.second_level_skill_id
-            lines.append(f"{index}. {summary} - {candidate.why_suitable}")
+            payload = candidate.model_dump(mode="json")
+            presentation = ChatAgentRuntime._candidate_presentation(payload)
+            lines.append(
+                f"{index}. {presentation.name} - {presentation.match_reason}"
+                + ChatAgentRuntime._format_candidate_presentation(presentation)
+            )
         lines.append("你可以回复“用第一个”“确认”或“取消”。")
         return "\n".join(lines)
+
+    @staticmethod
+    def _candidate_presentation(candidate: dict[str, Any]) -> CandidatePresentationSummary:
+        summary = candidate.get("capability_summary") or {}
+        io_summary = candidate.get("input_output_summary") or {}
+        definition = candidate.get("definition") or {}
+        name = (
+            summary.get("name")
+            or definition.get("name")
+            or candidate.get("candidate_id")
+            or candidate.get("second_level_skill_id")
+            or "可复用二级能力"
+        )
+        provider = (
+            candidate.get("provider")
+            or summary.get("provider")
+            or ChatAgentRuntime._provider_from_refs(summary.get("first_level_refs") or [])
+            or "unknown"
+        )
+        source = str(candidate.get("source") or "unknown")
+        candidate_for_risk = dict(candidate)
+        candidate_for_risk.pop("presentation", None)
+        is_mock = any(
+            term in json.dumps(candidate_for_risk, ensure_ascii=False).lower()
+            for term in ["mock", "demo", "示例"]
+        )
+        risks: list[str] = []
+        if is_mock:
+            provider = "mock"
+            risks.append("mock/demo 数据，不能当作真实 provider 成功")
+        if provider in {"unknown", ""}:
+            risks.append("数据源未知，执行前需保留验证结果")
+        if source == "auto_composed":
+            risks.append("自动生成候选，执行前需要确认输入和预期输出")
+        expected = (
+            str(io_summary.get("output_summary") or "")
+            or str(io_summary.get("output_schema") or "")
+            or "返回结构化执行结果并渲染为用户可读摘要"
+        )
+        return CandidatePresentationSummary(
+            name=str(name),
+            match_reason=str(candidate.get("why_suitable") or "; ".join(candidate.get("match_reasons") or [])),
+            source=source,
+            provider=str(provider or "unknown"),
+            required_inputs=list(candidate.get("required_inputs") or []),
+            expected_output=expected,
+            risks=risks,
+            is_mock_or_demo=is_mock,
+        )
+
+    @staticmethod
+    def _provider_from_refs(refs: list[dict[str, Any]]) -> str:
+        for ref in refs:
+            skill_id = str(ref.get("skill_id") or "").lower()
+            name = str(ref.get("name") or "").lower()
+            source = str(ref.get("source_type") or "").lower()
+            if "open_meteo" in skill_id or "open-meteo" in name:
+                return "open_meteo"
+            if "mock" in skill_id or "mock" in name or "mock" in source:
+                return "mock"
+            if ref.get("platform") == "weather" and ref.get("category") == "forecast":
+                return "open_meteo"
+            if source:
+                return source
+        return ""
+
+    @staticmethod
+    def _format_candidate_presentation(presentation: CandidatePresentationSummary) -> str:
+        risks = "；".join(presentation.risks) if presentation.risks else "无明显高风险"
+        inputs = ", ".join(presentation.required_inputs) if presentation.required_inputs else "无"
+        return (
+            f"\n   来源：{presentation.source}；数据源：{presentation.provider}；"
+            f"需要输入：{inputs}；预期输出：{presentation.expected_output}；风险/限制：{risks}"
+        )
 
     @staticmethod
     def _route_metadata(route_result: NaturalLanguageRouteResult) -> dict[str, Any]:

@@ -73,6 +73,29 @@ def make_definition(
     )
 
 
+def make_mock_definition() -> SecondLevelSkillDefinition:
+    return SecondLevelSkillDefinition(
+        second_level_skill_id="sls_mock_weather",
+        name="Mock Weather Forecaster",
+        description="Mock demo weather forecast capability.",
+        user_goal="复用 mock 天气预报能力",
+        intent="weather_forecast",
+        first_level_skill_refs=[
+            SecondLevelFirstLevelSkillRef(
+                skill_id="weather_forecast_mock",
+                name="Mock Weather Forecast",
+                platform="weather",
+                category="forecast",
+                source_type="local_factory",
+            )
+        ],
+        execution_policy=SecondLevelExecutionPolicy(
+            mode=SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL,
+            expected_first_level_skill_count=1,
+        ),
+    )
+
+
 def make_asset() -> PersonalSpaceSecondLevelSkillAsset:
     return PersonalSpaceSecondLevelSkillAsset(
         asset_id="psa_weather",
@@ -344,6 +367,38 @@ async def test_local_definition_hit_when_personal_space_has_no_match(tmp_path):
     assert result.candidates[0].source == SecondLevelCandidateSource.LOCAL_SECOND_LEVEL_DEFINITION
     assert result.candidates[0].second_level_skill_id == "sls_trip"
     assert result.candidates[0].match_reasons
+
+
+@pytest.mark.asyncio
+async def test_candidate_presentation_includes_provider_source_risk_and_demotes_mock(tmp_path):
+    real_definition = make_definition(
+        second_level_skill_id="sls_real_weather",
+        name="Open-Meteo Weather Forecaster",
+    )
+    real_definition.first_level_skill_refs[0].skill_id = "weather_forecast_open_meteo"
+    real_definition.first_level_skill_refs[0].name = "Open-Meteo Weather Forecast"
+    mock_definition = make_mock_definition()
+    write_definition(tmp_path, real_definition)
+    write_definition(tmp_path, mock_definition)
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {"user_input": "帮我复用上海天气预报能力", "user_id": "user_a"}
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.candidates[0].second_level_skill_id == "sls_real_weather"
+    assert result.candidates[0].presentation is not None
+    assert result.candidates[0].presentation.provider == "open_meteo"
+    mock = next(item for item in result.candidates if item.second_level_skill_id == "sls_mock_weather")
+    assert mock.presentation is not None
+    assert mock.presentation.is_mock_or_demo is True
+    assert mock.presentation.risks
+    assert result.candidates[0].score > mock.score
 
 
 @pytest.mark.asyncio

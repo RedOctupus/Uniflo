@@ -949,14 +949,21 @@ class SkillAcquisitionService:
         category = request.category or need.category
         if not platform or not category:
             return None
+        adapter_name = "mock" if request.allow_mock_fallback else self._default_adapter_name(platform, category)
         return SkillCreationRequest(
             platform=platform,
             category=category,
             name=f"Controlled {platform} {category} Skill",
             description=f"Controlled first-level skill for: {request.query}",
-            adapter_name="mock",
+            adapter_name=adapter_name,
             verification_inputs={"query": request.query, **need.constraints},
         )
+
+    @staticmethod
+    def _default_adapter_name(platform: str, category: str) -> str:
+        if platform == "weather" and category == "forecast":
+            return "open_meteo"
+        return "mock"
 
     @staticmethod
     def _verification_inputs_from_acquisition(

@@ -78,6 +78,17 @@ class NaturalLanguageClassifierSource(str, Enum):
     FALLBACK = "fallback"
 
 
+class DialogIntentType(str, Enum):
+    CONFIRM_CANDIDATE = "confirm_candidate"
+    CONFIRM_EXECUTION = "confirm_execution"
+    REJECT_OR_CANCEL = "reject_or_cancel"
+    SAVE = "save"
+    END_WITHOUT_SAVE = "end_without_save"
+    ADJUSTMENT_REQUEST = "adjustment_request"
+    ASK_QUESTION_OR_AMBIGUOUS = "ask_question_or_ambiguous"
+    PROVIDE_MISSING_INPUT = "provide_missing_input"
+
+
 class NaturalLanguagePendingStateType(str, Enum):
     CANDIDATE_CONFIRMATION = "candidate_confirmation"
     INPUT_COMPLETION = "input_completion"
@@ -157,6 +168,63 @@ class NaturalLanguageParameterExtractionResult(BaseModel):
         return value
 
 
+class DialogIntentDecision(BaseModel):
+    intent: DialogIntentType
+    confidence: float = 0.0
+    reason: str = ""
+    source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC
+    fallback_reason: str = ""
+    safe_to_advance: bool = False
+
+    @field_validator("confidence")
+    @classmethod
+    def _intent_confidence_range(cls, value: float) -> float:
+        if value < 0:
+            return 0.0
+        if value > 1:
+            return 1.0
+        return value
+
+
+class ParameterExtractionDecision(BaseModel):
+    values: Dict[str, Any] = Field(default_factory=dict)
+    missing_inputs: List[str] = Field(default_factory=list)
+    confidence: float = 0.0
+    reason: str = ""
+    source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC
+    fallback_reason: str = ""
+    ignored_reply_as_dialog_intent: bool = False
+
+    @field_validator("confidence")
+    @classmethod
+    def _extraction_confidence_range(cls, value: float) -> float:
+        if value < 0:
+            return 0.0
+        if value > 1:
+            return 1.0
+        return value
+
+
+class RenderedExecutionResult(BaseModel):
+    user_facing_answer: str
+    data_source_summary: str = ""
+    limitations: List[str] = Field(default_factory=list)
+    artifact_refs: List[str] = Field(default_factory=list)
+    renderer_source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC
+    fallback_reason: str = ""
+
+
+class CandidatePresentationSummary(BaseModel):
+    name: str = ""
+    match_reason: str = ""
+    source: str = ""
+    provider: str = "unknown"
+    required_inputs: List[str] = Field(default_factory=list)
+    expected_output: str = ""
+    risks: List[str] = Field(default_factory=list)
+    is_mock_or_demo: bool = False
+
+
 class NaturalLanguageContinuationResult(BaseModel):
     content: str
     status: str = "success"
@@ -224,6 +292,7 @@ class SecondLevelRouteCandidate(BaseModel):
     required_inputs: List[str] = Field(default_factory=list)
     capability_summary: Dict[str, Any] = Field(default_factory=dict)
     input_output_summary: Dict[str, Any] = Field(default_factory=dict)
+    presentation: CandidatePresentationSummary | None = None
     second_level_skill_id: str = ""
     asset_id: str = ""
     definition: Optional[SecondLevelSkillDefinition] = None
@@ -260,6 +329,9 @@ class NaturalLanguageRouteFailure(BaseModel):
 
 
 __all__ = [
+    "CandidatePresentationSummary",
+    "DialogIntentDecision",
+    "DialogIntentType",
     "NaturalLanguageNextAction",
     "NaturalLanguageRouteExplanationStatus",
     "NaturalLanguageRouteExplanationStep",
@@ -272,6 +344,8 @@ __all__ = [
     "NaturalLanguageParameterExtractionResult",
     "NaturalLanguagePendingState",
     "NaturalLanguagePendingStateType",
+    "ParameterExtractionDecision",
+    "RenderedExecutionResult",
     "NaturalLanguageRouteRequest",
     "NaturalLanguageRouteResult",
     "NaturalLanguageRouteStage",

@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from shared.config.backend_config import PROJECT_ROOT
 from shared.config.backend_config import config
 from shared.schemas.natural_language_routing import (
+    CandidatePresentationSummary,
     CapabilitySummary,
     NaturalLanguageCapabilityContext,
     NaturalLanguageClassificationDecision,
@@ -573,6 +574,17 @@ class NaturalLanguageRoutingService:
     ) -> SecondLevelRouteCandidate:
         score, reasons = self._score(payload.user_input, definition, asset)
         required_inputs = list(definition.input_contract.required)
+        capability = self._capability_summary(definition, asset)
+        presentation = self._candidate_presentation(
+            source=source.value,
+            score=score,
+            reasons=reasons,
+            required_inputs=required_inputs,
+            capability_summary=capability,
+            input_output_summary=self._input_output_summary(definition),
+        )
+        if presentation.is_mock_or_demo and "mock" not in payload.user_input.lower():
+            score = max(0.0, score - 0.3)
         return SecondLevelRouteCandidate(
             candidate_id=asset.asset_id if asset else definition.second_level_skill_id,
             source=source,
@@ -580,8 +592,9 @@ class NaturalLanguageRoutingService:
             match_reasons=reasons,
             why_suitable=self._why_suitable(definition, reasons),
             required_inputs=required_inputs,
-            capability_summary=self._capability_summary(definition, asset),
+            capability_summary=capability,
             input_output_summary=self._input_output_summary(definition),
+            presentation=presentation,
             second_level_skill_id=definition.second_level_skill_id,
             asset_id=asset.asset_id if asset else "",
             definition=definition,
@@ -659,6 +672,14 @@ class NaturalLanguageRoutingService:
             required_inputs=required_inputs,
             capability_summary=self._capability_summary(definition, None),
             input_output_summary=self._input_output_summary(definition),
+            presentation=self._candidate_presentation(
+                source=SecondLevelCandidateSource.AUTO_COMPOSED.value,
+                score=1.0,
+                reasons=["No local second-level candidate matched; P2-5 created a new candidate."],
+                required_inputs=required_inputs,
+                capability_summary=self._capability_summary(definition, None),
+                input_output_summary=self._input_output_summary(definition),
+            ),
             second_level_skill_id=definition.second_level_skill_id,
             definition=definition,
             auto_composition=result,
@@ -783,6 +804,67 @@ class NaturalLanguageRoutingService:
             "output_schema": definition.output_contract.schema_,
             "output_summary": definition.output_contract.summary,
         }
+
+    @staticmethod
+    def _candidate_presentation(
+        *,
+        source: str,
+        score: float,
+        reasons: list[str],
+        required_inputs: list[str],
+        capability_summary: dict[str, Any],
+        input_output_summary: dict[str, Any],
+    ) -> CandidatePresentationSummary:
+        provider = NaturalLanguageRoutingService._provider_from_capability(capability_summary)
+        serialized = json.dumps(
+            {
+                "source": source,
+                "capability_summary": capability_summary,
+                "input_output_summary": input_output_summary,
+            },
+            ensure_ascii=False,
+        ).lower()
+        is_mock = any(term in serialized for term in ["mock", "demo", "示例"])
+        risks: list[str] = []
+        if is_mock:
+            provider = "mock"
+            risks.append("mock/demo candidate; not a real provider validation success")
+        if provider == "unknown":
+            risks.append("provider metadata is unknown")
+        if source == SecondLevelCandidateSource.AUTO_COMPOSED.value:
+            risks.append("auto-composed candidate requires confirmation before execution")
+        return CandidatePresentationSummary(
+            name=str(capability_summary.get("name") or capability_summary.get("definition_name") or ""),
+            match_reason=" ".join(reasons[:2]) or f"candidate score={score:.2f}",
+            source=source,
+            provider=provider,
+            required_inputs=required_inputs,
+            expected_output=str(
+                input_output_summary.get("output_summary")
+                or input_output_summary.get("output_schema")
+                or "DataResult summary"
+            ),
+            risks=risks,
+            is_mock_or_demo=is_mock,
+        )
+
+    @staticmethod
+    def _provider_from_capability(capability_summary: dict[str, Any]) -> str:
+        for ref in capability_summary.get("first_level_refs") or []:
+            haystack = " ".join(
+                str(ref.get(key, ""))
+                for key in ["skill_id", "name", "platform", "category", "source_type"]
+            ).lower()
+            if "open_meteo" in haystack or "open-meteo" in haystack:
+                return "open_meteo"
+            if "mock" in haystack or "demo" in haystack:
+                return "mock"
+            if ref.get("platform") == "weather" and ref.get("category") == "forecast":
+                return "open_meteo"
+            source_type = str(ref.get("source_type") or "")
+            if source_type:
+                return source_type
+        return "unknown"
 
     @staticmethod
     def _why_suitable(definition: SecondLevelSkillDefinition, reasons: list[str]) -> str:

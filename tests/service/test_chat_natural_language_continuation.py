@@ -9,6 +9,7 @@ from modules.orchestration.api import chat_service as chat_module
 from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.natural_language_routing import (
+    DialogIntentType,
     NaturalLanguageNextAction,
     NaturalLanguagePendingStateType,
     NaturalLanguageRouteResult,
@@ -294,6 +295,147 @@ def test_p2_5_fallback_candidate_uses_same_confirmation_loop(tmp_path, monkeypat
     assert second["metadata"]["pending_state"] == "parameter_confirmation"
     assert final["metadata"]["pending_state"] == "post_execution_review"
     assert final["metadata"]["execution"]["second_level_skill_id"] == "sls_weather"
+
+
+def test_natural_language_query_extraction_ignores_candidate_confirmation(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return _candidate_route(required_inputs=["query"])
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我查上海明天天气，并且以后可以复用这个能力"))
+    second = asyncio.run(runtime.run("用第一个", session_id=first["session_id"]))
+
+    assert second["metadata"]["pending_state"] == "parameter_confirmation"
+    assert second["metadata"]["inputs"]["query"] == "上海明天天气"
+    assert "用第一个" not in second["metadata"]["inputs"]["query"]
+    assert second["metadata"]["dialog_intent"]["intent"] == "confirm_candidate"
+    assert second["metadata"]["parameter_extraction"]["ignored_reply_as_dialog_intent"] is True
+
+
+def test_confirm_execution_text_does_not_enter_query(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_route(_request):
+        return _candidate_route(required_inputs=["query"])
+
+    async def fake_execute(request):
+        calls.append(request)
+        return SecondLevelSkillExecutionResult(
+            second_level_skill_id=request["second_level_skill_id"],
+            run_id="run_exec",
+            output_summary={"ok": True},
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "execute_second_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我查上海明天天气，并且以后可以复用这个能力"))
+    asyncio.run(runtime.run("用第一个", session_id=first["session_id"]))
+    final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
+
+    assert final["metadata"]["dialog_intent"]["intent"] == "confirm_execution"
+    assert calls[0]["inputs"]["query"] == "上海明天天气"
+    assert "确认执行" not in calls[0]["inputs"]["query"]
+    assert final["metadata"]["rendered_execution"]["user_facing_answer"]
+
+
+def test_dialog_intent_classifier_by_pending_state(tmp_path):
+    runtime = _runtime(tmp_path)
+
+    cases = [
+        ("candidate_confirmation", "就用你推荐的那个吧", DialogIntentType.CONFIRM_CANDIDATE),
+        ("parameter_confirmation", "没问题，开始吧", DialogIntentType.CONFIRM_EXECUTION),
+        ("post_execution_review", "这个不错，帮我存下来", DialogIntentType.SAVE),
+        ("post_execution_review", "不用存了，这次看看就行", DialogIntentType.END_WITHOUT_SAVE),
+        ("post_execution_review", "结果不太对，我想让它同时考虑穿衣建议", DialogIntentType.ADJUSTMENT_REQUEST),
+        ("remote_confirmation", "这是什么风险", DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS),
+    ]
+
+    for state_type, reply, expected in cases:
+        decision = runtime._classify_dialog_intent(reply, {"state_type": state_type})
+        assert decision.intent == expected
+    assert runtime._classify_dialog_intent("这是什么风险", {"state_type": "remote_confirmation"}).safe_to_advance is False
+
+
+def test_dialog_intent_classifier_invalid_output_falls_back(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime._dialog_intent_classifier = lambda _text, _pending: {"intent": "not-valid", "confidence": 0.9}
+
+    decision = runtime._classify_dialog_intent(
+        "就用你推荐的那个吧", {"state_type": "candidate_confirmation"}
+    )
+
+    assert decision.intent == DialogIntentType.CONFIRM_CANDIDATE
+    assert decision.source.value == "fallback"
+    assert decision.fallback_reason.startswith("dialog_intent_classifier_failed")
+
+
+def test_weather_execution_renderer_returns_user_readable_summary(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return _candidate_route(required_inputs=["query"])
+
+    data_result = {
+        "batch_id": "batch_1",
+        "query": "上海明天天气",
+        "platform": "weather",
+        "category": "forecast",
+        "fetched_at": "2026-04-25T00:00:00Z",
+        "ttl_seconds": 1800,
+        "is_cached": False,
+        "total": 1,
+        "records": [
+            {
+                "id": "weather_shanghai_2026-04-26",
+                "source_url": "https://open-meteo.com/en/docs",
+                "title": "上海 2026-04-26 天气预报",
+                "location": "上海, China",
+                "tags": ["weather", "forecast"],
+                "extra": {
+                    "date": "2026-04-26",
+                    "temperature_max": 25,
+                    "temperature_min": 17,
+                    "precipitation_probability_max": 20,
+                    "wind_speed_10m_max": 12,
+                    "provider": "open-meteo",
+                },
+            }
+        ],
+        "errors": [],
+    }
+
+    async def fake_execute(request):
+        return SecondLevelSkillExecutionResult(
+            second_level_skill_id=request["second_level_skill_id"],
+            run_id="run_exec",
+            output_summary={
+                "success": True,
+                "summary": "Finished 1 first-level skill execution(s), success=True",
+                "first_level_results": [
+                    {
+                        "result_path": "/tmp/weather.json",
+                        "steps": [{"output": __import__("json").dumps(data_result, ensure_ascii=False)}],
+                    }
+                ],
+            },
+            skill_execution_report_path="/tmp/weather.json",
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "execute_second_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我查上海明天天气，并且以后可以复用这个能力"))
+    asyncio.run(runtime.run("用第一个", session_id=first["session_id"]))
+    final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
+
+    rendered = final["metadata"]["rendered_execution"]
+    assert "上海" in rendered["user_facing_answer"]
+    assert "25" in rendered["user_facing_answer"]
+    assert "open-meteo" in rendered["data_source_summary"]
+    assert final["content"].startswith("上海")
 
 
 def _install_executing_second_level(monkeypatch, execute_result=None):

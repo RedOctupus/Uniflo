@@ -21,6 +21,7 @@ from shared.schemas.skill_acquisition import (
     SkillAcquisitionStage,
     SkillAcquisitionStatus,
 )
+from shared.schemas.skill_creation import SkillCreationFailure, SkillCreationStage
 from shared.schemas.skill_source import (
     EligibilityCheckSchema,
     InspectResultSchema,
@@ -353,6 +354,7 @@ async def test_create_only_skips_local_and_remote(tmp_path):
             "allow_local_search": False,
             "allow_remote_search": False,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
         }
     )
@@ -367,6 +369,43 @@ async def test_create_only_skips_local_and_remote(tmp_path):
     assert remote.search_calls == 0
     assert remote.install_calls == 0
     assert creation.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_weather_create_fallback_defaults_to_open_meteo_and_does_not_mock_on_failure(tmp_path):
+    class FailingCreationService:
+        def __init__(self):
+            self.requests = []
+
+        async def create_skill(self, request):
+            self.requests.append(request)
+            return SkillCreationFailure(
+                error_code="EXECUTION_VERIFICATION_FAILED",
+                message="provider unavailable",
+                stage=SkillCreationStage.EXECUTION_VERIFICATION_FAILED,
+                recoverable=True,
+            )
+
+    service, _, _, _, _ = build_service(tmp_path)
+    failing_creation = FailingCreationService()
+    service.creation_service = failing_creation
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": False,
+            "allow_create_fallback": True,
+            "remote_sources": ["skillhub"],
+        }
+    )
+
+    assert failing_creation.requests[0].adapter_name == "open_meteo"
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert SkillAcquisitionStage.LOCAL_CREATE_FALLBACK not in stages(result)
+    assert any(step.blocked_reason == "provider unavailable" for step in result.explanation)
 
 
 @pytest.mark.asyncio
@@ -425,6 +464,7 @@ async def test_local_create_local_miss_then_controlled_creation(tmp_path):
             "allow_local_search": True,
             "allow_remote_search": False,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
         }
     )
@@ -451,6 +491,7 @@ async def test_remote_create_remote_miss_reject_and_install_failure_fallback(tmp
             "allow_local_search": False,
             "allow_remote_search": True,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
         }
     )
@@ -476,6 +517,7 @@ async def test_remote_create_remote_miss_reject_and_install_failure_fallback(tmp
             "allow_local_search": False,
             "allow_remote_search": True,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
             "remote_confirmation": "reject",
             "confirmed_source_type": "skillhub",
@@ -505,6 +547,7 @@ async def test_remote_create_remote_miss_reject_and_install_failure_fallback(tmp
             "allow_local_search": False,
             "allow_remote_search": True,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
             "remote_confirmation": "confirm",
             "confirmed_source_type": "skillhub",
@@ -529,6 +572,7 @@ async def test_all_enabled_short_circuits_on_local_hit(tmp_path):
             "allow_local_search": True,
             "allow_remote_search": True,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
         }
     )
@@ -655,6 +699,7 @@ async def test_dependency_confirmation_reject_enters_create_fallback(tmp_path):
             "allow_local_search": False,
             "allow_remote_search": True,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
             "dependency_confirmation": "reject",
             "confirmed_dependency_plan_id": "dep-test",
@@ -844,6 +889,7 @@ async def test_remote_execution_verification_failure_returns_failure_or_fallback
             "allow_local_search": False,
             "allow_remote_search": True,
             "allow_create_fallback": True,
+            "allow_mock_fallback": True,
             "remote_sources": ["skillhub"],
             "remote_confirmation": "confirm",
             "confirmed_source_type": "skillhub",

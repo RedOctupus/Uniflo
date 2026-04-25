@@ -130,6 +130,7 @@ class SkillAcquisitionRequest(BaseModel):
     allow_dependency_install: bool = True
     verification_inputs: Dict[str, Any] = Field(default_factory=dict)
     allow_create_fallback: bool = True
+    allow_mock_fallback: bool = False
     creation_request: Optional[SkillCreationRequest] = None
 
     @field_validator("query")
