@@ -78,6 +78,12 @@ def save_asset(service: PersonalSpaceService):
             "tags": ["weather", "daily"],
             "source_run_id": "run_source",
             "assembly_run_id": "run_assembly",
+            "default_inputs": {"query": "上海亲子两日游", "trip_dates": "下周末"},
+            "last_successful_inputs": {
+                "query": "上海亲子两日游",
+                "city": "上海",
+                "trip_dates": "下周末",
+            },
         }
     )
     assert isinstance(result, PersonalAssetResult)
@@ -95,6 +101,8 @@ def test_save_success_and_bad_second_level_id_fails_without_persistence(tmp_path
     assert asset.source_run_id == "run_source"
     assert asset.assembly_run_id == "run_assembly"
     assert asset.status == PersonalAssetStatus.ACTIVE
+    assert asset.default_inputs["trip_dates"] == "下周末"
+    assert asset.last_successful_inputs["city"] == "上海"
 
     bad = service.save_second_level_skill_asset(
         {
@@ -109,6 +117,28 @@ def test_save_success_and_bad_second_level_id_fails_without_persistence(tmp_path
     listed = service.list_second_level_skill_assets("user_a")
     assert isinstance(listed, PersonalAssetListResult)
     assert [item.asset_id for item in listed.items] == [asset.asset_id]
+    assert listed.items[0].last_successful_inputs["trip_dates"] == "下周末"
+
+
+def test_existing_asset_rows_default_missing_inputs_to_empty_dict(tmp_path):
+    service = build_service(tmp_path)
+    asset = save_asset(service)
+
+    with service.store._connect() as conn:
+        conn.execute(
+            """
+            update personal_second_level_skill_assets
+            set default_inputs_json='', last_successful_inputs_json=''
+            where asset_id=?
+            """,
+            (asset.asset_id,),
+        )
+
+    detail = service.get_second_level_skill_asset(asset.asset_id, "user_a")
+
+    assert isinstance(detail, PersonalAssetDetailResult)
+    assert detail.asset.default_inputs == {}
+    assert detail.asset.last_successful_inputs == {}
 
 
 def test_save_rejects_inactive_second_level_definition(tmp_path):
@@ -229,4 +259,3 @@ async def test_disabled_asset_execution_fails_before_delegation(tmp_path):
     assert isinstance(result, PersonalAssetFailure)
     assert result.stage == PersonalAssetFailureStage.ASSET_INACTIVE
     assert lifecycle.execute_calls == []
-

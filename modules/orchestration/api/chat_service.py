@@ -1220,9 +1220,48 @@ class ChatAgentRuntime:
 
     @staticmethod
     def _trigger_input_values(prompt: str, asset: dict[str, Any]) -> dict[str, Any]:
-        if "天气" in prompt:
-            return {"query": "上海天气" if "上海" in prompt or "shanghai" in prompt.lower() else "天气"}
-        return {"query": prompt.strip() or asset.get("display_name", "")}
+        values: dict[str, Any] = {}
+        for key in ("default_inputs", "last_successful_inputs"):
+            source = asset.get(key) if isinstance(asset, dict) else {}
+            if isinstance(source, dict):
+                values.update(
+                    {
+                        str(input_key): input_value
+                        for input_key, input_value in source.items()
+                        if input_value not in (None, "")
+                    }
+                )
+
+        known_keys = {
+            "query",
+            "city",
+            "destination",
+            "location",
+            "trip_dates",
+            "travel_dates",
+            "date_range",
+            "dates",
+        }
+        required = list(dict.fromkeys([*values.keys(), *known_keys]))
+        explicit = ChatAgentRuntime._extract_explicit_inputs(prompt, required)
+        for key in required:
+            if key == "query" or explicit.get(key):
+                continue
+            natural = ChatAgentRuntime._extract_natural_input(prompt, key)
+            if natural:
+                explicit[key] = natural
+
+        if explicit:
+            values.update(explicit)
+
+        if not values.get("query"):
+            if "天气" in prompt:
+                values["query"] = "上海天气" if "上海" in prompt or "shanghai" in prompt.lower() else "天气"
+            elif not values:
+                values["query"] = prompt.strip() or asset.get("display_name", "")
+            elif asset.get("display_name"):
+                values["query"] = asset.get("display_name", "")
+        return values
 
     @staticmethod
     def _looks_like_trigger_request(text: str) -> bool:
@@ -1588,6 +1627,8 @@ class ChatAgentRuntime:
             "tags": self._candidate_tags(candidate),
             "source_run_id": metadata.get("source_run_id") or run_id,
             "assembly_run_id": self._candidate_assembly_run_id(candidate),
+            "default_inputs": dict(pending.get("collected_inputs") or {}),
+            "last_successful_inputs": dict(pending.get("collected_inputs") or {}),
         }
         result = save_second_level_skill_asset(request)
         payload = self._dump_model(result)
@@ -2361,6 +2402,12 @@ class ChatAgentRuntime:
     def _extract_natural_input(text: str, key: str) -> str:
         lowered_key = key.lower()
         if lowered_key in {"trip_dates", "travel_dates", "date_range", "dates"}:
+            date_match = re.search(
+                r"(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s*(?:到|至|-|~)\s*20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})?)",
+                text,
+            )
+            if date_match:
+                return date_match.group(1).strip()
             if "下周末" in text:
                 return "下周末"
             if "周末" in text:

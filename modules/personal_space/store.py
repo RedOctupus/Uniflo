@@ -44,10 +44,24 @@ class PersonalSpaceStore:
                     source_second_level_skill_id text not null,
                     source_run_id text,
                     assembly_run_id text,
+                    default_inputs_json text not null default '{}',
+                    last_successful_inputs_json text not null default '{}',
                     created_at text not null,
                     updated_at text not null
                 )
                 """
+            )
+            self._ensure_column(
+                conn,
+                "personal_second_level_skill_assets",
+                "default_inputs_json",
+                "text not null default '{}'",
+            )
+            self._ensure_column(
+                conn,
+                "personal_second_level_skill_assets",
+                "last_successful_inputs_json",
+                "text not null default '{}'",
             )
             conn.execute(
                 """
@@ -56,6 +70,17 @@ class PersonalSpaceStore:
                 """
             )
 
+    @staticmethod
+    def _ensure_column(
+        conn: sqlite3.Connection, table_name: str, column_name: str, definition: str
+    ) -> None:
+        columns = {
+            row["name"]
+            for row in conn.execute(f"pragma table_info({table_name})").fetchall()
+        }
+        if column_name not in columns:
+            conn.execute(f"alter table {table_name} add column {column_name} {definition}")
+
     def save(self, asset: PersonalSpaceSecondLevelSkillAsset) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -63,9 +88,9 @@ class PersonalSpaceStore:
                 insert into personal_second_level_skill_assets(
                     asset_id, user_id, display_name, description, tags_json, status,
                     source_second_level_skill_id, source_run_id, assembly_run_id,
-                    created_at, updated_at
+                    default_inputs_json, last_successful_inputs_json, created_at, updated_at
                 )
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     asset.asset_id,
@@ -77,6 +102,8 @@ class PersonalSpaceStore:
                     asset.source_second_level_skill_id,
                     asset.source_run_id,
                     asset.assembly_run_id,
+                    json.dumps(asset.default_inputs, ensure_ascii=False),
+                    json.dumps(asset.last_successful_inputs, ensure_ascii=False),
                     asset.created_at.isoformat(),
                     asset.updated_at.isoformat(),
                 ),
@@ -187,7 +214,10 @@ class PersonalSpaceStore:
     def _from_row(self, row: sqlite3.Row) -> PersonalSpaceSecondLevelSkillAsset:
         payload = dict(row)
         payload["tags"] = json.loads(payload.pop("tags_json") or "[]")
+        payload["default_inputs"] = json.loads(payload.pop("default_inputs_json", "{}") or "{}")
+        payload["last_successful_inputs"] = json.loads(
+            payload.pop("last_successful_inputs_json", "{}") or "{}"
+        )
         payload["created_at"] = datetime.fromisoformat(payload["created_at"])
         payload["updated_at"] = datetime.fromisoformat(payload["updated_at"])
         return PersonalSpaceSecondLevelSkillAsset(**payload)
-

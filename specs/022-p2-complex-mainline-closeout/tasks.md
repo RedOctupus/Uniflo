@@ -110,6 +110,22 @@
 
 ---
 
+## Phase 10: Bugfix Closeout - Trigger Input Inheritance
+
+**Goal**: Saved complex personal-space assets carry confirmed execution inputs into P2-7 triggers so manual fire can reuse required parameters.
+
+**Independent Test**: Save a complex asset with `trip_dates`, create a daily update trigger from natural language, confirm inherited `input_values`, and manual fire through personal-space with those values.
+
+- [X] T039 [P] Add personal-space input persistence regression tests in `tests/personal_space/test_personal_space_service.py`
+- [X] T040 [P] Add chat trigger inheritance and explicit override regression tests in `tests/service/test_chat_natural_language_continuation.py`
+- [X] T041 [P] Add manual fire persisted-input regression tests in `tests/task_triggers/test_task_trigger_service.py`
+- [X] T042 Add `default_inputs` and `last_successful_inputs` contracts to `shared/schemas/personal_space.py`
+- [X] T043 Persist personal asset execution inputs with SQLite migration compatibility in `modules/personal_space/service.py` and `modules/personal_space/store.py`
+- [X] T044 Save confirmed post-execution inputs and inherit them during trigger proposal in `modules/orchestration/api/chat_service.py`
+- [X] T045 Update P2-8 docs and quickstart validation notes for trigger input inheritance in `docs/architecture/p2_8_complex_mainline_closeout.md` and `specs/022-p2-complex-mainline-closeout/quickstart.md`
+
+---
+
 ## Dependencies & Execution Order
 
 - Phase 1 before Phase 2.
@@ -119,6 +135,7 @@
 - US5 depends on chat candidate execution/save behavior.
 - Provider/data-source hardening supports US2 through US5 and must complete before real validation.
 - Documentation and validation depend on implementation completion.
+- Bugfix closeout Phase 10 depends on US5 and is the final P2-8 trigger-input preservation correction.
 
 ## Parallel Opportunities
 

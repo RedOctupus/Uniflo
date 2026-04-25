@@ -228,7 +228,12 @@ def _auto_compose_result(second_level_skill_id: str = "sls_adjusted") -> SecondL
     )
 
 
-def _asset(asset_id: str = "psa_saved") -> PersonalSpaceSecondLevelSkillAsset:
+def _asset(
+    asset_id: str = "psa_saved",
+    *,
+    default_inputs: dict | None = None,
+    last_successful_inputs: dict | None = None,
+) -> PersonalSpaceSecondLevelSkillAsset:
     return PersonalSpaceSecondLevelSkillAsset(
         asset_id=asset_id,
         user_id="default_user",
@@ -237,6 +242,8 @@ def _asset(asset_id: str = "psa_saved") -> PersonalSpaceSecondLevelSkillAsset:
         tags=["local_second_level_definition"],
         status=PersonalAssetStatus.ACTIVE,
         source_second_level_skill_id="sls_weather",
+        default_inputs=default_inputs or {},
+        last_successful_inputs=last_successful_inputs or {},
     )
 
 
@@ -639,6 +646,9 @@ def test_post_execution_save_calls_personal_space_and_clears_pending(tmp_path, m
     assert saved["metadata"]["personal_asset"]["asset_id"] == "psa_saved"
     assert save_calls[0]["source_second_level_skill_id"] == "sls_weather"
     assert save_calls[0]["user_id"] == "default_user"
+    assert save_calls[0]["default_inputs"]["trip_dates"] == "周末"
+    assert save_calls[0]["last_successful_inputs"]["trip_dates"] == "周末"
+    assert save_calls[0]["last_successful_inputs"]["query"] == "安排周末天气判断"
     assert runtime._pending_state(first["session_id"]) == {}
 
 
@@ -1197,6 +1207,92 @@ def test_chat_trigger_creation_requires_confirmation(tmp_path, monkeypatch):
     assert create_calls[0]["schedule"]["time_of_day"] == "08:00"
     assert create_calls[0]["input_values"]["query"] == "上海天气"
     assert runtime._pending_state(first["session_id"]) == {}
+
+
+def test_chat_trigger_creation_inherits_saved_asset_inputs(tmp_path, monkeypatch):
+    create_calls = []
+    asset = _asset(
+        "psa_trip",
+        default_inputs={"query": "上海亲子两日游安排", "trip_dates": "下周末"},
+        last_successful_inputs={
+            "query": "上海亲子两日游安排",
+            "city": "上海",
+            "destination": "上海",
+            "trip_dates": "下周末",
+        },
+    )
+
+    monkeypatch.setattr(
+        chat_module,
+        "list_second_level_skill_assets",
+        lambda user_id: PersonalAssetListResult(items=[asset]),
+    )
+    monkeypatch.setattr(
+        chat_module,
+        "create_task_trigger",
+        lambda request: create_calls.append(request)
+        or TaskTriggerResult(
+            trigger=TaskTrigger(
+                trigger_id="trg_trip",
+                user_id="default_user",
+                asset_id=request["asset_id"],
+                trigger_type=TaskTriggerType(request["trigger_type"]),
+                schedule=request["schedule"],
+                timezone=request["timezone"],
+                input_values=request["input_values"],
+            )
+        ),
+    )
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("以后每天早上 8 点帮我更新一下这个上海出行安排"))
+
+    assert first["status"] == "waiting_input"
+    assert first["metadata"]["pending_state"] == "trigger_confirmation"
+    proposed = first["metadata"]["proposed_trigger"]
+    assert proposed["input_values"]["trip_dates"] == "下周末"
+    assert proposed["input_values"]["city"] == "上海"
+    assert proposed["input_values"]["query"] == "上海亲子两日游安排"
+    assert "每天早上" not in proposed["input_values"]["query"]
+    assert create_calls == []
+
+    confirmed = asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+
+    assert confirmed["status"] == "success"
+    assert create_calls[0]["input_values"]["trip_dates"] == "下周末"
+    assert create_calls[0]["input_values"]["query"] == "上海亲子两日游安排"
+
+
+def test_chat_trigger_creation_allows_explicit_input_override(tmp_path, monkeypatch):
+    asset = _asset(
+        "psa_trip",
+        default_inputs={"query": "上海亲子两日游安排", "trip_dates": "下周末"},
+        last_successful_inputs={
+            "query": "上海亲子两日游安排",
+            "city": "上海",
+            "trip_dates": "下周末",
+        },
+    )
+
+    monkeypatch.setattr(
+        chat_module,
+        "list_second_level_skill_assets",
+        lambda user_id: PersonalAssetListResult(items=[asset]),
+    )
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(
+        runtime.run(
+            "以后每天早上 8 点帮我更新一下这个上海出行安排，trip_dates: 2026-05-09 到 2026-05-10"
+        )
+    )
+
+    assert first["metadata"]["pending_state"] == "trigger_confirmation"
+    assert (
+        first["metadata"]["proposed_trigger"]["input_values"]["trip_dates"]
+        == "2026-05-09 到 2026-05-10"
+    )
+    assert first["metadata"]["proposed_trigger"]["input_values"]["query"] == "上海亲子两日游安排"
 
 
 def test_chat_trigger_creation_asks_when_asset_ambiguous(tmp_path, monkeypatch):

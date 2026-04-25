@@ -36,6 +36,12 @@ def _asset(status: PersonalAssetStatus = PersonalAssetStatus.ACTIVE):
         tags=["weather"],
         status=status,
         source_second_level_skill_id="sls_weather",
+        default_inputs={"query": "上海亲子两日游安排", "trip_dates": "下周末"},
+        last_successful_inputs={
+            "query": "上海亲子两日游安排",
+            "city": "上海",
+            "trip_dates": "下周末",
+        },
     )
 
 
@@ -181,6 +187,7 @@ async def test_manual_fire_executes_and_disables_one_shot(tmp_path):
     assert result.result_summary["provider"] == "open_meteo"
     assert fake.execute_calls[0]["asset_id"] == "psa_weather"
     assert fake.execute_calls[0]["source_run_id"].startswith("trigger:")
+    assert fake.execute_calls[0]["inputs"] == {"query": "上海明天天气"}
     detail = service.get_task_trigger(trigger.trigger_id, "user_a")
     assert detail.trigger.status == TaskTriggerStatus.DISABLED
     assert detail.trigger.last_run_id == "run_trigger_exec"
@@ -212,6 +219,7 @@ async def test_run_due_recurring_updates_next_run(tmp_path):
     )
 
     assert result.attempted[0].status == TaskTriggerRunStatus.SUCCESS
+    assert fake.execute_calls[0]["inputs"] == {"query": "上海天气"}
     detail = service.get_task_trigger(trigger.trigger_id, "user_a")
     assert detail.trigger.status == TaskTriggerStatus.ACTIVE
     assert detail.trigger.next_run_at == datetime(2026, 4, 26, 0, 0, tzinfo=timezone.utc)
@@ -240,6 +248,37 @@ async def test_pause_resume_disable_delete_lifecycle(tmp_path):
     assert deleted.trigger.trigger_id == trigger.trigger_id
     missing = service.get_task_trigger(trigger.trigger_id, "user_a")
     assert isinstance(missing, TaskTriggerFailure)
+
+
+@pytest.mark.asyncio
+async def test_manual_fire_uses_persisted_complex_trigger_inputs(tmp_path):
+    fake = FakePersonalSpace()
+    service = _service(tmp_path, fake)
+    created = service.create_task_trigger(
+        {
+            "user_id": "user_a",
+            "asset_id": "psa_weather",
+            "trigger_type": "daily",
+            "schedule": {"time_of_day": "08:00"},
+            "timezone": "Asia/Shanghai",
+            "input_values": {
+                "query": "上海亲子两日游安排",
+                "city": "上海",
+                "trip_dates": "下周末",
+            },
+        }
+    )
+    assert isinstance(created, TaskTriggerResult)
+
+    result = await service.fire_task_trigger(
+        created.trigger.trigger_id,
+        "user_a",
+        now=datetime(2026, 4, 25, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert result.status == TaskTriggerRunStatus.SUCCESS
+    assert fake.execute_calls[0]["inputs"]["trip_dates"] == "下周末"
+    assert fake.execute_calls[0]["inputs"]["city"] == "上海"
 
 
 @pytest.mark.asyncio

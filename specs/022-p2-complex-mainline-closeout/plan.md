@@ -1,6 +1,6 @@
 # Implementation Plan: P2-8 Complex Mainline Closeout
 
-**Branch**: `022-p2-complex-mainline-closeout` | **Date**: 2026-04-25 | **Spec**: [spec.md](./spec.md)  
+**Branch**: `022-p2-complex-mainline-closeout` | **Date**: 2026-04-25 | **Spec**: [spec.md](./spec.md)
 **Input**: Feature specification from `/specs/022-p2-complex-mainline-closeout/spec.md`
 
 ## Summary
@@ -9,14 +9,14 @@ Close the P2 natural-language mainline for complex reusable multi-skill tasks. T
 
 ## Technical Context
 
-**Language/Version**: Python 3.12+, Markdown  
-**Primary Dependencies**: Pydantic, pytest, FastAPI, existing P2-2 acquisition service, P2-3 second-level execution, P2-4 personal space, P2-5 auto-composition, P2-6 chat pending state, P2-7 task triggers  
-**Storage**: Existing local skill registry files, `skills/second_level`, personal-space SQLite store, task-trigger SQLite store, run/artifact store, and workspace execution reports  
-**Testing**: pytest unit, service, API, personal-space, task-trigger, skill-library, startup regressions; real `/api/chat` validation with real LLM/network/provider where available  
-**Target Platform**: Local OpenUniflo backend/runtime environment  
-**Project Type**: Layered Python backend service with FastAPI adapters and runtime tools  
-**Performance Goals**: Keep routing and coverage scoring deterministic and local; avoid extra LLM calls for candidate coverage; keep trigger operations lightweight and confirmation-gated  
-**Constraints**: Preserve P2 boundaries; no P3 memory/recommendation/learning; no Market/identity; no formal first-level renderer; no full dialog policy; no distributed scheduler; no mock validation success  
+**Language/Version**: Python 3.12+, Markdown
+**Primary Dependencies**: Pydantic, pytest, FastAPI, existing P2-2 acquisition service, P2-3 second-level execution, P2-4 personal space, P2-5 auto-composition, P2-6 chat pending state, P2-7 task triggers
+**Storage**: Existing local skill registry files, `skills/second_level`, personal-space SQLite store, task-trigger SQLite store, run/artifact store, and workspace execution reports
+**Testing**: pytest unit, service, API, personal-space, task-trigger, skill-library, data-ingest, startup regressions; real `/api/chat` validation with real LLM/network/provider where available
+**Target Platform**: Local OpenUniflo backend/runtime environment
+**Project Type**: Layered Python backend service with FastAPI adapters and runtime tools
+**Performance Goals**: Keep routing and coverage scoring deterministic and local; avoid extra LLM calls for candidate coverage; keep trigger operations lightweight and confirmation-gated
+**Constraints**: Preserve P2 boundaries; no P3 memory/recommendation/learning; no Market/identity; no formal first-level renderer; no full dialog policy; no distributed scheduler; no mock validation success
 **Scale/Scope**: Shared schemas, skill lifecycle routing/acquisition/auto-compose/usability, orchestration chat/API facade, data-ingest connectors, docs/spec artifacts, and focused regression tests
 
 ## Constitution Check
@@ -146,7 +146,9 @@ Agent context update:
 
 ### Increment 5: Trigger Regression, Docs, And Validation
 
+- Persist default and last-successful execution inputs on saved personal-space assets.
 - Preserve P2-7 clarification/confirmation/manual fire behavior for saved complex assets.
+- Inherit saved asset inputs when creating triggers, while allowing explicit user-provided trigger inputs to override defaults.
 - Update architecture, roadmap, matrices, follow-ups, and quickstart evidence.
 - Run required automated and real validation commands.
 
@@ -159,7 +161,7 @@ Automated:
 .venv/bin/pytest tests/task_triggers tests/service/test_task_trigger_api.py -q
 .venv/bin/pytest tests/personal_space -q
 .venv/bin/pytest tests/skill_library/test_skill_acquisition.py tests/skill_library/test_auto_composition.py tests/skill_library/test_natural_language_routing.py tests/skill_library/test_second_level_skill.py -q
-.venv/bin/pytest tests/service/test_api_startup_import.py -q
+.venv/bin/pytest tests/service/test_api_startup_import.py tests/data_ingest/test_service.py -q
 rg -n '"adapter_name"\s*:\s*"mock"|mock-weather|mock weather' skills/user skills/second_level
 git diff --check
 ```

@@ -45,6 +45,14 @@ The city resolution helper is generic to connector execution and is not tied to 
 
 P2-7 trigger clarification, confirmation, daily trigger creation, and manual fire continue to use saved personal-space second-level assets. If an underlying provider later fails semantic verification or execution, the trigger path records structured failure rather than presenting fake success.
 
+## Trigger Input Inheritance Closeout
+
+P2-8 closeout now preserves confirmed execution inputs when a complex second-level skill is saved into personal space. Saved assets carry `default_inputs` and `last_successful_inputs`, populated from the same confirmed inputs used for the successful second-level execution. This includes trip-planning constraints such as `trip_dates`, `city`, `destination`, and the original reusable `query`.
+
+When `/api/chat` proposes a P2-7 trigger for a saved asset, it builds the trigger `input_values` from the asset defaults first, then overlays the most recent successful inputs, then applies explicit business-input overrides from the user's trigger request. A pure scheduling phrase such as "每天早上 8 点更新" does not replace the saved trip query or drop `trip_dates`.
+
+Trigger confirmation displays the final `input_values` that will be persisted. Manual fire and due-trigger execution continue to use the trigger's stored `input_values`; if an asset still lacks a required input, the execution path records a structured failure instead of fabricating parameters.
+
 ## Boundary
 
 P2-8 does not implement P3 memory, recommendation, learning, formal dialog policy, or dynamic orchestration. It does not implement Market, Store, login, identity, permission governance, remote second-level skill retrieval, distributed scheduler workers, or a formal first-level renderer skill.

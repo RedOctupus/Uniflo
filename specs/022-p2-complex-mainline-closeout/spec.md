@@ -171,6 +171,10 @@ After successful execution, the user can save the complex second-level skill and
 - **FR-024**: Post-execution save confirmation MUST keep using personal-space APIs.
 - **FR-025**: Trigger clarification, confirmation, daily 08:00 creation, and manual fire MUST keep working for saved complex second-level assets.
 - **FR-026**: Documentation and quickstart evidence MUST record automated validation, real validation, blockers, cleanup, and remaining follow-ups.
+- **FR-027**: Personal-space assets saved after successful complex second-level execution MUST persist confirmed execution inputs as default and last-successful inputs.
+- **FR-028**: Trigger creation for a saved personal-space asset MUST inherit the asset default and last-successful inputs unless the user explicitly overrides business inputs in the trigger request.
+- **FR-029**: Trigger confirmation MUST display the final `input_values` that will be persisted and used by manual fire or due-trigger execution.
+- **FR-030**: Manual fire and due-trigger execution MUST reuse the trigger's persisted `input_values`; missing required inputs MUST produce structured failure rather than silently replacing them with trigger phrasing.
 
 ### Key Entities
 
@@ -178,6 +182,7 @@ After successful execution, the user can save the complex second-level skill and
 - **Auto-Compose Continuation**: Pending state that preserves the plan, completed acquisition results, current first-level need, pending remote/dependency request, and original chat context.
 - **Provider Evidence**: Metadata showing provider/source type, adapter name if applicable, mock/demo status, report paths, artifact refs, and semantic validation outcome.
 - **Constraint Propagation Context**: Query-derived and input-derived location/city/date constraints passed into data-source skill execution.
+- **Personal Asset Execution Inputs**: Default and last-successful input values captured from confirmed second-level execution and reused by personal-space triggers.
 
 ### Governance Requirements
 
@@ -201,6 +206,7 @@ After successful execution, the user can save the complex second-level skill and
 - **SC-009**: P2-7 regression tests prove trigger clarification, confirmation, daily 08:00 creation, and manual fire still work.
 - **SC-010**: Required regression commands pass or record explicit environment blockers.
 - **SC-011**: Real `/api/chat` validation either completes the complex mainline through save and trigger or records the exact external provider/remote capability boundary that prevents completion.
+- **SC-012**: Regression tests prove saved complex assets persist `trip_dates`, trigger confirmation inherits it, explicit trigger input overrides work, and manual fire no longer fails because confirmed inputs were dropped.
 
 ## Assumptions
 

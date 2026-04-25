@@ -40,6 +40,8 @@ class PersonalSpaceSecondLevelSkillAsset(BaseModel):
     source_second_level_skill_id: str
     source_run_id: Optional[str] = None
     assembly_run_id: Optional[str] = None
+    default_inputs: Dict[str, Any] = Field(default_factory=dict)
+    last_successful_inputs: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -60,6 +62,8 @@ class SavePersonalAssetRequest(BaseModel):
     tags: List[str] = Field(default_factory=list)
     source_run_id: Optional[str] = None
     assembly_run_id: Optional[str] = None
+    default_inputs: Dict[str, Any] = Field(default_factory=dict)
+    last_successful_inputs: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("user_id", "source_second_level_skill_id", "display_name")
     @classmethod
@@ -129,4 +133,3 @@ class PersonalAssetFailure(BaseModel):
     message: str
     details: Dict[str, Any] = Field(default_factory=dict)
     recoverable: bool = False
-

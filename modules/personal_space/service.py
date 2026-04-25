@@ -92,6 +92,8 @@ class PersonalSpaceService:
             source_second_level_skill_id=definition.second_level_skill_id,
             source_run_id=payload.source_run_id or definition.source_refs.source_run_id,
             assembly_run_id=payload.assembly_run_id,
+            default_inputs=payload.default_inputs,
+            last_successful_inputs=payload.last_successful_inputs,
             created_at=now,
             updated_at=now,
         )
@@ -286,4 +288,3 @@ class PersonalSpaceService:
 
     def _safe_error(self, exc: Exception) -> str:
         return str(exc).splitlines()[0][:300]
-
