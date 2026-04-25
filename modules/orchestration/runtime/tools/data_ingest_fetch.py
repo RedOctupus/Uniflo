@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Optional
 
 from modules.business_logic.models import DataRequest
@@ -177,7 +178,38 @@ class DataIngestFetchTool(BaseTool):
                     "adapter_config": resolved_adapter_config,
                 },
             )
-            res = self.success_response(result.model_dump(mode="json"))
+            payload = result.model_dump(mode="json")
+            unsafe_reason = self._unsafe_provider_payload(
+                payload,
+                adapter_name=resolved_adapter,
+            )
+            if unsafe_reason:
+                res = self.fail_response(
+                    msg=unsafe_reason,
+                    summary="Provider output did not satisfy the tool argument policy safety contract.",
+                )
+                res.error_code = ErrorCodes.FETCH_ERROR
+                res.status = "failed"
+                res.metadata.update(
+                    {
+                        "mode": "business" if use_business_mode else "provider",
+                        "resolved_platform": resolved_platform,
+                        "resolved_category": resolved_category,
+                        "resolved_adapter_name": resolved_adapter,
+                        "policy_evidence": {
+                            "policy_source": "deterministic_guardrail",
+                            "safety_blocks": [
+                                {
+                                    "code": "provider_contract_violation",
+                                    "message": unsafe_reason,
+                                    "recoverable": True,
+                                }
+                            ],
+                        },
+                    }
+                )
+                return res
+            res = self.success_response(payload)
             res.status = "completed"
             res.metadata.update(
                 {
@@ -185,6 +217,19 @@ class DataIngestFetchTool(BaseTool):
                     "resolved_platform": resolved_platform,
                     "resolved_category": resolved_category,
                     "resolved_adapter_name": resolved_adapter,
+                    "policy_evidence": {
+                        "policy_source": "llm_agent_policy",
+                        "normalized_inputs": {
+                            "platform": resolved_platform,
+                            "category": resolved_category,
+                            "domain": domain,
+                            "resource": resource,
+                            "query": query,
+                            "constraints": constraints or {},
+                            "adapter_config": resolved_adapter_config,
+                        },
+                        "safety_blocks": [],
+                    },
                 }
             )
             if router_reason:
@@ -209,3 +254,19 @@ class DataIngestFetchTool(BaseTool):
             res.error_code = ErrorCodes.FETCH_ERROR
             res.status = "failed"
             return res
+
+    @staticmethod
+    def _unsafe_provider_payload(payload: dict[str, Any], *, adapter_name: str) -> str:
+        adapter = (adapter_name or "").lower()
+        errors = payload.get("errors") or []
+        if errors:
+            return f"Provider returned errors: {errors[0]}"
+        records = payload.get("records") or []
+        provider_backed = bool(adapter and adapter != "mock")
+        if provider_backed and not records:
+            return "Provider-backed result returned no usable records."
+        text = json.dumps(payload, ensure_ascii=False).lower()
+        for marker in ("mock", "demo", "placeholder", "usage:", "command not found"):
+            if provider_backed and marker in text:
+                return f"Provider output contains unsafe marker: {marker}"
+        return ""

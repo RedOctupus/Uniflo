@@ -19,6 +19,8 @@ from modules.skill_lifecycle.skill_registry.sources.manager import (
     skill_source_manager,
 )
 from modules.skill_lifecycle.skill_registry.usability import SkillUsabilityVerifier
+from modules.orchestration.skill_runtime.llm_agent_policy import policy_service
+from shared.schemas.llm_agent_policy import PolicyContext, PolicyRisk, PolicyTask
 from shared.schemas.skill_acquisition import (
     PendingRemoteCandidate,
     SkillAcquisitionDependencyConfirmation,
@@ -782,7 +784,7 @@ class SkillAcquisitionService:
         candidate_evidence: dict[str, Any] | None = None,
     ) -> SkillAcquisitionResult | None:
         bundle = self.library.load_bundle(manifest.skill_id)
-        verification_inputs = self._verification_inputs_from_acquisition(request, need)
+        verification_inputs = await self._verification_inputs_from_acquisition(request, need)
         candidate_evidence = candidate_evidence or self._manifest_identity_seed(manifest)
         gate = await self.usability_verifier.verify(
             bundle=bundle,
@@ -1093,13 +1095,58 @@ class SkillAcquisitionService:
             return "open_meteo"
         return "mock"
 
-    @staticmethod
-    def _verification_inputs_from_acquisition(
+    async def _verification_inputs_from_acquisition(
+        self,
         request: SkillAcquisitionRequest, need: SkillAcquisitionNeed
     ) -> dict[str, Any]:
-        if request.verification_inputs:
-            return dict(request.verification_inputs)
-        return {"query": request.query, **need.constraints}
+        fallback = (
+            dict(request.verification_inputs)
+            if request.verification_inputs
+            else {"query": request.query, **need.constraints}
+        )
+        decision = await policy_service.normalize_arguments(
+            PolicyContext(
+                policy_task=PolicyTask.SKILL_INPUTS,
+                user_text=request.query,
+                known_inputs=fallback,
+                required_inputs=["query"],
+                skill_context={
+                    "platform": request.platform or need.platform,
+                    "category": request.category or need.category,
+                    "need": need.model_dump(mode="json"),
+                },
+                tool_context={
+                    "tool_name": "skill_acquisition_verification",
+                    "allowed_fields": list(
+                        dict.fromkeys(
+                            [
+                                "query",
+                                "city",
+                                "location",
+                                "destination",
+                                "to_city",
+                                "from_city",
+                                "date_range",
+                                "travelers",
+                                *fallback.keys(),
+                                *need.constraints.keys(),
+                            ]
+                        )
+                    ),
+                },
+                risk_level=PolicyRisk.MEDIUM,
+            ),
+            fallback_inputs=fallback,
+        )
+        normalized = dict(fallback)
+        normalized.update(
+            {
+                key: value
+                for key, value in decision.normalized_inputs.items()
+                if value not in (None, "")
+            }
+        )
+        return normalized
 
     def _pending_candidate(
         self,

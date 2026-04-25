@@ -7,7 +7,9 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
+from modules.orchestration.skill_runtime.llm_agent_policy import policy_service
 from shared.config.backend_config import config
+from shared.schemas.llm_agent_policy import PolicyContext, PolicyRisk, PolicyTask
 from shared.schemas.personal_space import (
     PersonalAssetFailure,
     PersonalAssetResult,
@@ -257,6 +259,38 @@ class SecondLevelAutoCompositionService:
                     **dict(continuation.get("pending_acquisition_request") or {})
                 )
             else:
+                fallback_verification_inputs = need.verification_inputs or payload.validation_inputs
+                mapped = await policy_service.normalize_arguments(
+                    PolicyContext(
+                        policy_task=PolicyTask.SKILL_INPUTS,
+                        user_text=need.query,
+                        original_user_input=payload.user_need,
+                        known_inputs=dict(fallback_verification_inputs or {}),
+                        required_inputs=["query"],
+                        skill_context=need.model_dump(mode="json"),
+                        tool_context={
+                            "tool_name": "auto_compose_verification_inputs",
+                            "allowed_fields": list(
+                                dict.fromkeys(
+                                    [
+                                        "query",
+                                        "city",
+                                        "location",
+                                        "destination",
+                                        "date_range",
+                                        "travelers",
+                                        *dict(fallback_verification_inputs or {}).keys(),
+                                    ]
+                                )
+                            ),
+                        },
+                        risk_level=PolicyRisk.MEDIUM,
+                    ),
+                    fallback_inputs={
+                        "query": need.query,
+                        **dict(fallback_verification_inputs or {}),
+                    },
+                )
                 acquisition_request = SkillAcquisitionRequest(
                     query=need.query,
                     platform=need.platform,
@@ -266,8 +300,8 @@ class SecondLevelAutoCompositionService:
                     allow_create_fallback=payload.allow_create_fallback,
                     remote_sources=payload.remote_sources,
                     remote_source_ref=payload.remote_source_ref,
-                    verification_inputs=need.verification_inputs
-                    or payload.validation_inputs,
+                    verification_inputs=mapped.normalized_inputs
+                    or fallback_verification_inputs,
                 )
             try:
                 result = await self._maybe_await(

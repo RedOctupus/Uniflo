@@ -16,12 +16,13 @@
 > 8. 已完成：`P2-7` 二级 skill 触发执行
 > 9. 已完成：`P2-8` 复杂多一级 skill 主链路 closeout
 > 10. 已完成：`P2-9` 主链路可靠性收尾
-> 11. 下一步：`P2-11` 二级 skill 数据流联动执行
-> 12. 随后：`P2-11` 二级数据流联动、`P2-12` LLM dialog policy、`P2-13` first-level renderer skill
-> 13. P3：memory、recommendation、learning、更广 recovery
-> 14. P4：identity、permission、Market
+> 11. 已完成：`P2-10` 远程 skill 安装与依赖执行收尾
+> 12. 已完成：`P2-11` LLM-agent dialog 与 tool argument policy
+> 13. 下一步：`P2-12` 二级数据流联动、`P2-13` first-level renderer skill
+> 14. P3：memory、recommendation、learning、更广 recovery
+> 15. P4：identity、permission、Market
 
-当前状态：`008` 已覆盖 creation framework；`009` 与 `014` 已覆盖一级 skill acquisition 和远程 usability hardening；`010` 已覆盖二级 skill 最小组装 / 执行；`013` 已覆盖个人空间最小资产化；`015` 已覆盖 P2-5 二级 skill 自动编排创建保存；`016`-`023` 已覆盖主交互路由、参数确认执行、保存/调整、触发执行、复杂多一级主链路 closeout 和主链路可靠性真实场景回归；`024` 已覆盖远程 skill 安装、identity matching、依赖确认/安装和执行验证。下一步测试重点应进入 `P2-11` 二级 skill 数据流联动执行。
+当前状态：`008` 已覆盖 creation framework；`009` 与 `014` 已覆盖一级 skill acquisition 和远程 usability hardening；`010` 已覆盖二级 skill 最小组装 / 执行；`013` 已覆盖个人空间最小资产化；`015` 已覆盖 P2-5 二级 skill 自动编排创建保存；`016`-`023` 已覆盖主交互路由、参数确认执行、保存/调整、触发执行、复杂多一级主链路 closeout 和主链路可靠性真实场景回归；`024` 已覆盖远程 skill 安装、identity matching、依赖确认/安装和执行验证；`025` 已覆盖 LLM-agent dialog 与 tool argument policy。下一步测试重点应进入 `P2-12` 二级数据流联动执行。
 
 ## P1 测试入口
 

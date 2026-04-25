@@ -15,8 +15,8 @@ async def test_data_ingest_fetch_provider_mode_compatible(monkeypatch):
                 "platform": "taobao",
                 "category": "product",
                 "query": "手机",
-                "records": [],
-                "total": 0,
+                "records": [{"id": "r1", "title": "result"}],
+                "total": 1,
                 "batch_id": "b1",
                 "fetched_at": "2026-01-01T00:00:00Z",
                 "ttl_seconds": 1800,
@@ -54,8 +54,8 @@ async def test_data_ingest_fetch_provider_mode_merges_constraints_into_adapter_c
                 "platform": "weather",
                 "category": "forecast",
                 "query": "查一下天津明天天气",
-                "records": [],
-                "total": 0,
+                "records": [{"id": "weather_tianjin", "title": "Tianjin weather"}],
+                "total": 1,
                 "batch_id": "b1",
                 "fetched_at": "2026-01-01T00:00:00Z",
                 "ttl_seconds": 1800,
@@ -90,6 +90,46 @@ async def test_data_ingest_fetch_provider_mode_merges_constraints_into_adapter_c
 
     assert result.success is True
     assert result.metadata["mode"] == "provider"
+    assert result.metadata["policy_evidence"]["policy_source"] == "llm_agent_policy"
+
+
+@pytest.mark.asyncio
+async def test_data_ingest_fetch_provider_empty_real_output_is_failure(monkeypatch):
+    tool = DataIngestFetchTool()
+
+    class _FakeResult:
+        def model_dump(self, mode: str = "json"):
+            return {
+                "platform": "weather",
+                "category": "forecast",
+                "query": "Shanghai weather tomorrow",
+                "records": [],
+                "total": 0,
+                "batch_id": "empty",
+                "fetched_at": "2026-01-01T00:00:00Z",
+                "ttl_seconds": 1800,
+                "is_cached": False,
+                "errors": [],
+            }
+
+    async def _fake_fetch(**kwargs):
+        return _FakeResult()
+
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
+        _fake_fetch,
+    )
+
+    result = await tool.execute(
+        platform="weather",
+        category="forecast",
+        query="Shanghai weather tomorrow",
+        adapter_name="open_meteo",
+    )
+
+    assert result.success is False
+    assert result.status == "failed"
+    assert result.metadata["policy_evidence"]["safety_blocks"][0]["code"] == "provider_contract_violation"
 
 
 @pytest.mark.asyncio
@@ -102,8 +142,8 @@ async def test_data_ingest_fetch_business_mode_routes_then_fetch(monkeypatch):
                 "platform": "weather",
                 "category": "forecast",
                 "query": "查上海未来三天天气",
-                "records": [],
-                "total": 0,
+                "records": [{"id": "weather_shanghai", "title": "Shanghai weather"}],
+                "total": 1,
                 "batch_id": "b2",
                 "fetched_at": "2026-01-01T00:00:00Z",
                 "ttl_seconds": 1800,
@@ -147,8 +187,8 @@ async def test_data_ingest_fetch_business_mode_routes_travel_to_meituan(monkeypa
                 "platform": "meituan",
                 "category": "attraction",
                 "query": "北京故宫门票",
-                "records": [],
-                "total": 0,
+                "records": [{"id": "ticket_1", "title": "北京故宫门票"}],
+                "total": 1,
                 "batch_id": "b3",
                 "fetched_at": "2026-01-01T00:00:00Z",
                 "ttl_seconds": 1800,
@@ -194,8 +234,8 @@ async def test_data_ingest_fetch_business_mode_routes_ticket_alias_to_meituan(
                 "platform": "meituan",
                 "category": "attraction",
                 "query": "北京故宫门票套票",
-                "records": [],
-                "total": 0,
+                "records": [{"id": "ticket_2", "title": "北京故宫门票套票"}],
+                "total": 1,
                 "batch_id": "b-ticket",
                 "fetched_at": "2026-01-01T00:00:00Z",
                 "ttl_seconds": 1800,
@@ -241,8 +281,8 @@ async def test_data_ingest_fetch_business_mode_routes_local_life_food_to_meituan
                 "platform": "meituan",
                 "category": "food",
                 "query": "上海适合约会的餐厅团购",
-                "records": [],
-                "total": 0,
+                "records": [{"id": "food_1", "title": "上海餐厅团购"}],
+                "total": 1,
                 "batch_id": "b4",
                 "fetched_at": "2026-01-01T00:00:00Z",
                 "ttl_seconds": 1800,

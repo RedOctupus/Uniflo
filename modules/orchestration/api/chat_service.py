@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from modules.audit_trace.store import workflow_store
 from modules.orchestration.agents.uniflo import UniFlo
 from modules.orchestration.run.engine import RunEngine
+from modules.orchestration.skill_runtime.llm_agent_policy import policy_service
 from modules.skill_lifecycle.public_api import (
     acquire_first_level_skill,
     auto_compose_second_level_skill,
@@ -31,6 +32,13 @@ from modules.task_triggers.public_api import (
     resume_task_trigger,
 )
 from shared.schemas.personal_space import PersonalAssetStatus
+from shared.schemas.llm_agent_policy import (
+    DialogPolicyDecision,
+    PolicyContext,
+    PolicyRisk,
+    PolicySource,
+    PolicyTask,
+)
 from shared.schemas.natural_language_routing import (
     CandidatePresentationSummary,
     ConstraintMatchDecision,
@@ -689,7 +697,7 @@ class ChatAgentRuntime:
             status="completed",
         )
         state_type = pending.get("state_type")
-        intent = self._classify_dialog_intent(prompt, pending)
+        intent = await self._classify_dialog_intent(prompt, pending)
         if state_type in {
             NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value,
             NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value,
@@ -835,7 +843,7 @@ class ChatAgentRuntime:
 
         if state_type == NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION.value:
             return await self._handle_trigger_confirmation(
-                prompt, session_id, run_id, pending
+                prompt, session_id, run_id, pending, dialog_intent=intent
             )
 
         self._clear_pending_state(session_id)
@@ -908,7 +916,7 @@ class ChatAgentRuntime:
                 },
             )
 
-        proposal = self._build_trigger_create_proposal(prompt, user_id)
+        proposal = await self._build_trigger_create_proposal(prompt, user_id)
         if proposal.get("missing"):
             pending = NaturalLanguagePendingState(
                 state_type=NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION,
@@ -958,23 +966,33 @@ class ChatAgentRuntime:
         session_id: str,
         run_id: str,
         pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
-        normalized = (prompt or "").strip().lower()
-        if self._is_rejection(normalized):
+        intent = dialog_intent or await self._classify_dialog_intent(prompt, pending)
+        if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
             self._clear_pending_state(session_id)
             return self._chat_return(
                 "已取消定时任务操作。",
                 "success",
                 session_id,
                 run_id,
-                {"pending_state": "trigger_confirmation_cancelled"},
+                {
+                    "pending_state": "trigger_confirmation_cancelled",
+                    "dialog_intent": intent.model_dump(mode="json"),
+                    "policy_evidence": intent.policy_evidence,
+                },
             )
-        if not self._is_confirmation(normalized):
+        if intent.intent != DialogIntentType.CONFIRM_EXECUTION or not intent.safe_to_advance:
             return self._trigger_waiting_return(
                 session_id,
                 run_id,
                 "请明确回复“确认”继续，或回复“取消”。",
-                {"pending_state": "trigger_confirmation"},
+                {
+                    "pending_state": "trigger_confirmation",
+                    "dialog_intent": intent.model_dump(mode="json"),
+                    "policy_evidence": intent.policy_evidence,
+                },
             )
 
         metadata = pending.get("metadata") or {}
@@ -1006,7 +1024,11 @@ class ChatAgentRuntime:
                 "failed",
                 session_id,
                 run_id,
-                {"trigger_failure": payload},
+                {
+                    "trigger_failure": payload,
+                    "dialog_intent": intent.model_dump(mode="json"),
+                    "policy_evidence": intent.policy_evidence,
+                },
             )
         self._clear_pending_state(session_id)
         content = "定时任务已创建。" if action == "create" else "定时任务已更新。"
@@ -1015,7 +1037,12 @@ class ChatAgentRuntime:
             "success",
             session_id,
             run_id,
-            {"trigger_result": payload, "trigger_action": action},
+            {
+                "trigger_result": payload,
+                "trigger_action": action,
+                "dialog_intent": intent.model_dump(mode="json"),
+                "policy_evidence": intent.policy_evidence,
+            },
         )
 
     async def _handle_trigger_clarification(
@@ -1032,7 +1059,7 @@ class ChatAgentRuntime:
         user_id = "default_user"
 
         if action == "create":
-            proposal = self._build_trigger_create_proposal(combined, user_id)
+            proposal = await self._build_trigger_create_proposal(combined, user_id)
             if proposal.get("missing"):
                 next_pending = NaturalLanguagePendingState(
                     state_type=NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION,
@@ -1136,7 +1163,7 @@ class ChatAgentRuntime:
             {"pending_state": "trigger_clarification", "trigger_action": action},
         )
 
-    def _build_trigger_create_proposal(self, prompt: str, user_id: str) -> dict[str, Any]:
+    async def _build_trigger_create_proposal(self, prompt: str, user_id: str) -> dict[str, Any]:
         assets = self._dump_model(list_second_level_skill_assets(user_id)).get("items") or []
         active_assets = [
             item
@@ -1161,6 +1188,36 @@ class ChatAgentRuntime:
                 partial.update(schedule)
             return {"missing": missing, "partial_proposal": partial}
         assert asset is not None and schedule is not None
+        input_values = self._trigger_input_values(prompt, asset)
+        mapped = await policy_service.normalize_arguments(
+            PolicyContext(
+                policy_task=PolicyTask.TOOL_ARGUMENTS,
+                user_text=prompt,
+                known_inputs=input_values,
+                required_inputs=["query"] if "query" in input_values else [],
+                skill_context={"asset": asset},
+                tool_context={
+                    "tool_name": "task_trigger_create",
+                    "allowed_fields": list(
+                        dict.fromkeys(
+                            [
+                                "query",
+                                "city",
+                                "destination",
+                                "location",
+                                "trip_dates",
+                                "travel_dates",
+                                "date_range",
+                                "dates",
+                                *input_values.keys(),
+                            ]
+                        )
+                    ),
+                },
+                risk_level=PolicyRisk.HIGH,
+            ),
+            fallback_inputs=input_values,
+        )
         return {
             "request": {
                 "user_id": user_id,
@@ -1168,7 +1225,8 @@ class ChatAgentRuntime:
                 "trigger_type": schedule["trigger_type"],
                 "schedule": schedule["schedule"],
                 "timezone": "Asia/Shanghai",
-                "input_values": self._trigger_input_values(prompt, asset),
+                "input_values": mapped.normalized_inputs or input_values,
+                "policy_evidence": policy_service.evidence(mapped),
             }
         }
 
@@ -1598,7 +1656,7 @@ class ChatAgentRuntime:
         *,
         dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
-        intent = dialog_intent or self._classify_dialog_intent(prompt, pending)
+        intent = dialog_intent or await self._classify_dialog_intent(prompt, pending)
         if intent.intent == DialogIntentType.ADJUSTMENT_REQUEST and intent.safe_to_advance:
             return await self._start_post_execution_adjustment(
                 prompt, session_id, run_id, pending, dialog_intent=intent
@@ -1943,7 +2001,7 @@ class ChatAgentRuntime:
         *,
         dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
-        intent = dialog_intent or self._classify_dialog_intent(prompt, pending)
+        intent = dialog_intent or await self._classify_dialog_intent(prompt, pending)
         metadata = pending.get("metadata") or {}
         continuation = dict(metadata.get("auto_compose_continuation") or {})
         request = dict(continuation.get("request") or {})
@@ -2469,7 +2527,7 @@ class ChatAgentRuntime:
     ) -> dict[str, Any]:
         acquisition_request = dict(pending.get("acquisition_request") or {})
         state_type = pending.get("state_type")
-        intent = self._classify_dialog_intent(prompt, pending)
+        intent = await self._classify_dialog_intent(prompt, pending)
         if state_type == NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value:
             if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
                 acquisition_request["remote_confirmation"] = (
@@ -2739,18 +2797,46 @@ class ChatAgentRuntime:
                     pass
 
         values = {key: value for key, value in values.items() if key in required and value}
+        policy_decision = await policy_service.normalize_arguments(
+            PolicyContext(
+                policy_task=PolicyTask.SKILL_INPUTS,
+                user_text=reply,
+                original_user_input=original,
+                pending_state=pending,
+                known_inputs=values,
+                required_inputs=required,
+                skill_context={
+                    "candidate": pending.get("candidate") or {},
+                    "route_result": pending.get("route_result") or {},
+                },
+                tool_context={"allowed_fields": required},
+                risk_level=PolicyRisk.MEDIUM,
+            ),
+            fallback_inputs=values,
+        )
+        policy_values = {
+            key: value
+            for key, value in policy_decision.normalized_inputs.items()
+            if key in required and value
+        }
+        values.update(policy_values)
         missing = [key for key in required if not values.get(key)]
         return ParameterExtractionDecision(
             values=values,
             missing_inputs=missing,
-            confidence=0.82 if values else 0.2,
+            confidence=max(policy_decision.confidence, 0.82 if values else 0.2),
             reason=(
-                "Extracted required inputs from original request and non-dialog reply."
+                policy_decision.reason
+                or "Extracted required inputs from original request and non-dialog reply."
                 if values
                 else "No required inputs could be extracted."
             ),
-            source=NaturalLanguageClassifierSource.DETERMINISTIC,
+            source=NaturalLanguageClassifierSource.LLM
+            if policy_decision.source == PolicySource.LLM_AGENT
+            else NaturalLanguageClassifierSource.DETERMINISTIC,
+            fallback_reason=policy_decision.fallback_reason,
             ignored_reply_as_dialog_intent=ignored_reply,
+            policy_evidence=policy_service.evidence(policy_decision),
         )
 
     @staticmethod
@@ -2967,34 +3053,238 @@ class ChatAgentRuntime:
             cleaned += "天气"
         return cleaned.strip(" ，,。.!！?？") or (text or "").strip()
 
-    def _classify_dialog_intent(
+    async def _classify_dialog_intent(
         self, text: str, pending: dict[str, Any]
     ) -> DialogIntentDecision:
         deterministic = self._deterministic_dialog_intent(text, pending)
-        if self._dialog_intent_classifier is None:
-            return deterministic
-        try:
-            raw = self._dialog_intent_classifier(text, pending)
-            decision = (
-                raw
-                if isinstance(raw, DialogIntentDecision)
-                else DialogIntentDecision.model_validate(raw)
-            )
-        except Exception as exc:
-            return deterministic.model_copy(
-                update={
-                    "source": NaturalLanguageClassifierSource.FALLBACK,
-                    "fallback_reason": f"dialog_intent_classifier_failed:{exc}",
-                }
-            )
-        if decision.confidence < 0.45:
-            return deterministic.model_copy(
-                update={
-                    "source": NaturalLanguageClassifierSource.FALLBACK,
-                    "fallback_reason": "dialog_intent_confidence_too_low",
-                }
-            )
-        return decision
+        allowed_actions = self._allowed_dialog_actions(pending)
+        fallback_policy = self._dialog_policy_from_intent(
+            deterministic,
+            allowed_actions=allowed_actions,
+            pending=pending,
+        )
+        context = PolicyContext(
+            policy_task=PolicyTask.DIALOG_INTENT,
+            user_text=text,
+            original_user_input=pending.get("original_user_input") or "",
+            pending_state=pending,
+            allowed_actions=allowed_actions,
+            known_inputs=dict(pending.get("collected_inputs") or {}),
+            required_inputs=list(pending.get("missing_inputs") or []),
+            risk_level=self._dialog_risk(pending),
+        )
+        if self._dialog_intent_classifier is not None:
+            try:
+                raw = self._dialog_intent_classifier(text, pending)
+                decision = (
+                    raw
+                    if isinstance(raw, DialogIntentDecision)
+                    else DialogIntentDecision.model_validate(raw)
+                )
+                if decision.confidence >= 0.45:
+                    policy_evidence = policy_service.evidence(
+                        self._dialog_policy_from_intent(
+                            decision,
+                            allowed_actions=allowed_actions,
+                            pending=pending,
+                        )
+                    )
+                    return decision.model_copy(update={"policy_evidence": policy_evidence})
+            except Exception as exc:
+                deterministic = deterministic.model_copy(
+                    update={
+                        "source": NaturalLanguageClassifierSource.FALLBACK,
+                        "fallback_reason": f"dialog_intent_classifier_failed:{exc}",
+                    }
+                )
+                fallback_policy = self._dialog_policy_from_intent(
+                    deterministic,
+                    allowed_actions=allowed_actions,
+                    pending=pending,
+                )
+        policy_decision = await policy_service.decide_dialog(
+            context,
+            fallback_decision=fallback_policy,
+        )
+        mapped_intent = self._intent_from_policy_decision(policy_decision.decision)
+        source = (
+            NaturalLanguageClassifierSource.LLM
+            if policy_decision.source == PolicySource.LLM_AGENT
+            else NaturalLanguageClassifierSource.FALLBACK
+            if policy_decision.source == PolicySource.FALLBACK
+            else NaturalLanguageClassifierSource.DETERMINISTIC
+        )
+        safe = bool(
+            policy_decision.allowed_action
+            and policy_decision.allowed_action in allowed_actions
+            and not policy_decision.safety_blocks
+            and policy_decision.confidence >= 0.45
+        )
+        return DialogIntentDecision(
+            intent=mapped_intent,
+            confidence=policy_decision.confidence,
+            reason=policy_decision.reason,
+            source=source,
+            fallback_reason=policy_decision.fallback_reason,
+            safe_to_advance=safe,
+            policy_evidence=policy_service.evidence(policy_decision),
+        )
+
+    @staticmethod
+    def _intent_from_policy_decision(decision: str) -> DialogIntentType:
+        normalized = (decision or "").strip().lower()
+        mapping = {
+            "confirm": DialogIntentType.CONFIRM_EXECUTION,
+            "confirm_candidate": DialogIntentType.CONFIRM_CANDIDATE,
+            "confirm_execution": DialogIntentType.CONFIRM_EXECUTION,
+            "parameter_confirmation": DialogIntentType.CONFIRM_EXECUTION,
+            "remote_confirmation": DialogIntentType.CONFIRM_EXECUTION,
+            "dependency_confirmation": DialogIntentType.CONFIRM_EXECUTION,
+            "reject": DialogIntentType.REJECT_OR_CANCEL,
+            "reject_or_cancel": DialogIntentType.REJECT_OR_CANCEL,
+            "cancel": DialogIntentType.REJECT_OR_CANCEL,
+            "modify": DialogIntentType.PROVIDE_MISSING_INPUT,
+            "input_completion": DialogIntentType.PROVIDE_MISSING_INPUT,
+            "provide_missing_input": DialogIntentType.PROVIDE_MISSING_INPUT,
+            "save": DialogIntentType.SAVE,
+            "end_without_save": DialogIntentType.END_WITHOUT_SAVE,
+            "adjust": DialogIntentType.ADJUSTMENT_REQUEST,
+            "adjustment_request": DialogIntentType.ADJUSTMENT_REQUEST,
+            "trigger_create": DialogIntentType.CONFIRM_EXECUTION,
+            "trigger_control": DialogIntentType.CONFIRM_EXECUTION,
+            "clarification_continue": DialogIntentType.PROVIDE_MISSING_INPUT,
+        }
+        return mapping.get(normalized, DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS)
+
+    def _dialog_policy_from_intent(
+        self,
+        intent: DialogIntentDecision,
+        *,
+        allowed_actions: list[str],
+        pending: dict[str, Any],
+    ) -> DialogPolicyDecision:
+        allowed_action = self._allowed_action_for_intent(intent.intent, pending)
+        if allowed_action not in allowed_actions:
+            allowed_action = ""
+        return DialogPolicyDecision(
+            decision=intent.intent.value,
+            confidence=intent.confidence,
+            allowed_action=allowed_action if intent.safe_to_advance else "",
+            reason=intent.reason,
+            missing_inputs=list(pending.get("missing_inputs") or []),
+            next_mutation=self._next_mutation_for_action(allowed_action),
+            risk=self._dialog_risk(pending),
+            source=PolicySource.DETERMINISTIC_GUARDRAIL
+            if intent.source == NaturalLanguageClassifierSource.DETERMINISTIC
+            else PolicySource.FALLBACK,
+            fallback_reason=intent.fallback_reason,
+        )
+
+    @staticmethod
+    def _allowed_dialog_actions(pending: dict[str, Any]) -> list[str]:
+        state_type = pending.get("state_type") or ""
+        mapping = {
+            NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value: [
+                "confirm_candidate",
+                "reject_or_cancel",
+                "adjustment_request",
+            ],
+            NaturalLanguagePendingStateType.INPUT_COMPLETION.value: [
+                "provide_missing_input",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value: [
+                "confirm_execution",
+                "provide_missing_input",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value: [
+                "confirm_execution",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION.value: [
+                "confirm_execution",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value: [
+                "confirm_execution",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value: [
+                "confirm_execution",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value: [
+                "save",
+                "end_without_save",
+                "adjustment_request",
+            ],
+            NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION.value: [
+                "confirm_execution",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION.value: [
+                "provide_missing_input",
+                "reject_or_cancel",
+            ],
+            NaturalLanguagePendingStateType.CLARIFICATION.value: [
+                "provide_missing_input",
+                "reject_or_cancel",
+            ],
+        }
+        return mapping.get(state_type, [])
+
+    @staticmethod
+    def _allowed_action_for_intent(
+        intent: DialogIntentType, pending: dict[str, Any]
+    ) -> str:
+        state_type = pending.get("state_type") or ""
+        if intent == DialogIntentType.REJECT_OR_CANCEL:
+            return "reject_or_cancel"
+        if intent == DialogIntentType.CONFIRM_CANDIDATE:
+            return "confirm_candidate"
+        if intent == DialogIntentType.CONFIRM_EXECUTION:
+            return "confirm_execution"
+        if intent == DialogIntentType.PROVIDE_MISSING_INPUT:
+            return "provide_missing_input"
+        if intent == DialogIntentType.SAVE:
+            return "save"
+        if intent == DialogIntentType.END_WITHOUT_SAVE:
+            return "end_without_save"
+        if intent == DialogIntentType.ADJUSTMENT_REQUEST:
+            return "adjustment_request"
+        return "provide_missing_input" if state_type == NaturalLanguagePendingStateType.CLARIFICATION.value else ""
+
+    @staticmethod
+    def _next_mutation_for_action(action: str) -> str:
+        return {
+            "confirm_candidate": "collect_or_confirm_parameters",
+            "confirm_execution": "execute_or_continue_confirmed_operation",
+            "reject_or_cancel": "cancel_pending_operation",
+            "save": "save_second_level_skill_asset",
+            "end_without_save": "clear_pending_review",
+            "adjustment_request": "auto_compose_adjusted_second_level_skill",
+            "provide_missing_input": "update_pending_inputs",
+        }.get(action, "")
+
+    @staticmethod
+    def _dialog_risk(pending: dict[str, Any]) -> PolicyRisk:
+        state_type = pending.get("state_type") or ""
+        if state_type in {
+            NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION.value,
+        }:
+            return PolicyRisk.HIGH
+        if state_type in {
+            NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
+            NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value,
+        }:
+            return PolicyRisk.MEDIUM
+        return PolicyRisk.LOW
 
     def _deterministic_dialog_intent(
         self, text: str, pending: dict[str, Any]
@@ -3036,11 +3326,17 @@ class ChatAgentRuntime:
             NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION.value,
             NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value,
             NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION.value,
         }:
             if confirm and not asks_question:
                 intent = DialogIntentType.CONFIRM_EXECUTION
                 safe = True
                 reason = "Reply explicitly confirms a high-risk acquisition continuation."
+        elif state_type == NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION.value:
+            if normalized and not asks_question:
+                intent = DialogIntentType.PROVIDE_MISSING_INPUT
+                safe = True
+                reason = "Reply provides missing trigger information."
         elif state_type == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value:
             if self._is_adjustment_intent(normalized):
                 intent = DialogIntentType.ADJUSTMENT_REQUEST

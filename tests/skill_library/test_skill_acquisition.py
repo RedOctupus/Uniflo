@@ -16,7 +16,10 @@ from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetc
 from modules.orchestration.runtime.tools.skill_registry import SkillFirstLevelAcquireTool
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
+from modules.orchestration.skill_runtime.llm_agent_policy import set_test_policy_fake
 from shared.schemas.skill_acquisition import (
+    SkillAcquisitionNeed,
+    SkillAcquisitionRequest,
     SkillAcquisitionResult,
     SkillAcquisitionStage,
     SkillAcquisitionStatus,
@@ -39,6 +42,52 @@ class FakeSourceManager:
 
     def get_source(self, source_type):
         return self.sources[SkillSourceType(source_type)]
+
+
+@pytest.mark.asyncio
+async def test_acquisition_verification_inputs_use_policy_mapping():
+    service = SkillAcquisitionService()
+    request = SkillAcquisitionRequest(query="weather for 上海 tomorrow")
+    need = SkillAcquisitionNeed(
+        original_query=request.query,
+        normalized_query=request.query,
+        platform="weather",
+        category="forecast",
+        constraints={},
+    )
+
+    def fake_policy(_context):
+        return {
+            "normalized_inputs": {
+                "query": "weather for Shanghai tomorrow",
+                "location": "Shanghai",
+                "date_range": "tomorrow",
+            },
+            "field_sources": [
+                {
+                    "field": "location",
+                    "value_summary": "Shanghai",
+                    "source_type": "user_text",
+                    "confidence": 0.9,
+                }
+            ],
+            "missing_inputs": [],
+            "schema_errors": [],
+            "confidence": 0.9,
+            "reason": "mapped acquisition verification input",
+            "source": "llm_agent",
+            "model_provider": "test-llm",
+        }
+
+    set_test_policy_fake(fake_policy)
+    try:
+        inputs = await service._verification_inputs_from_acquisition(request, need)
+    finally:
+        set_test_policy_fake(None)
+
+    assert inputs["query"] == "weather for Shanghai tomorrow"
+    assert inputs["location"] == "Shanghai"
+    assert inputs["date_range"] == "tomorrow"
 
 
 class SpyLocalSkillSource(LocalSkillSource):

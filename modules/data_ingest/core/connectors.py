@@ -591,7 +591,11 @@ class WeatherConnector(BaseConnector):
             if not results:
                 raise ValueError(f"no weather location matched query='{location_query}'")
 
-            location = results[0]
+            location = _select_open_meteo_location(location_query, results)
+            if not location:
+                raise ValueError(
+                    f"weather location match for query='{location_query}' was ambiguous or low confidence"
+                )
             latitude = location["latitude"]
             longitude = location["longitude"]
             place_name = location.get("name") or location_query
@@ -664,7 +668,7 @@ async def _open_meteo_geocode(
         "https://geocoding-api.open-meteo.com/v1/search",
         params={
             "name": location_query,
-            "count": 1,
+            "count": 10,
             "language": "zh",
             "format": "json",
         },
@@ -673,3 +677,52 @@ async def _open_meteo_geocode(
     geo_payload = geo_response.json()
     results = geo_payload.get("results") or []
     return results if isinstance(results, list) else []
+
+
+def _select_open_meteo_location(
+    location_query: str, results: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    normalized_query = str(location_query or "").strip().lower()
+    if not normalized_query:
+        return None
+    exact = [
+        item
+        for item in results
+        if str(item.get("name") or "").strip().lower() == normalized_query
+    ]
+    candidates = exact or results
+    if not candidates:
+        return None
+    ranked = sorted(
+        candidates,
+        key=lambda item: (
+            int(item.get("population") or 0),
+            _feature_rank(str(item.get("feature_code") or "")),
+        ),
+        reverse=True,
+    )
+    selected = ranked[0]
+    if _is_low_confidence_open_meteo_location(selected):
+        return None
+    return selected
+
+
+def _feature_rank(feature_code: str) -> int:
+    code = feature_code.upper()
+    if code == "PPLC":
+        return 4
+    if code == "PPLA":
+        return 3
+    if code.startswith("PPLA"):
+        return 2
+    if code.startswith("PPL"):
+        return 1
+    return 0
+
+
+def _is_low_confidence_open_meteo_location(location: dict[str, Any]) -> bool:
+    feature_code = str(location.get("feature_code") or "").upper()
+    population = int(location.get("population") or 0)
+    if population > 0:
+        return False
+    return feature_code in {"PPL", "PPLX"} or not feature_code

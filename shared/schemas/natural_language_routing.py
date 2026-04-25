@@ -179,6 +179,7 @@ class DialogIntentDecision(BaseModel):
     source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC
     fallback_reason: str = ""
     safe_to_advance: bool = False
+    policy_evidence: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("confidence")
     @classmethod
@@ -198,6 +199,7 @@ class ParameterExtractionDecision(BaseModel):
     source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC
     fallback_reason: str = ""
     ignored_reply_as_dialog_intent: bool = False
+    policy_evidence: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("confidence")
     @classmethod

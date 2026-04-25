@@ -32,5 +32,5 @@ Do not commit `.env`, API keys, generated logs, or workspace artifacts. Start fr
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/024-remote-skill-install-dependency-closeout/plan.md`
+`specs/025-llm-agent-policy/plan.md`
 <!-- SPECKIT END -->

@@ -8,6 +8,7 @@ from modules.audit_trace.store.run_store import RunStore
 from modules.orchestration.api import chat_service as chat_module
 from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.run.engine import RunEngine
+from modules.orchestration.skill_runtime.llm_agent_policy import set_test_policy_fake
 from shared.schemas.natural_language_routing import (
     CapabilityCoverage,
     ConstraintMatchDecision,
@@ -634,22 +635,137 @@ def test_dialog_intent_classifier_by_pending_state(tmp_path):
     ]
 
     for state_type, reply, expected in cases:
-        decision = runtime._classify_dialog_intent(reply, {"state_type": state_type})
+        decision = asyncio.run(runtime._classify_dialog_intent(reply, {"state_type": state_type}))
         assert decision.intent == expected
-    assert runtime._classify_dialog_intent("这是什么风险", {"state_type": "remote_confirmation"}).safe_to_advance is False
+    assert (
+        asyncio.run(runtime._classify_dialog_intent("这是什么风险", {"state_type": "remote_confirmation"})).safe_to_advance
+        is False
+    )
 
 
 def test_dialog_intent_classifier_invalid_output_falls_back(tmp_path):
     runtime = _runtime(tmp_path)
     runtime._dialog_intent_classifier = lambda _text, _pending: {"intent": "not-valid", "confidence": 0.9}
 
-    decision = runtime._classify_dialog_intent(
-        "就用你推荐的那个吧", {"state_type": "candidate_confirmation"}
+    decision = asyncio.run(
+        runtime._classify_dialog_intent(
+            "就用你推荐的那个吧", {"state_type": "candidate_confirmation"}
+        )
     )
 
     assert decision.intent == DialogIntentType.CONFIRM_CANDIDATE
     assert decision.source.value == "fallback"
     assert decision.fallback_reason.startswith("dialog_intent_classifier_failed")
+    assert decision.policy_evidence["fallback_reason"].startswith("dialog_intent_classifier_failed")
+
+
+def test_llm_agent_policy_disallowed_action_does_not_advance(tmp_path):
+    runtime = _runtime(tmp_path)
+
+    def fake_policy(_context):
+        return {
+            "decision": "confirm_execution",
+            "confidence": 0.99,
+            "allowed_action": "confirm_execution",
+            "reason": "bad proposal for candidate state",
+            "next_mutation": "execute_second_level_skill",
+            "risk": "high",
+        }
+
+    set_test_policy_fake(fake_policy)
+    try:
+        decision = asyncio.run(
+            runtime._classify_dialog_intent(
+                "sure, do it",
+                {"state_type": "candidate_confirmation"},
+            )
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert decision.safe_to_advance is False
+    assert decision.intent == DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS
+    assert decision.policy_evidence["fallback_reason"] == "dialog_policy_blocked"
+    assert decision.policy_evidence["safety_blocks"][0]["code"] == "disallowed_action"
+
+
+def test_llm_agent_policy_natural_save_decision_carries_evidence(tmp_path):
+    runtime = _runtime(tmp_path)
+
+    def fake_policy(_context):
+        return {
+            "decision": "save",
+            "confidence": 0.91,
+            "allowed_action": "save",
+            "reason": "user asks to keep it for later",
+            "next_mutation": "save_second_level_skill_asset",
+            "risk": "medium",
+            "source": "llm_agent",
+            "model_provider": "test-llm",
+        }
+
+    set_test_policy_fake(fake_policy)
+    try:
+        decision = asyncio.run(
+            runtime._classify_dialog_intent(
+                "this worked, keep it around for later",
+                {"state_type": "post_execution_review"},
+            )
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert decision.intent == DialogIntentType.SAVE
+    assert decision.safe_to_advance is True
+    assert decision.source.value == "llm"
+    assert decision.policy_evidence["policy_source"] == "llm_agent"
+    assert decision.policy_evidence["model_provider"] == "test-llm"
+
+
+def test_llm_agent_policy_maps_mixed_language_inputs_without_query_prefix(tmp_path):
+    runtime = _runtime(tmp_path)
+
+    def fake_policy(_context):
+        return {
+            "normalized_inputs": {
+                "query": "Shanghai weather tomorrow for two adults and one child",
+                "destination": "Shanghai",
+                "date_range": "tomorrow",
+                "travelers": "two adults and one child",
+            },
+            "field_sources": [
+                {
+                    "field": "destination",
+                    "value_summary": "Shanghai",
+                    "source_type": "user_text",
+                    "source_text_excerpt": "上海 Shanghai tomorrow",
+                    "confidence": 0.9,
+                }
+            ],
+            "missing_inputs": [],
+            "schema_errors": [],
+            "confidence": 0.9,
+            "reason": "mapped mixed language inputs",
+            "source": "llm_agent",
+            "model_provider": "test-llm",
+        }
+
+    set_test_policy_fake(fake_policy)
+    try:
+        decision = asyncio.run(
+            runtime._extract_parameters(
+                pending={"original_user_input": "上海 Shanghai tomorrow 两个大人一个孩子"},
+                current_reply="",
+                required=["query", "destination", "date_range", "travelers"],
+            )
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert decision.values["destination"] == "Shanghai"
+    assert decision.values["date_range"] == "tomorrow"
+    assert decision.values["travelers"] == "two adults and one child"
+    assert decision.policy_evidence["policy_source"] == "llm_agent"
 
 
 def test_weather_execution_renderer_returns_user_readable_summary(tmp_path, monkeypatch):

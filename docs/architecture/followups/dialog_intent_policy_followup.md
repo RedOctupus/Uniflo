@@ -2,8 +2,17 @@
 
 ## Status
 
-Deferred follow-up after `P2-8` complex mainline closeout. This is the planned
-`P2-9` policy hardening slice.
+Closed for the P2-11 LLM-agent dialog and tool argument policy slice. The
+remaining future work is limited to P3 memory-aware dialog and later product
+policy refinements, not P2 confirmation safety.
+
+## P2-11 Outcome
+
+`P2-11` introduced a unified LLM-agent policy layer for dialog decisions and
+tool argument mapping. Pending-state replies now carry policy evidence,
+allowed-action checks, confidence, fallback reasons, and safety blocks. Ambiguous
+remote/dependency/trigger replies remain non-advancing, and rules are retained as
+guardrails rather than the main understanding path.
 
 ## Current P2-6D Boundary
 
@@ -30,7 +39,8 @@ to solve full multi-intent dialog policy.
 
 ## Remaining Risk
 
-The current dialog intent layer is not yet a complete LLM dialog policy.
+The current dialog intent layer is no longer only a phrase helper or local
+fallback. It is a policy-gated LLM-agent path with deterministic safety fallback.
 
 Known gaps:
 
@@ -40,8 +50,8 @@ Known gaps:
 - subtle rejection or hesitation may not be fully represented
 - future memory-aware dialog may need additional context and priority rules
 
-These gaps do not invalidate `P2-6D`; they define the next policy-hardening
-boundary.
+These gaps do not invalidate `P2-11`; they define future P3 or governance work
+once memory-aware dialog exists.
 
 ## Deferral Decision
 

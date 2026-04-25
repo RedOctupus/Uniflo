@@ -3,7 +3,10 @@ import json
 from types import SimpleNamespace
 
 from modules.data_ingest.core import data_ingest_service
-from modules.data_ingest.core.connectors import _extract_weather_location
+from modules.data_ingest.core.connectors import (
+    _extract_weather_location,
+    _select_open_meteo_location,
+)
 from modules.data_ingest.core.models import FetchContext
 from modules.orchestration.skill_runtime.input_normalization import (
     normalize_tool_args_with_llm,
@@ -261,3 +264,48 @@ def test_weather_location_extraction_is_not_tianjin_hardcoded():
     assert _extract_weather_location("帮我看看大理周末天气") == "大理"
     assert _extract_weather_location("帮我查一下 San Diego 明天天气") == "San Diego"
     assert _extract_weather_location("weather forecast for San Diego tomorrow") == "San Diego"
+
+
+def test_open_meteo_location_selector_rejects_low_confidence_wrong_place():
+    assert (
+        _select_open_meteo_location(
+            "杭州",
+            [
+                {
+                    "name": "杭州",
+                    "latitude": 30.06517,
+                    "longitude": 102.19527,
+                    "feature_code": "PPL",
+                    "country": "中国",
+                    "admin1": "四川",
+                }
+            ],
+        )
+        is None
+    )
+
+
+def test_open_meteo_location_selector_prefers_populated_admin_result():
+    selected = _select_open_meteo_location(
+        "上海",
+        [
+            {
+                "name": "上海",
+                "latitude": 29.32955,
+                "longitude": 121.05804,
+                "feature_code": "PPL",
+                "admin1": "浙江",
+            },
+            {
+                "name": "上海",
+                "latitude": 31.22222,
+                "longitude": 121.45806,
+                "feature_code": "PPLA",
+                "population": 24874500,
+                "admin1": "上海市",
+            },
+        ],
+    )
+
+    assert selected is not None
+    assert selected["admin1"] == "上海市"

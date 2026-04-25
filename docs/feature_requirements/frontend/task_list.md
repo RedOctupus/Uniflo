@@ -13,10 +13,11 @@
 > 5. 已完成：`P2-7` 二级 skill 触发执行的交互面
 > 6. 已完成：`P2-8` 复杂多一级 skill 主链路 closeout 交互
 > 7. 已完成：`P2-9` 主链路可靠性收尾交互
-> 8. 下一步：`P2-10` 远程安装依赖确认
-> 9. 随后：`P2-11` 数据流联动解释、`P2-12` dialog policy、`P2-13` renderer skill
-> 10. P3：memory、recommendation、learning 交互
-> 11. P4：登录、身份、权限、Market 交互
+> 8. 已完成：`P2-10` 远程安装依赖确认
+> 9. 已完成：`P2-11` LLM-agent dialog 与 tool argument policy
+> 10. 下一步：`P2-12` 数据流联动解释、`P2-13` renderer skill
+> 11. P3：memory、recommendation、learning 交互
+> 12. P4：登录、身份、权限、Market 交互
 
 ## P1 模块入口
 

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import asyncio
-import json
-import re
 from typing import Any
 
 from modules.skill_lifecycle.skill_registry.models import ParsedSkill, SkillStepSpec
+from modules.orchestration.skill_runtime.llm_agent_policy import policy_service
+from shared.schemas.llm_agent_policy import PolicyContext, PolicyRisk, PolicyTask
 
 
 async def normalize_tool_args_with_llm(
@@ -19,22 +18,45 @@ async def normalize_tool_args_with_llm(
 ) -> dict[str, Any]:
     if not _should_normalize(args):
         return args
-    if not _llm_available():
-        return args
-    try:
-        normalized = await asyncio.wait_for(
-            _ask_llm_to_normalize(
-                tool_name=tool_name,
-                args=args,
-                user_inputs=user_inputs or {},
-                parsed_skill=parsed_skill,
-                step=step,
-            ),
-            timeout=timeout_seconds,
-        )
-    except Exception:
-        return args
-    return normalized or args
+    decision = await policy_service.normalize_arguments(
+        PolicyContext(
+            policy_task=PolicyTask.TOOL_ARGUMENTS,
+            user_text=str((user_inputs or {}).get("query") or args.get("query") or ""),
+            known_inputs=args,
+            required_inputs=["query"] if "query" in args else [],
+            skill_context={
+                "skill_name": parsed_skill.name if parsed_skill else "",
+                "skill_description": parsed_skill.description if parsed_skill else "",
+                "skill_parameters": [
+                    item.model_dump(mode="json")
+                    for item in (parsed_skill.parameters if parsed_skill else [])
+                ],
+                "step_tool": step.tool if step else tool_name,
+                "step_description": step.description if step else "",
+            },
+            tool_context={
+                "tool_name": tool_name,
+                "allowed_fields": list(
+                    dict.fromkeys(
+                        [
+                            *args.keys(),
+                            "constraints",
+                            "city",
+                            "location",
+                            "destination",
+                            "to_city",
+                            "from_city",
+                            "date_range",
+                            "travelers",
+                        ]
+                    )
+                ),
+            },
+            risk_level=PolicyRisk.MEDIUM,
+        ),
+        fallback_inputs=args,
+    )
+    return _merge_args(args, decision.normalized_inputs or args)
 
 
 def _should_normalize(args: dict[str, Any]) -> bool:
@@ -45,86 +67,7 @@ def _should_normalize(args: dict[str, Any]) -> bool:
         return False
     if len(query) < 4:
         return False
-    return bool(re.search(r"[\u4e00-\u9fff]", query))
-
-
-def _llm_available() -> bool:
-    try:
-        from shared.config.backend_config import config
-
-        llm_config = config.llm.get("default")
-        return bool(
-            llm_config
-            and llm_config.model
-            and llm_config.base_url
-            and (
-                llm_config.api_key
-                or llm_config.api_type == "aws"
-                or llm_config.base_url.startswith(("http://127.0.0.1", "http://localhost"))
-            )
-        )
-    except Exception:
-        return False
-
-
-async def _ask_llm_to_normalize(
-    *,
-    tool_name: str,
-    args: dict[str, Any],
-    user_inputs: dict[str, Any],
-    parsed_skill: ParsedSkill | None,
-    step: SkillStepSpec | None,
-) -> dict[str, Any]:
-    from modules.orchestration.runtime.llm_impl import LLM
-
-    skill_context = {
-        "skill_name": parsed_skill.name if parsed_skill else "",
-        "skill_description": parsed_skill.description if parsed_skill else "",
-        "skill_parameters": [
-            item.model_dump(mode="json") for item in (parsed_skill.parameters if parsed_skill else [])
-        ],
-        "step_tool": step.tool if step else tool_name,
-        "step_description": step.description if step else "",
-    }
-    llm = LLM()
-    raw = await llm.ask(
-        [
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {
-                        "tool_name": tool_name,
-                        "current_args": args,
-                        "user_inputs": user_inputs,
-                        "skill_context": skill_context,
-                    },
-                    ensure_ascii=False,
-                ),
-            }
-        ],
-        system_msgs=[
-            {
-                "role": "system",
-                "content": (
-                    "You normalize natural-language user requests into tool arguments for skill execution. "
-                    "Return JSON only: {\"args\": object, \"confidence\": number, \"changed_fields\": array, \"reason\": string}. "
-                    "Preserve the user's intent. Do not invent unavailable facts. "
-                    "Use the current tool arguments as the target schema. "
-                    "For data_ingest_fetch, put extracted constraints such as city, location, destination, date_range, travelers into the fields the tool can actually consume. "
-                    "If provider mode uses adapter_config, copy provider-facing constraints there too. "
-                    "For geocoding/weather/search providers, normalize non-English place names into provider-searchable names in adapter_config.location while preserving the original query."
-                ),
-            }
-        ],
-        stream=False,
-        temperature=0,
-    )
-    payload = _json_object(raw)
-    confidence = float(payload.get("confidence") or 0)
-    normalized_args = payload.get("args")
-    if confidence < 0.55 or not isinstance(normalized_args, dict):
-        return args
-    return _merge_args(args, normalized_args)
+    return True
 
 
 def _merge_args(original: dict[str, Any], normalized: dict[str, Any]) -> dict[str, Any]:
@@ -149,15 +92,3 @@ def _merge_args(original: dict[str, Any], normalized: dict[str, Any]) -> dict[st
         if adapter_config:
             merged["adapter_config"] = adapter_config
     return merged
-
-
-def _json_object(raw: str) -> dict[str, Any]:
-    text = (raw or "").strip()
-    match = re.search(r"\{.*\}", text, flags=re.S)
-    if match:
-        text = match.group(0)
-    try:
-        parsed = json.loads(text)
-    except Exception:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
