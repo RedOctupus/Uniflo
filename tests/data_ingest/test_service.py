@@ -259,3 +259,5 @@ def test_skill_input_normalizer_merges_constraints_into_provider_config(monkeypa
 def test_weather_location_extraction_is_not_tianjin_hardcoded():
     assert _extract_weather_location("查一下泸州明天天气") == "泸州"
     assert _extract_weather_location("帮我看看大理周末天气") == "大理"
+    assert _extract_weather_location("帮我查一下 San Diego 明天天气") == "San Diego"
+    assert _extract_weather_location("weather forecast for San Diego tomorrow") == "San Diego"

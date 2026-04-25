@@ -432,6 +432,25 @@ def _extract_weather_location(query: str) -> str:
     if not text:
         return "Shanghai"
 
+    english_for_location = re.search(
+        r"(?:weather|forecast).*?\b(?:for|in)\s+([A-Za-z][A-Za-z .'-]{1,60}?)"
+        r"(?:\s+(?:today|tomorrow|tonight|this\s+week|next\s+week|明天|今天|后天)|\s*(?:天气|预报)|$)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if english_for_location:
+        return english_for_location.group(1).strip()
+
+    mixed_english_location = re.search(
+        r"(?:帮我)?(?:查一下|查询一下|看一下|看看|查|查询|问问)?\s*"
+        r"([A-Za-z][A-Za-z .'-]{1,60}?)"
+        r"(?:\s+(?:today|tomorrow|tonight|this\s+week|next\s+week|明天|今天|后天)|\s*(?:天气|预报)|$)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if mixed_english_location:
+        return mixed_english_location.group(1).strip()
+
     travel_city = re.search(
         r"(?:去|到|在)([\u4e00-\u9fff]{2,10}?)(?:市)?"
         r"(?:玩|旅游|旅行|出差|行程|酒店|餐厅|景点|门票|天气)",
@@ -458,6 +477,11 @@ def _extract_weather_location(query: str) -> str:
     patterns = [
         r"未来\d+天",
         r"未来几天",
+        r"今天",
+        r"明天",
+        r"后天",
+        r"这周",
+        r"本周",
         r"周末",
         r"天气",
         r"预报",
