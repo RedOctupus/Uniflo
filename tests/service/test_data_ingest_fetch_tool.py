@@ -63,18 +63,22 @@ async def test_data_ingest_fetch_provider_mode_merges_constraints_into_adapter_c
                 "errors": [],
             }
 
-    async def _fake_normalize_tool_args_with_llm(**kwargs):
+    async def _fake_normalize_tool_args_with_policy(**kwargs):
         args = dict(kwargs["args"])
         args["constraints"] = {"location": "Tianjin"}
-        return args
+        return args, {
+            "policy_source": "test_fake",
+            "normalized_inputs": args,
+            "safety_blocks": [],
+        }
 
     async def _fake_fetch(**kwargs):
         assert kwargs["context"]["adapter_config"]["location"] == "Tianjin"
         return _FakeResult()
 
     monkeypatch.setattr(
-        "modules.orchestration.runtime.tools.data_ingest_fetch.normalize_tool_args_with_llm",
-        _fake_normalize_tool_args_with_llm,
+        "modules.orchestration.runtime.tools.data_ingest_fetch.normalize_tool_args_with_policy",
+        _fake_normalize_tool_args_with_policy,
     )
     monkeypatch.setattr(
         "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
@@ -90,7 +94,7 @@ async def test_data_ingest_fetch_provider_mode_merges_constraints_into_adapter_c
 
     assert result.success is True
     assert result.metadata["mode"] == "provider"
-    assert result.metadata["policy_evidence"]["policy_source"] == "llm_agent_policy"
+    assert result.metadata["policy_evidence"]["policy_source"] == "test_fake"
 
 
 @pytest.mark.asyncio

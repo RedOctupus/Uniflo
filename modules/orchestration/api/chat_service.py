@@ -2389,10 +2389,10 @@ class ChatAgentRuntime:
         try:
             from modules.data_ingest import fetch
             from modules.orchestration.skill_runtime.input_normalization import (
-                normalize_tool_args_with_llm,
+                normalize_tool_args_with_policy,
             )
 
-            tool_args = await normalize_tool_args_with_llm(
+            tool_args, policy_evidence = await normalize_tool_args_with_policy(
                 tool_name="data_ingest_fetch",
                 args={
                     "platform": "weather",
@@ -2509,13 +2509,14 @@ class ChatAgentRuntime:
             "success",
             session_id,
             run_id,
-            {
-                **metadata,
-                "route_type": "first_level_route",
-                "provider": provider,
-                "rendered_execution": rendered.model_dump(mode="json"),
-                "first_level_result": payload,
-            },
+                {
+                    **metadata,
+                    "route_type": "first_level_route",
+                    "provider": provider,
+                    "policy_evidence": policy_evidence,
+                    "rendered_execution": rendered.model_dump(mode="json"),
+                    "first_level_result": payload,
+                },
         )
 
     async def _continue_first_level_acquisition(

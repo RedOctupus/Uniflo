@@ -690,18 +690,32 @@ def _select_open_meteo_location(
         for item in results
         if str(item.get("name") or "").strip().lower() == normalized_query
     ]
-    candidates = exact or results
-    if not candidates:
+    if not results:
         return None
-    ranked = sorted(
-        candidates,
+
+    ranked_all = sorted(
+        results,
         key=lambda item: (
             int(item.get("population") or 0),
             _feature_rank(str(item.get("feature_code") or "")),
         ),
         reverse=True,
     )
-    selected = ranked[0]
+    selected = ranked_all[0]
+    if exact:
+        ranked_exact = sorted(
+            exact,
+            key=lambda item: (
+                int(item.get("population") or 0),
+                _feature_rank(str(item.get("feature_code") or "")),
+            ),
+            reverse=True,
+        )
+        exact_top = ranked_exact[0]
+        exact_population = int(exact_top.get("population") or 0)
+        overall_population = int(selected.get("population") or 0)
+        if exact_population >= max(1, overall_population // 2):
+            selected = exact_top
     if _is_low_confidence_open_meteo_location(selected):
         return None
     return selected

@@ -16,8 +16,33 @@ async def normalize_tool_args_with_llm(
     step: SkillStepSpec | None = None,
     timeout_seconds: float = 20.0,
 ) -> dict[str, Any]:
+    normalized, _evidence = await normalize_tool_args_with_policy(
+        tool_name=tool_name,
+        args=args,
+        user_inputs=user_inputs,
+        parsed_skill=parsed_skill,
+        step=step,
+        timeout_seconds=timeout_seconds,
+    )
+    return normalized
+
+
+async def normalize_tool_args_with_policy(
+    *,
+    tool_name: str,
+    args: dict[str, Any],
+    user_inputs: dict[str, Any] | None = None,
+    parsed_skill: ParsedSkill | None = None,
+    step: SkillStepSpec | None = None,
+    timeout_seconds: float = 20.0,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     if not _should_normalize(args):
-        return args
+        return args, {
+            "policy_source": "deterministic_guardrail",
+            "normalized_inputs": args,
+            "fallback_reason": "normalization_not_required",
+            "safety_blocks": [],
+        }
     decision = await policy_service.normalize_arguments(
         PolicyContext(
             policy_task=PolicyTask.TOOL_ARGUMENTS,
@@ -56,7 +81,10 @@ async def normalize_tool_args_with_llm(
         ),
         fallback_inputs=args,
     )
-    return _merge_args(args, decision.normalized_inputs or args)
+    merged = _merge_args(args, decision.normalized_inputs or args)
+    evidence = policy_service.evidence(decision)
+    evidence["normalized_inputs"] = merged
+    return merged, evidence
 
 
 def _should_normalize(args: dict[str, Any]) -> bool:

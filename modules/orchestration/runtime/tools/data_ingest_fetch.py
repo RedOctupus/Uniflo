@@ -7,7 +7,7 @@ from modules.business_logic.models import DataRequest
 from modules.business_logic.public_api import route_data_request
 from modules.data_ingest import fetch
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
-from modules.orchestration.skill_runtime.input_normalization import normalize_tool_args_with_llm
+from modules.orchestration.skill_runtime.input_normalization import normalize_tool_args_with_policy
 
 
 class DataIngestFetchTool(BaseTool):
@@ -69,7 +69,7 @@ class DataIngestFetchTool(BaseTool):
     ) -> ToolResult:
         from shared.schemas.errors import ErrorCodes
 
-        normalized_args = await normalize_tool_args_with_llm(
+        normalized_args, policy_evidence = await normalize_tool_args_with_policy(
             tool_name=self.name,
             args={
                 "platform": platform,
@@ -218,7 +218,7 @@ class DataIngestFetchTool(BaseTool):
                     "resolved_category": resolved_category,
                     "resolved_adapter_name": resolved_adapter,
                     "policy_evidence": {
-                        "policy_source": "llm_agent_policy",
+                        **policy_evidence,
                         "normalized_inputs": {
                             "platform": resolved_platform,
                             "category": resolved_category,
@@ -228,7 +228,6 @@ class DataIngestFetchTool(BaseTool):
                             "constraints": constraints or {},
                             "adapter_config": resolved_adapter_config,
                         },
-                        "safety_blocks": [],
                     },
                 }
             )

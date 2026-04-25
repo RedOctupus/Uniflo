@@ -309,3 +309,33 @@ def test_open_meteo_location_selector_prefers_populated_admin_result():
 
     assert selected is not None
     assert selected["admin1"] == "上海市"
+
+
+def test_open_meteo_location_selector_keeps_localized_high_population_match():
+    selected = _select_open_meteo_location(
+        "San Diego",
+        [
+            {
+                "name": "聖地牙哥",
+                "latitude": 32.71571,
+                "longitude": -117.16472,
+                "feature_code": "PPLA2",
+                "country_code": "US",
+                "country": "美国",
+                "admin1": "加州",
+                "population": 1394928,
+            },
+            {
+                "name": "San Diego",
+                "latitude": 10.33623,
+                "longitude": -73.18203,
+                "feature_code": "PPLA2",
+                "country_code": "CO",
+                "country": "哥伦比亚",
+                "population": 18531,
+            },
+        ],
+    )
+
+    assert selected is not None
+    assert selected["country_code"] == "US"
