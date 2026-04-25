@@ -335,8 +335,11 @@ class MeituanConnector(BaseConnector):
             run_meituan_skill,
         )
 
-        city = str(
-            adapter_config.get("city") or adapter_config.get("from_city") or "北京"
+        city = _resolve_location_constraint(
+            query=query,
+            adapter_config=adapter_config,
+            default="北京",
+            default_is_weak=True,
         )
         timeout = float(adapter_config.get("timeout", 120.0))
 
@@ -468,6 +471,38 @@ def _extract_weather_location(query: str) -> str:
         cleaned = re.sub(pattern, " ", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"[，。,.!?！？；;、\s]+", " ", cleaned).strip()
     return cleaned or text
+
+
+def _resolve_location_constraint(
+    *,
+    query: str,
+    adapter_config: Dict[str, Any],
+    default: str,
+    default_is_weak: bool = False,
+) -> str:
+    configured = str(
+        adapter_config.get("city")
+        or adapter_config.get("location")
+        or adapter_config.get("to_city")
+        or adapter_config.get("destination")
+        or adapter_config.get("from_city")
+        or ""
+    ).strip()
+    extracted = _extract_city_from_text(query)
+    if configured and not (default_is_weak and configured == default and extracted):
+        return configured
+    return extracted or configured or default
+
+
+def _extract_city_from_text(text: str) -> str:
+    value = str(text or "")
+    for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州", "香港", "天津", "武汉", "开封"]:
+        if city in value:
+            return city
+    match = re.search(r"(?:去|到|在|查|查询|看看)([\u4e00-\u9fa5]{2,8})(?:玩|旅游|旅行|酒店|餐厅|景点|门票|天气|路线|行程)", value)
+    if match:
+        return match.group(1)
+    return ""
 
 
 class WeatherConnector(BaseConnector):

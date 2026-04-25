@@ -106,15 +106,19 @@ class NormalizeService:
                 plan["constraints"]["days"] = days
             return plan
 
-        if any(k in text for k in ["出发", "旅游", "旅行", "攻略", "景点", "酒店"]) or "travel" in lowered:
+        if any(k in text for k in ["出发", "旅游", "旅行", "攻略", "景点", "酒店", "住宿", "门票", "路线", "行程", "住得方便"]) or "travel" in lowered:
             plan["domain"] = "travel"
             resource_needs: list[str] = []
-            if any(k in text for k in ["酒店", "住宿"]):
+            if any(k in text for k in ["酒店", "住宿", "住得方便"]):
                 resource_needs.append("hotel")
-            if any(k in text for k in ["景点", "玩", "打卡"]):
+            if any(k in text for k in ["景点", "玩", "打卡", "门票", "外滩", "南京路", "城隍庙", "东方明珠"]):
                 resource_needs.append("attraction")
-            if any(k in text for k in ["攻略", "推荐", "路线", "内容"]):
+            if any(k in text for k in ["美食", "餐厅", "饭店", "吃", "吃饭", "餐饮"]):
+                resource_needs.append("food")
+            if any(k in text for k in ["攻略", "推荐", "路线", "内容", "行程", "安排", "规划"]):
                 resource_needs.append("content")
+            if any(k in text for k in ["路线", "行程", "安排", "规划", "每天"]):
+                resource_needs.append("route")
             if not resource_needs:
                 resource_needs = ["content"]
             plan["resource_needs"] = sorted(set(resource_needs))
@@ -126,8 +130,14 @@ class NormalizeService:
                 plan["missing_info"].append("from_city")
             if to_city:
                 plan["constraints"]["to_city"] = to_city
+                plan["constraints"].setdefault("city", to_city)
             else:
-                plan["missing_info"].append("to_city")
+                city = NormalizeService._extract_city(text)
+                if city:
+                    plan["constraints"]["to_city"] = city
+                    plan["constraints"].setdefault("city", city)
+                else:
+                    plan["missing_info"].append("to_city")
 
             days = NormalizeService._extract_days(text)
             if days is not None:
@@ -136,10 +146,10 @@ class NormalizeService:
                 plan["missing_info"].append("days")
             return plan
 
-        if any(k in text for k in ["美食", "餐厅", "饭店", "吃", "休闲", "按摩", "洗浴", "团购", "门店", "商铺"]):
+        if any(k in text for k in ["美食", "餐厅", "饭店", "吃", "吃饭", "餐饮", "休闲", "按摩", "洗浴", "团购", "门店", "商铺", "本地生活"]):
             plan["domain"] = "local_life"
             resource_needs = []
-            if any(k in text for k in ["美食", "餐厅", "饭店", "吃"]):
+            if any(k in text for k in ["美食", "餐厅", "饭店", "吃", "吃饭", "餐饮"]):
                 resource_needs.append("food")
             if any(k in text for k in ["休闲", "按摩", "洗浴", "娱乐", "玩乐"]):
                 resource_needs.append("leisure")

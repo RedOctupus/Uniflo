@@ -13,12 +13,13 @@
   - 再保存和管理，形成本地资产池
   - 再把自然语言主交互路由、本地二级 skill 检索、候选确认、参数补全、执行、未命中回退创建、保存/调整闭环补到用户交互最前面
   - 再让二级 skill 支持定时或条件触发执行
+  - 再收口复杂可复用多能力任务的 coverage、fallback、远程确认、保存和触发回归
 - `P3` 才做 memory、recommendation、learning 和更广恢复。
 - `P4` 才做用户登录、身份、权限和 Market。
 
 ## 用户主交互顺序
 
-`P2-6A/B/C` 完成后期望形成的 post-P1 用户即时任务交互链是：
+`P2-8` 完成后，post-P1 用户即时任务交互链是：
 
 1. 用户提出需求
 2. 系统判断这是纯聊天、一级 skill 任务、二级 skill 任务还是需要澄清
@@ -30,6 +31,8 @@
 8. 未命中时跳过 Market，回退 P2-5 自动编排创建二级 skill
 9. 创建后展示计划、步骤、输入要求、风险和预期输出，让用户确认后执行
 10. 执行完成后询问是否保存；用户不满意时允许自然语言调整后重新验证/执行
+11. 复杂候选若只覆盖部分能力，系统展示 covered/missing areas；用户要求继续时进入多一级 auto-compose fallback
+12. 保存后用户可用自然语言创建 daily 08:00 等触发任务，并经 P2-7 confirmation 后执行或记录诚实失败
 
 ## 能力矩阵
 
@@ -47,6 +50,7 @@
 | P2-6C | 执行后保存 / 不满意后调整二级 skill | `P2-Core Interaction` | 执行后询问保存；用户不满意时可调整二级 skill 并重新验证 | `已完成` | 复杂版本管理、diff UI、自动学习不在本切片 |
 | P2-6D | 自然语言参数抽取 / Dialog Intent / 真实 Provider / 结果渲染收尾 | `P2-Core Interaction` | 用户不需要 `query:`，确认语不污染参数；候选和结果标注真实 provider、mock 风险和可读摘要 | `已完成` | Closeout 已确认正式 first-level renderer skill、完整 LLM dialog policy、Market/provider governance 后置且不阻塞 P2-7；memory、触发执行和 Market 不在本切片 |
 | P2-7 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时触发执行 | `已完成` | 已提供 trigger contract、运行结果记录、启停删除控制、API/runtime tool 和最小 chat 确认接入；复杂条件引擎和推荐后置 |
+| P2-8 | 复杂多一级 skill 主链路 closeout | `P2-Core Interaction` | 用户只描述真实复杂需求，系统判断覆盖缺口、进入多一级显式 sequential 编排、本地优先补能力、远程确认后恢复、执行后保存并保持触发回归 | `已完成` | 已补 coverage metadata、候选拒绝 continuation、`max_first_level_skills >= 2`、本地生活/旅行能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因和城市参数化；完整 dialog policy/renderer/memory/Market 后置 |
 | P3 | Memory Baseline / Routing | `P3-Intelligence` | 对话内摘要、全局跨对话历史、记忆抽取/检索/注入和路由 | `未开始` | 依赖 P2 本地对象稳定，不作为 P2-6A 检索前置 |
 | P3 | Recommendation / Learning | `P3-Intelligence` | 推荐、反馈、排序调整、质量趋势 | `未开始` | 缺评估、治理和用户可控边界 |
 | P4 | Identity / Market | `P4-Distribution` | 登录、权限、发布、安装、治理、远程分发 | `未开始` | 没有 identity/permission 前不进入 Market 主线 |
@@ -63,5 +67,6 @@
 8. `P2-6C` 已补执行后保存/调整闭环。
 9. `P2-6D` 已补自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示和结果渲染收尾。
 10. `P2-7` 已完成二级 skill 触发执行，让已保存对象可以按最小时间触发运行。
-11. `P3` 才进入 memory、recommendation、learning 和更广恢复。
-12. `P4` 最后进入 identity 和 Market。
+11. `P2-8` 已完成复杂多一级 skill 主链路 closeout，确保真实复杂任务不会被单一能力候选伪装成功，并能进入确认安全的多能力 fallback。
+12. `P3` 才进入 memory、recommendation、learning 和更广恢复。
+13. `P4` 最后进入 identity 和 Market。

@@ -2,8 +2,8 @@
 
 ## Status
 
-Deferred follow-up after `P2-6D` natural-language provider and renderer
-closeout.
+Deferred follow-up after `P2-8` complex mainline closeout. This is the planned
+`P2-9` policy hardening slice.
 
 ## Current P2-6D Boundary
 
@@ -24,6 +24,10 @@ High-risk actions remain safe by default:
 These actions require explicit state-appropriate intent. Ambiguous remote or
 dependency replies keep the pending state and do not install or execute.
 
+`P2-8` extends the same safety model to auto-compose remote/dependency
+continuation and coverage-driven candidate rejection. It still does not attempt
+to solve full multi-intent dialog policy.
+
 ## Remaining Risk
 
 The current dialog intent layer is not yet a complete LLM dialog policy.
@@ -41,12 +45,12 @@ boundary.
 
 ## Deferral Decision
 
-Do not implement the complete LLM dialog policy in `P2-6D` closeout.
+Do not implement the complete LLM dialog policy in `P2-8` closeout.
 
-Clear production misclassifications may be fixed as focused `P2-6D` bugfixes if
+Clear production misclassifications may be fixed as focused P2 bugfixes if
 they violate the current state-aware safety contract. Broader policy work should
-be handled as a separate slice, recommended around P3 memory/dialog enhancement
-when richer conversation context is available.
+be handled as `P2-9`, before P3 memory/dialog enhancement depends on richer
+conversation context.
 
 ## P2-7 Impact
 

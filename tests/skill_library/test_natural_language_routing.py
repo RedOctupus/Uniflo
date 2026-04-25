@@ -331,7 +331,11 @@ async def test_personal_space_hit_preferred_over_duplicate_local_definition(tmp_
     )
 
     result = await service.route(
-        {"user_input": "帮我复用上海天气预报能力", "user_id": "user_a"}
+        {
+            "user_input": "帮我复用上海天气预报能力",
+            "user_id": "user_a",
+            "min_candidate_score": 0.0,
+        }
     )
 
     assert isinstance(result, NaturalLanguageRouteResult)
@@ -387,7 +391,11 @@ async def test_candidate_presentation_includes_provider_source_risk_and_demotes_
     )
 
     result = await service.route(
-        {"user_input": "帮我复用上海天气预报能力", "user_id": "user_a"}
+        {
+            "user_input": "帮我复用上海天气预报能力",
+            "user_id": "user_a",
+            "min_candidate_score": 0.0,
+        }
     )
 
     assert isinstance(result, NaturalLanguageRouteResult)
@@ -399,6 +407,39 @@ async def test_candidate_presentation_includes_provider_source_risk_and_demotes_
     assert mock.presentation.is_mock_or_demo is True
     assert mock.presentation.risks
     assert result.candidates[0].score > mock.score
+
+
+@pytest.mark.asyncio
+async def test_complex_need_marks_weather_only_candidate_coverage_insufficient(tmp_path):
+    write_definition(tmp_path, make_definition())
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": (
+                "我下周末想带孩子去上海玩两天，住得方便一点，想看看外滩、南京路、"
+                "城隍庙和东方明珠。帮我安排完整行程，顺便考虑天气、吃饭、酒店和每天路线。"
+            ),
+            "user_id": "user_a",
+            "min_candidate_score": 0.0,
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    candidate = next(
+        item for item in result.candidates if item.second_level_skill_id == "sls_weather"
+    )
+    coverage = candidate.capability_coverage
+    assert "weather_forecast" in coverage.covered_capability_areas
+    assert coverage.coverage_sufficient is False
+    assert "local_life_travel_data" in coverage.missing_capability_areas
+    assert "itinerary_route_planning" in coverage.missing_capability_areas
+    assert candidate.presentation is not None
+    assert candidate.presentation.coverage_sufficient is False
+    assert candidate.presentation.missing_capability_areas == coverage.missing_capability_areas
 
 
 @pytest.mark.asyncio

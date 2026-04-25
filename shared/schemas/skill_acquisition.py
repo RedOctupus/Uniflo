@@ -104,6 +104,10 @@ class SkillUsabilityVerification(BaseModel):
     report_path: str = ""
     summary: str = ""
     blocked_reason: str = ""
+    semantic_verification_status: str = ""
+    provider: str = ""
+    source_type: str = ""
+    is_mock_or_demo: bool = False
 
 
 class SkillAcquisitionRequest(BaseModel):

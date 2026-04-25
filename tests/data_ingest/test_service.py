@@ -83,3 +83,52 @@ async def _run_meituan_fetch_uses_skill(monkeypatch):
 
 def test_meituan_fetch_uses_skill(monkeypatch):
     asyncio.run(_run_meituan_fetch_uses_skill(monkeypatch))
+
+
+async def _run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
+    seen = {}
+
+    async def fake_run_meituan_skill(
+        query,
+        *,
+        city="北京",
+        timeout=120.0,
+        env=None,
+    ):
+        seen["query"] = query
+        seen["city"] = city
+        return {
+            "success": True,
+            "output": "小团查到上海外滩附近酒店和餐饮推荐。",
+            "error": None,
+            "exit_code": 0,
+            "command": ["mttravel", city, query],
+            "city": city,
+            "skill_id": "meituan-travel",
+            "skill_md_path": "/repo/skills/default/meituan-travel/SKILL.md",
+        }
+
+    monkeypatch.setattr(
+        "modules.data_ingest.adapters.meituan_travel.run_meituan_skill",
+        fake_run_meituan_skill,
+    )
+
+    result = await data_ingest_service.fetch(
+        "meituan",
+        "attraction",
+        "上海两天旅行，找住得方便的酒店、吃饭和景点门票",
+        context=FetchContext(
+            ttl_seconds=0,
+            force_refresh=True,
+            adapter_name="skill",
+            adapter_config={"city": "北京"},
+        ),
+    )
+
+    assert seen["city"] == "上海"
+    assert result.records[0].location == "上海"
+    assert result.records[0].extra["command"][1] == "上海"
+
+
+def test_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
+    asyncio.run(_run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch))

@@ -8,6 +8,7 @@
 - [实现框架核心功能矩阵](./capability_matrices/implementation_framework_core_function_matrix.md)
 - [跨模块核心功能需求索引](./core_function_requirements.md)
 - [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md)
+- [P2-8 Complex Mainline Closeout](../../architecture/p2_8_complex_mainline_closeout.md)
 
 ## 文档角色
 
@@ -21,7 +22,7 @@
 `014` 完成后，本目录中的优先级应按当前事实解释为：
 
 - `P1`：run-owned 主链已完成并已收口。
-- `P2`：已完成 skill creation、一级 skill 获取、二级 skill 最小组装/执行、skill lifecycle 边界调整、个人空间最小资产化、远程 skill usability hardening、二级 skill 自动编排创建保存、`P2-6A` 主交互路由、本地二级 skill 检索、未命中回退 P2-5、`P2-6B` LLM/检索辅助分类与确认、补参、参数确认、执行闭环，`P2-6C` 执行后保存/调整闭环，`P2-6D` 自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示和结果渲染收尾，以及 `P2-7` 已保存二级 skill 最小定时触发执行闭环。
+- `P2`：已完成 skill creation、一级 skill 获取、二级 skill 最小组装/执行、skill lifecycle 边界调整、个人空间最小资产化、远程 skill usability hardening、二级 skill 自动编排创建保存、`P2-6A` 主交互路由、本地二级 skill 检索、未命中回退 P2-5、`P2-6B` LLM/检索辅助分类与确认、补参、参数确认、执行闭环，`P2-6C` 执行后保存/调整闭环，`P2-6D` 自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示和结果渲染收尾，`P2-7` 已保存二级 skill 最小定时触发执行闭环，以及 `P2-8` 复杂多一级 skill 主链路 closeout。
 - `P3`：再进入 memory baseline、memory routing、recommendation、learning 和更广 checkpoint/recovery lifecycle。
 - `P4`：最后进入用户登录、身份、权限、Market 发布/安装/治理和远程分发；没有身份与权限基础前不把 Market 放入 P2 主线。
 

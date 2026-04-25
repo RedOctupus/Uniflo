@@ -215,6 +215,9 @@ class LocalSkillLibrary:
         adapter_config: Dict[str, Any] = {}
         if adapter_path.exists():
             adapter_config = json.loads(adapter_path.read_text(encoding="utf-8"))
+        inferred_adapter = adapter_config.get("adapter_name") or (
+            "command" if parsed.fallback_cli or any(step.tool == "command_execute" for step in parsed.steps) else "mock"
+        )
 
         if manifest_path.exists():
             manifest_payload = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -241,9 +244,11 @@ class LocalSkillLibrary:
                 input_schema=skill_definition.get("parameters") or {},
                 workflow_compatible=True,
                 description=parsed.description,
-                adapter_name=(adapter_config.get("adapter_name") or "mock"),
+                adapter_name=inferred_adapter,
                 skill_dir=str(self.root / skill_id),
             )
+        if manifest.adapter_name == "mock" and inferred_adapter == "command":
+            manifest.adapter_name = "command"
 
         bundle = SkillBundle(
             manifest=manifest,

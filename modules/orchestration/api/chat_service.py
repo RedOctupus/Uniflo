@@ -676,7 +676,18 @@ class ChatAgentRuntime:
         )
         state_type = pending.get("state_type")
         intent = self._classify_dialog_intent(prompt, pending)
+        if state_type in {
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value,
+        }:
+            return await self._continue_auto_compose_acquisition(
+                prompt, session_id, run_id, pending, dialog_intent=intent
+            )
         if state_type == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value:
+            if self._is_insufficiency_rejection(prompt, pending):
+                return await self._start_candidate_rejection_auto_compose(
+                    prompt, session_id, run_id, pending, dialog_intent=intent
+                )
             if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
                 self._clear_pending_state(session_id)
                 content = "已取消这个候选。你可以重新描述需求，我会重新判断。"
@@ -1224,7 +1235,7 @@ class ChatAgentRuntime:
         has_one_shot = any(term in text for term in ["明天", "tomorrow"]) and any(
             term in text for term in ["运行", "执行", "run"]
         )
-        has_action = any(term in text for term in ["运行", "执行", "run"])
+        has_action = any(term in text for term in ["运行", "执行", "更新", "刷新", "run", "update"])
         return (has_schedule and has_action) or has_one_shot
 
     @staticmethod
@@ -1408,7 +1419,10 @@ class ChatAgentRuntime:
         dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
         candidate = pending.get("candidate") or {}
-        inputs = pending.get("collected_inputs") or {}
+        inputs = self._execution_context_inputs(
+            pending.get("original_user_input") or "",
+            pending.get("collected_inputs") or {},
+        )
         result = await execute_second_level_skill(
             {
                 "second_level_skill_id": candidate.get("second_level_skill_id"),
@@ -1489,6 +1503,12 @@ class ChatAgentRuntime:
             },
             requires_input=True,
         )
+
+    def _execution_context_inputs(self, original: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        values = self._adjustment_validation_inputs(original, "", inputs)
+        if not values.get("query"):
+            values["query"] = original
+        return values
 
     async def _handle_post_execution_review(
         self,
@@ -1655,7 +1675,9 @@ class ChatAgentRuntime:
             "allow_local_search": True,
             "allow_remote_search": False,
             "allow_create_fallback": True,
-            "max_first_level_skills": 1,
+            "max_first_level_skills": self._max_first_level_skills_for_need(
+                original + " " + prompt
+            ),
             "source_run_id": run_id,
         }
         result = await auto_compose_second_level_skill(request)
@@ -1765,6 +1787,271 @@ class ChatAgentRuntime:
                 "dialog_intent": dialog_intent.model_dump(mode="json")
                 if dialog_intent
                 else {},
+            },
+            requires_input=True,
+        )
+
+    async def _start_candidate_rejection_auto_compose(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
+    ) -> dict[str, Any]:
+        original = pending.get("original_user_input") or prompt
+        user_need = (
+            original
+            + "\n用户拒绝现有候选并要求继续补齐完整方案："
+            + prompt.strip()
+        )
+        request = {
+            "user_need": user_need,
+            "user_id": "default_user",
+            "validation_inputs": self._adjustment_validation_inputs(original, prompt, {}),
+            "auto_save": False,
+            "allow_local_search": True,
+            "allow_remote_search": True,
+            "allow_create_fallback": True,
+            "max_first_level_skills": self._max_first_level_skills_for_need(user_need),
+            "source_run_id": run_id,
+        }
+        result = await auto_compose_second_level_skill(request)
+        return await self._handle_auto_compose_chat_result(
+            session_id,
+            run_id,
+            result,
+            original_user_input=original,
+            fallback_reason="candidate_rejected_as_insufficient",
+            dialog_intent=dialog_intent,
+        )
+
+    async def _continue_auto_compose_acquisition(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
+    ) -> dict[str, Any]:
+        intent = dialog_intent or self._classify_dialog_intent(prompt, pending)
+        metadata = pending.get("metadata") or {}
+        continuation = dict(metadata.get("auto_compose_continuation") or {})
+        request = dict(continuation.get("request") or {})
+        pending_request = dict(continuation.get("pending_acquisition_request") or {})
+        state_type = pending.get("state_type") or ""
+        if intent.intent == DialogIntentType.REJECT_OR_CANCEL and intent.safe_to_advance:
+            if state_type == NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value:
+                pending_request["remote_confirmation"] = SkillAcquisitionRemoteConfirmation.REJECT.value
+            else:
+                pending_request["dependency_confirmation"] = SkillAcquisitionDependencyConfirmation.REJECT.value
+        elif intent.intent == DialogIntentType.CONFIRM_EXECUTION and intent.safe_to_advance:
+            if state_type == NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value:
+                pending_request["remote_confirmation"] = SkillAcquisitionRemoteConfirmation.CONFIRM.value
+                pending_result = continuation.get("pending_acquisition_result") or {}
+                pending_candidate = pending_result.get("pending_remote_candidate") or {}
+                if pending_candidate:
+                    pending_request.setdefault(
+                        "confirmed_source_type", pending_candidate.get("source_type")
+                    )
+                    pending_request.setdefault(
+                        "confirmed_source_ref", pending_candidate.get("source_ref")
+                    )
+            else:
+                pending_request["dependency_confirmation"] = SkillAcquisitionDependencyConfirmation.CONFIRM.value
+                pending_result = continuation.get("pending_acquisition_result") or {}
+                pending_plan = pending_result.get("pending_dependency_plan") or {}
+                if pending_plan:
+                    pending_request.setdefault(
+                        "confirmed_dependency_plan_id", pending_plan.get("plan_id")
+                    )
+                    pending_request.setdefault("confirmed_skill_id", pending_plan.get("skill_id"))
+        else:
+            return self._continue_waiting_for_explicit_acquisition_confirmation(
+                session_id,
+                run_id,
+                pending,
+                "继续自动创建完整方案前，需要明确确认远程能力或依赖操作。请回复确认/取消。",
+                dialog_intent=intent,
+            )
+        continuation["pending_acquisition_request"] = pending_request
+        request["continuation"] = continuation
+        request.setdefault("source_run_id", run_id)
+        result = await auto_compose_second_level_skill(request)
+        return await self._handle_auto_compose_chat_result(
+            session_id,
+            run_id,
+            result,
+            original_user_input=pending.get("original_user_input") or "",
+            fallback_reason="auto_compose_confirmation_resumed",
+            dialog_intent=intent,
+        )
+
+    async def _handle_auto_compose_chat_result(
+        self,
+        session_id: str,
+        run_id: str,
+        result: Any,
+        *,
+        original_user_input: str,
+        fallback_reason: str,
+        dialog_intent: DialogIntentDecision | None = None,
+    ) -> dict[str, Any]:
+        payload = self._dump_model(result)
+        if payload.get("status") == "failed":
+            continuation = (payload.get("details") or {}).get("continuation") or {}
+            pending_result = continuation.get("pending_acquisition_result") or {}
+            status = continuation.get("pending_acquisition_status") or ""
+            if continuation and status in {
+                SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED.value,
+                SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED.value,
+            }:
+                pending_type = (
+                    NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION
+                    if status == SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED.value
+                    else NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION
+                )
+                pending = NaturalLanguagePendingState(
+                    state_type=pending_type,
+                    original_user_input=original_user_input,
+                    metadata={
+                        "auto_compose_continuation": continuation,
+                        "auto_compose_failure": payload,
+                        "fallback_reason": fallback_reason,
+                    },
+                )
+                self._save_pending_state(session_id, pending)
+                candidate = pending_result.get("pending_remote_candidate") or {}
+                dep = pending_result.get("pending_dependency_plan") or {}
+                if pending_type == NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION:
+                    content = (
+                        "继续创建完整方案需要确认安装远程一级能力："
+                        + str(candidate.get("name") or candidate.get("source_ref") or "")
+                        + "。确认后才会下载或安装。"
+                    )
+                else:
+                    content = (
+                        "继续创建完整方案需要确认安装依赖："
+                        + "、".join(dep.get("dependencies") or [])
+                        + "。确认后才会继续。"
+                    )
+                self._record_assistant_message(
+                    session_id,
+                    content=content,
+                    status="waiting_input",
+                    step_count=1,
+                    agent_name="P2-8-auto-compose",
+                )
+                return self._chat_return(
+                    content,
+                    "waiting_input",
+                    session_id,
+                    run_id,
+                    {
+                        "pending_state": pending_type.value,
+                        "auto_compose_continuation": continuation,
+                        "dialog_intent": dialog_intent.model_dump(mode="json")
+                        if dialog_intent
+                        else {},
+                    },
+                    requires_input=True,
+                )
+            content = "自动创建完整候选失败：" + json.dumps(payload, ensure_ascii=False)
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="failed",
+                step_count=1,
+                agent_name="P2-8-auto-compose",
+            )
+            return self._chat_return(
+                content,
+                "failed",
+                session_id,
+                run_id,
+                {"auto_compose_failure": payload},
+            )
+
+        definition = payload.get("definition") or {}
+        plan = payload.get("plan") or {}
+        required_inputs = (
+            definition.get("input_contract", {}).get("required")
+            if isinstance(definition.get("input_contract"), dict)
+            else []
+        ) or ["query"]
+        candidate = {
+            "candidate_id": definition.get("second_level_skill_id", ""),
+            "source": "auto_composed",
+            "score": 1.0,
+            "match_reasons": ["Generated after insufficient local candidate rejection."],
+            "why_suitable": plan.get("rationale")
+            or "已补齐为更完整的可复用候选能力。",
+            "required_inputs": required_inputs,
+            "capability_summary": {
+                "name": definition.get("name") or "完整候选能力",
+                "description": definition.get("description", ""),
+                "first_level_refs": definition.get("first_level_skill_refs") or [],
+            },
+            "capability_coverage": {},
+            "input_output_summary": {},
+            "second_level_skill_id": definition.get("second_level_skill_id", ""),
+            "definition": definition,
+            "auto_composition": payload,
+            "confirmation": {
+                "status": "pending_confirmation",
+                "reason": "Auto-composed candidate requires user confirmation before execution.",
+                "required_inputs": required_inputs,
+                "next_phase": "P2-6B",
+            },
+        }
+        presentation = self._candidate_presentation(candidate)
+        candidate["presentation"] = presentation.model_dump(mode="json")
+        next_pending = NaturalLanguagePendingState(
+            state_type=NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION,
+            original_user_input=original_user_input,
+            route_result={
+                "status": "confirmation_required",
+                "route_type": "second_level_route",
+                "next_action": "confirm_second_level_candidate",
+            },
+            candidate=candidate,
+            collected_inputs={},
+            missing_inputs=required_inputs,
+            metadata={
+                "pending_state": "candidate_confirmation",
+                "fallback_reason": fallback_reason,
+                "candidate_presentation": presentation.model_dump(mode="json"),
+                "dialog_intent": dialog_intent.model_dump(mode="json")
+                if dialog_intent
+                else {},
+            },
+        )
+        self._save_pending_state(session_id, next_pending)
+        content = (
+            "我已继续创建一个更完整的候选能力："
+            + (definition.get("name") or candidate["candidate_id"])
+            + "。"
+            + self._format_candidate_presentation(presentation)
+            + "\n请确认是否使用这个候选。"
+        )
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-8-auto-compose",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {
+                "pending_state": "candidate_confirmation",
+                "auto_composed_candidate": candidate,
+                "candidate_presentation": presentation.model_dump(mode="json"),
             },
             requires_input=True,
         )
@@ -2040,6 +2327,10 @@ class ChatAgentRuntime:
             explicit = self._extract_explicit_inputs(source_text, [key])
             if explicit.get(key):
                 values[key] = explicit[key]
+                continue
+            natural = self._extract_natural_input(source_text, key)
+            if natural:
+                values[key] = natural
 
         values = {key: value for key, value in values.items() if key in required and value}
         missing = [key for key in required if not values.get(key)]
@@ -2065,6 +2356,24 @@ class ChatAgentRuntime:
             if match:
                 values[key] = match.group(1).strip()
         return values
+
+    @staticmethod
+    def _extract_natural_input(text: str, key: str) -> str:
+        lowered_key = key.lower()
+        if lowered_key in {"trip_dates", "travel_dates", "date_range", "dates"}:
+            if "下周末" in text:
+                return "下周末"
+            if "周末" in text:
+                return "周末"
+            if any(term in text for term in ["两天", "2天", "二天"]):
+                return "两天"
+            if "明天" in text:
+                return "明天"
+        if lowered_key in {"city", "destination", "location"}:
+            for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
+                if city in text:
+                    return city
+        return ""
 
     @staticmethod
     def _natural_query_from_text(text: str) -> str:
@@ -2155,6 +2464,8 @@ class ChatAgentRuntime:
         elif state_type in {
             NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value,
             NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value,
+            NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value,
         }:
             if confirm and not asks_question:
                 intent = DialogIntentType.CONFIRM_EXECUTION
@@ -2392,6 +2703,8 @@ class ChatAgentRuntime:
                 "保存",
                 "存下来",
                 "存下",
+                "存起来",
+                "帮我存",
                 "加入我的空间",
                 "加到我的空间",
                 "以后复用",
@@ -2503,13 +2816,59 @@ class ChatAgentRuntime:
             for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
                 if city in text:
                     values["city"] = city
+                    values.setdefault("destination", city)
+                    values.setdefault("location", city)
                     break
+        if "trip_dates" not in values:
+            if "下周末" in text:
+                values["trip_dates"] = "下周末"
+            elif "周末" in text:
+                values["trip_dates"] = "周末"
+            elif any(term in text for term in ["两天", "2天", "二天"]):
+                values["trip_dates"] = "两天"
         if "date_range" not in values:
-            if any(term in text for term in ["每周", "一周", "未来一周", "7天", "七天"]):
+            if "下周末" in text:
+                values["date_range"] = "next_weekend"
+            elif any(term in text for term in ["每周", "一周", "未来一周", "7天", "七天"]):
                 values["date_range"] = "weekly"
             elif any(term in text for term in ["每天", "每日", "明天"]):
                 values["date_range"] = "daily"
+            elif "周末" in text:
+                values["date_range"] = "weekend"
+            elif any(term in text for term in ["两天", "2天", "二天"]):
+                values["date_range"] = "two_days"
         return values
+
+    @staticmethod
+    def _max_first_level_skills_for_need(text: str) -> int:
+        lowered = (text or "").lower()
+        areas = 0
+        if any(term in lowered for term in ["酒店", "住宿", "餐厅", "吃饭", "景点", "门票", "local", "travel", "hotel"]):
+            areas += 1
+        if any(term in lowered for term in ["天气", "weather", "forecast"]):
+            areas += 1
+        if any(term in lowered for term in ["行程", "路线", "安排", "itinerary", "route"]):
+            areas += 1
+        return 3 if areas >= 2 else 1
+
+    @staticmethod
+    def _is_insufficiency_rejection(text: str, pending: dict[str, Any]) -> bool:
+        normalized = (text or "").lower()
+        if any(
+            term in normalized
+            for term in [
+                "不满足", "不完整", "只包含", "只有天气", "继续创建", "完整方案",
+                "不够", "缺少", "insufficient", "not enough", "continue",
+            ]
+        ):
+            return True
+        candidate = pending.get("candidate") or {}
+        coverage = candidate.get("capability_coverage") or {}
+        return bool(
+            coverage.get("required_capability_areas")
+            and not coverage.get("coverage_sufficient", True)
+            and any(term in normalized for term in ["继续", "创建", "完整", "方案"])
+        )
 
     @staticmethod
     def _candidate_prompt(route_result: NaturalLanguageRouteResult) -> str:
@@ -2549,6 +2908,11 @@ class ChatAgentRuntime:
             term in json.dumps(candidate_for_risk, ensure_ascii=False).lower()
             for term in ["mock", "demo", "示例"]
         )
+        coverage = (
+            candidate.get("capability_coverage")
+            or summary.get("capability_coverage")
+            or {}
+        )
         risks: list[str] = []
         if is_mock:
             provider = "mock"
@@ -2557,6 +2921,12 @@ class ChatAgentRuntime:
             risks.append("数据源未知，执行前需保留验证结果")
         if source == "auto_composed":
             risks.append("自动生成候选，执行前需要确认输入和预期输出")
+        missing_areas = list(coverage.get("missing_capability_areas") or [])
+        required_areas = list(coverage.get("required_capability_areas") or [])
+        covered_areas = list(coverage.get("covered_capability_areas") or [])
+        coverage_sufficient = bool(coverage.get("coverage_sufficient", True))
+        if required_areas and not coverage_sufficient:
+            risks.append("覆盖不足，缺少：" + "、".join(missing_areas))
         expected = (
             str(io_summary.get("output_summary") or "")
             or str(io_summary.get("output_schema") or "")
@@ -2571,6 +2941,10 @@ class ChatAgentRuntime:
             expected_output=expected,
             risks=risks,
             is_mock_or_demo=is_mock,
+            required_capability_areas=required_areas,
+            covered_capability_areas=covered_areas,
+            missing_capability_areas=missing_areas,
+            coverage_sufficient=coverage_sufficient,
         )
 
     @staticmethod
@@ -2593,9 +2967,15 @@ class ChatAgentRuntime:
     def _format_candidate_presentation(presentation: CandidatePresentationSummary) -> str:
         risks = "；".join(presentation.risks) if presentation.risks else "无明显高风险"
         inputs = ", ".join(presentation.required_inputs) if presentation.required_inputs else "无"
+        coverage = ""
+        if presentation.required_capability_areas:
+            coverage = (
+                f"；覆盖：{', '.join(presentation.covered_capability_areas) or '无'}"
+                f"；缺少：{', '.join(presentation.missing_capability_areas) or '无'}"
+            )
         return (
             f"\n   来源：{presentation.source}；数据源：{presentation.provider}；"
-            f"需要输入：{inputs}；预期输出：{presentation.expected_output}；风险/限制：{risks}"
+            f"需要输入：{inputs}；预期输出：{presentation.expected_output}{coverage}；风险/限制：{risks}"
         )
 
     @staticmethod

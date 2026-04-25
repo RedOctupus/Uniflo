@@ -47,6 +47,7 @@ class SecondLevelAutoCompositionFailureStage(str, Enum):
     DEFINITION_INVALID = "definition_invalid"
     EXECUTION_VALIDATION_FAILED = "execution_validation_failed"
     SAVE_FAILED = "save_failed"
+    CONTINUATION_INVALID = "continuation_invalid"
 
 
 class SecondLevelCompositionExplanationStatus(str, Enum):
@@ -192,6 +193,7 @@ class SecondLevelAutoCompositionRequest(BaseModel):
     remote_source_ref: str = ""
     max_first_level_skills: int = 3
     source_run_id: Optional[str] = None
+    continuation: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("user_need", "user_id")
     @classmethod

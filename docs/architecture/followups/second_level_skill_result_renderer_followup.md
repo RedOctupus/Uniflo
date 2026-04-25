@@ -2,7 +2,8 @@
 
 ## Status
 
-Deferred follow-up after `P2-3` second-level skill minimum assembly / execution.
+Deferred follow-up after `P2-8` complex mainline closeout. This is the planned
+`P2-10` formal renderer slice.
 
 ## Background
 
@@ -141,15 +142,15 @@ This follow-up is not:
 ## Current Status
 
 - Functional status: partially mitigated by `P2-6D` orchestration-level
-  renderer for `/api/chat`.
+  renderer for `/api/chat`, with P2-8 preserving provider/source evidence in
+  complex candidates and execution metadata.
 - Remaining gap: the renderer is still not a formal first-level skill and is
   not recorded as a normal used skill in second-level execution evidence.
 - Triggering evidence: `P2-3` real validation produced auditable execution
   evidence, but the final user-facing conclusion was not a canonical
   second-level output.
-- Deferral decision: do not implement the formal renderer skill in `P2-6D`
-  closeout; keep it as a separate slice, recommended during P2 closeout or
-  before P3 memory/dialog enhancement.
+- Deferral decision: do not implement the formal renderer skill in `P2-8`
+  closeout; keep it as `P2-10` before P3 memory/dialog enhancement.
 - P2-7 impact: not blocking. P2-7 can trigger saved second-level skills and use
   the current orchestration renderer for user-facing output while this formal
   first-level skill remains deferred.

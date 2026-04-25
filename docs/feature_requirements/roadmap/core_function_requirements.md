@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，以及 P2-7 已保存二级 skill 最小定时触发执行闭环。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，P2-7 已保存二级 skill 最小定时触发执行闭环，以及 P2-8 复杂多一级 skill 主链路 closeout。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -61,6 +61,7 @@ P1 不包含：
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
 | Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备。P2-7 已补最小触发执行入口。 |
+| Complex Mainline Closeout | `P2` 已完成复杂多一级 skill 主链路收口 | P2-8 已补复杂需求 coverage check、候选拒绝 continuation、多一级显式 sequential auto-compose、本地优先一级能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因、数据源城市参数化和 P2-7 回归边界。 |
 | Triggering | `P2` 已完成最小定时触发执行 | 已保存 personal-space 二级 skill 可创建 one-shot/daily/weekly trigger，并通过 deterministic tick/manual fire 复用 personal-space/P2-3 执行路径。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
@@ -186,6 +187,31 @@ P1 不包含：
 - 不做 Market。
 - 不做长期自动恢复策略。
 - 不做 recommendation / learning 驱动的主动触发。
+
+### 6. `P2-8` 复杂多一级 Skill 主链路收口 - 已完成
+
+目标：让真实复杂可复用自然语言任务在 P2 主链路内诚实闭环。
+
+`022` 已完成：
+
+- 对复杂需求计算 required / covered / missing capability areas。
+- 防止 weather-only 等单一能力候选冒充完整复杂方案。
+- 用户拒绝 coverage-insufficient 候选并要求继续时，进入 P2-5 auto-compose fallback。
+- `/api/chat` 对复杂任务允许最多 3 个显式 sequential first-level refs。
+- 一级需求归一化覆盖酒店、住宿、餐饮、吃饭、景点、门票、本地生活、旅行推荐、路线和行程。
+- 本地一级 skill 按 manifest capabilities、platform/category、description/source metadata 排序，不硬编码默认本地生活/旅行 skill。
+- auto-compose 中远程/依赖确认可暂停并恢复剩余 acquisition、assembly、validation、候选确认和执行。
+- 远程 usability gate 拒绝与用户输入语义不匹配、placeholder、help/demo 或 mock 输出。
+- command 型远程 skill provider/source 不再默认归因为 mock。
+- Meituan-style 数据源按用户 query/input/constraints 提取城市，弱默认 city 不覆盖用户城市。
+- P2-7 trigger clarification/confirmation/manual fire 回归保持可用。
+
+边界：
+
+- 不做 P3 memory、recommendation、learning 或动态编排。
+- 不做 Market、identity、权限、远程二级 skill 市场检索。
+- 不做正式 first-level renderer skill；该项进入 P2-10。
+- 不做完整 dialog policy；该项进入 P2-9。
 
 ## P3 正确顺序
 

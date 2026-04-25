@@ -100,6 +100,8 @@ class NaturalLanguagePendingStateType(str, Enum):
     ADJUSTMENT_REQUEST = "adjustment_request"
     TRIGGER_CLARIFICATION = "trigger_clarification"
     TRIGGER_CONFIRMATION = "trigger_confirmation"
+    AUTO_COMPOSE_REMOTE_CONFIRMATION = "auto_compose_remote_confirmation"
+    AUTO_COMPOSE_DEPENDENCY_CONFIRMATION = "auto_compose_dependency_confirmation"
 
 
 class CapabilitySummary(BaseModel):
@@ -225,6 +227,18 @@ class CandidatePresentationSummary(BaseModel):
     expected_output: str = ""
     risks: List[str] = Field(default_factory=list)
     is_mock_or_demo: bool = False
+    required_capability_areas: List[str] = Field(default_factory=list)
+    covered_capability_areas: List[str] = Field(default_factory=list)
+    missing_capability_areas: List[str] = Field(default_factory=list)
+    coverage_sufficient: bool = True
+
+
+class CapabilityCoverage(BaseModel):
+    required_capability_areas: List[str] = Field(default_factory=list)
+    covered_capability_areas: List[str] = Field(default_factory=list)
+    missing_capability_areas: List[str] = Field(default_factory=list)
+    coverage_sufficient: bool = True
+    coverage_reason: str = ""
 
 
 class NaturalLanguageContinuationResult(BaseModel):
@@ -293,6 +307,7 @@ class SecondLevelRouteCandidate(BaseModel):
     why_suitable: str = ""
     required_inputs: List[str] = Field(default_factory=list)
     capability_summary: Dict[str, Any] = Field(default_factory=dict)
+    capability_coverage: CapabilityCoverage = Field(default_factory=CapabilityCoverage)
     input_output_summary: Dict[str, Any] = Field(default_factory=dict)
     presentation: CandidatePresentationSummary | None = None
     second_level_skill_id: str = ""
@@ -331,6 +346,7 @@ class NaturalLanguageRouteFailure(BaseModel):
 
 
 __all__ = [
+    "CapabilityCoverage",
     "CandidatePresentationSummary",
     "DialogIntentDecision",
     "DialogIntentType",

@@ -12,6 +12,7 @@ from shared.config.backend_config import PROJECT_ROOT
 from shared.config.backend_config import config
 from shared.schemas.natural_language_routing import (
     CandidatePresentationSummary,
+    CapabilityCoverage,
     CapabilitySummary,
     NaturalLanguageCapabilityContext,
     NaturalLanguageClassificationDecision,
@@ -575,6 +576,10 @@ class NaturalLanguageRoutingService:
         score, reasons = self._score(payload.user_input, definition, asset)
         required_inputs = list(definition.input_contract.required)
         capability = self._capability_summary(definition, asset)
+        coverage = self._capability_coverage(payload.user_input, capability)
+        if coverage.required_capability_areas and not coverage.coverage_sufficient:
+            score = max(0.0, score - 0.22)
+            reasons.append(coverage.coverage_reason)
         presentation = self._candidate_presentation(
             source=source.value,
             score=score,
@@ -582,6 +587,7 @@ class NaturalLanguageRoutingService:
             required_inputs=required_inputs,
             capability_summary=capability,
             input_output_summary=self._input_output_summary(definition),
+            capability_coverage=coverage,
         )
         if presentation.is_mock_or_demo and "mock" not in payload.user_input.lower():
             score = max(0.0, score - 0.3)
@@ -593,6 +599,7 @@ class NaturalLanguageRoutingService:
             why_suitable=self._why_suitable(definition, reasons),
             required_inputs=required_inputs,
             capability_summary=capability,
+            capability_coverage=coverage,
             input_output_summary=self._input_output_summary(definition),
             presentation=presentation,
             second_level_skill_id=definition.second_level_skill_id,
@@ -613,7 +620,7 @@ class NaturalLanguageRoutingService:
             user_need=payload.user_input,
             user_id=payload.user_id,
             validation_inputs=payload.auto_compose_validation_inputs
-            or {"query": payload.user_input},
+            or self._validation_inputs_from_text(payload.user_input),
             auto_save=False,
             allow_remote_search=False,
             allow_create_fallback=True,
@@ -671,6 +678,9 @@ class NaturalLanguageRoutingService:
             or "P2-5 generated this reusable second-level skill candidate for the current need.",
             required_inputs=required_inputs,
             capability_summary=self._capability_summary(definition, None),
+            capability_coverage=self._capability_coverage(
+                payload.user_input, self._capability_summary(definition, None)
+            ),
             input_output_summary=self._input_output_summary(definition),
             presentation=self._candidate_presentation(
                 source=SecondLevelCandidateSource.AUTO_COMPOSED.value,
@@ -679,6 +689,9 @@ class NaturalLanguageRoutingService:
                 required_inputs=required_inputs,
                 capability_summary=self._capability_summary(definition, None),
                 input_output_summary=self._input_output_summary(definition),
+                capability_coverage=self._capability_coverage(
+                    payload.user_input, self._capability_summary(definition, None)
+                ),
             ),
             second_level_skill_id=definition.second_level_skill_id,
             definition=definition,
@@ -814,6 +827,7 @@ class NaturalLanguageRoutingService:
         required_inputs: list[str],
         capability_summary: dict[str, Any],
         input_output_summary: dict[str, Any],
+        capability_coverage: CapabilityCoverage | None = None,
     ) -> CandidatePresentationSummary:
         provider = NaturalLanguageRoutingService._provider_from_capability(capability_summary)
         serialized = json.dumps(
@@ -833,6 +847,12 @@ class NaturalLanguageRoutingService:
             risks.append("provider metadata is unknown")
         if source == SecondLevelCandidateSource.AUTO_COMPOSED.value:
             risks.append("auto-composed candidate requires confirmation before execution")
+        coverage = capability_coverage or CapabilityCoverage()
+        if coverage.required_capability_areas and not coverage.coverage_sufficient:
+            risks.append(
+                "coverage insufficient: missing "
+                + ", ".join(coverage.missing_capability_areas)
+            )
         return CandidatePresentationSummary(
             name=str(capability_summary.get("name") or capability_summary.get("definition_name") or ""),
             match_reason=" ".join(reasons[:2]) or f"candidate score={score:.2f}",
@@ -846,7 +866,80 @@ class NaturalLanguageRoutingService:
             ),
             risks=risks,
             is_mock_or_demo=is_mock,
+            required_capability_areas=coverage.required_capability_areas,
+            covered_capability_areas=coverage.covered_capability_areas,
+            missing_capability_areas=coverage.missing_capability_areas,
+            coverage_sufficient=coverage.coverage_sufficient,
         )
+
+    @classmethod
+    def _capability_coverage(
+        cls, user_input: str, capability_summary: dict[str, Any]
+    ) -> CapabilityCoverage:
+        required = cls._required_capability_areas(user_input)
+        covered = cls._covered_capability_areas(capability_summary)
+        missing = [area for area in required if area not in covered]
+        if not required:
+            return CapabilityCoverage(
+                required_capability_areas=[],
+                covered_capability_areas=covered,
+                missing_capability_areas=[],
+                coverage_sufficient=True,
+                coverage_reason="No multi-area coverage requirement inferred.",
+            )
+        return CapabilityCoverage(
+            required_capability_areas=required,
+            covered_capability_areas=[area for area in required if area in covered],
+            missing_capability_areas=missing,
+            coverage_sufficient=not missing,
+            coverage_reason=(
+                "Candidate covers all inferred capability areas."
+                if not missing
+                else "Candidate is missing capability areas: " + ", ".join(missing)
+            ),
+        )
+
+    @staticmethod
+    def _required_capability_areas(text: str) -> list[str]:
+        value = (text or "").lower()
+        areas: list[str] = []
+        local_terms = [
+            "酒店", "住宿", "住得", "餐饮", "餐厅", "吃饭", "美食", "景点",
+            "门票", "外滩", "南京路", "城隍庙", "东方明珠", "本地生活",
+            "travel", "hotel", "restaurant", "attraction", "ticket",
+        ]
+        weather_terms = ["天气", "气温", "降雨", "weather", "forecast"]
+        route_terms = ["路线", "行程", "安排", "每天", "两天", "规划", "itinerary", "route", "plan"]
+        if any(term in value for term in local_terms):
+            areas.append("local_life_travel_data")
+        if any(term in value for term in weather_terms):
+            areas.append("weather_forecast")
+        if any(term in value for term in route_terms):
+            areas.append("itinerary_route_planning")
+        if ("反复" in value or "复用" in value or "reusable" in value) and len(areas) == 1:
+            areas.append("itinerary_route_planning")
+        return list(dict.fromkeys(areas))
+
+    @staticmethod
+    def _covered_capability_areas(capability_summary: dict[str, Any]) -> list[str]:
+        text = json.dumps(capability_summary, ensure_ascii=False).lower()
+        areas: list[str] = []
+        if any(
+            term in text
+            for term in [
+                "local_life", "meituan", "travel", "hotel", "food", "餐厅",
+                "attraction", "ticket", "景点", "门票", "住宿",
+            ]
+        ):
+            areas.append("local_life_travel_data")
+        if any(term in text for term in ["weather", "forecast", "open_meteo", "天气"]):
+            areas.append("weather_forecast")
+        if any(
+            term in text
+            for term in ["itinerary", "route", "planning", "行程", "路线", "安排"]
+        ):
+            areas.append("itinerary_route_planning")
+        return list(dict.fromkeys(areas))
 
     @staticmethod
     def _provider_from_capability(capability_summary: dict[str, Any]) -> str:
@@ -947,6 +1040,26 @@ class NaturalLanguageRoutingService:
             recoverable=recoverable,
             explanation=explanation,
         )
+
+    @staticmethod
+    def _validation_inputs_from_text(text: str) -> dict[str, Any]:
+        values: dict[str, Any] = {"query": text}
+        for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
+            if city in text:
+                values["city"] = city
+                values["destination"] = city
+                values["location"] = city
+                break
+        if "下周末" in text:
+            values["trip_dates"] = "下周末"
+            values["date_range"] = "next_weekend"
+        elif "周末" in text:
+            values["trip_dates"] = "周末"
+            values["date_range"] = "weekend"
+        elif any(term in text for term in ["两天", "2天", "二天"]):
+            values["trip_dates"] = values.get("trip_dates", "两天")
+            values["date_range"] = values.get("date_range", "two_days")
+        return values
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:

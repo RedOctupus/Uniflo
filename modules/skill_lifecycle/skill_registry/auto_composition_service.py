@@ -27,6 +27,8 @@ from shared.schemas.second_level_auto_composition import (
     SecondLevelSaveDecisionStatus,
 )
 from shared.schemas.second_level_skill import (
+    SecondLevelExecutionPolicy,
+    SecondLevelExecutionPolicyMode,
     SecondLevelSkillAssemblyRequest,
     SecondLevelSkillAssemblyResult,
     SecondLevelSkillDefinition,
@@ -171,66 +173,102 @@ class SecondLevelAutoCompositionService:
                 recoverable=True,
             )
 
-        try:
-            plan = await self.planner.plan(payload)
-            explanation.append(
-                self._step(
-                    SecondLevelAutoCompositionStage.PLANNING,
-                    SecondLevelCompositionExplanationStatus.COMPLETED,
-                    "Created bounded second-level composition plan.",
-                    {
-                        "first_level_need_count": len(plan.first_level_needs),
-                        "rationale": self._bounded(plan.rationale),
-                    },
+        continuation = payload.continuation or {}
+        start_index = 0
+        if continuation:
+            try:
+                plan = SecondLevelCompositionPlan.model_validate(continuation.get("plan") or {})
+                acquisition_results = [
+                    SkillAcquisitionResult.model_validate(item)
+                    for item in continuation.get("acquisition_results") or []
+                ]
+                start_index = int(continuation.get("current_need_index") or len(acquisition_results))
+                explanation.append(
+                    self._step(
+                        SecondLevelAutoCompositionStage.PLANNING,
+                        SecondLevelCompositionExplanationStatus.COMPLETED,
+                        "Resumed bounded second-level composition plan from pending confirmation.",
+                        {
+                            "first_level_need_count": len(plan.first_level_needs),
+                            "resume_index": start_index,
+                        },
+                    )
                 )
-            )
-        except RuntimeError as exc:
-            explanation.append(
-                self._step(
-                    SecondLevelAutoCompositionStage.PLANNING,
-                    SecondLevelCompositionExplanationStatus.FAILED,
-                    "LLM planning is unavailable.",
+            except Exception as exc:
+                return self._failure(
+                    stage=SecondLevelAutoCompositionFailureStage.CONTINUATION_INVALID,
+                    error_code="AUTO_COMPOSE_CONTINUATION_INVALID",
+                    message="Auto-composition continuation state is invalid.",
+                    details={"reason": self._safe_error(exc)},
+                    explanation=explanation,
+                    recoverable=True,
                 )
-            )
-            return self._failure(
-                stage=SecondLevelAutoCompositionFailureStage.LLM_UNAVAILABLE,
-                error_code="LLM_UNAVAILABLE",
-                message="LLM planning is unavailable for second-level auto-composition.",
-                details={"reason": self._safe_error(exc)},
-                explanation=explanation,
-                recoverable=True,
-            )
-        except Exception as exc:
-            explanation.append(
-                self._step(
-                    SecondLevelAutoCompositionStage.PLANNING,
-                    SecondLevelCompositionExplanationStatus.FAILED,
-                    "Failed to create a valid second-level composition plan.",
+        else:
+            acquisition_results = []
+            try:
+                plan = await self.planner.plan(payload)
+                explanation.append(
+                    self._step(
+                        SecondLevelAutoCompositionStage.PLANNING,
+                        SecondLevelCompositionExplanationStatus.COMPLETED,
+                        "Created bounded second-level composition plan.",
+                        {
+                            "first_level_need_count": len(plan.first_level_needs),
+                            "rationale": self._bounded(plan.rationale),
+                        },
+                    )
                 )
-            )
-            return self._failure(
-                stage=SecondLevelAutoCompositionFailureStage.PLANNING_FAILED,
-                error_code="PLANNING_FAILED",
-                message="Failed to create a valid second-level composition plan.",
-                details={"reason": self._safe_error(exc)},
-                explanation=explanation,
-                recoverable=True,
-            )
+            except RuntimeError as exc:
+                explanation.append(
+                    self._step(
+                        SecondLevelAutoCompositionStage.PLANNING,
+                        SecondLevelCompositionExplanationStatus.FAILED,
+                        "LLM planning is unavailable.",
+                    )
+                )
+                return self._failure(
+                    stage=SecondLevelAutoCompositionFailureStage.LLM_UNAVAILABLE,
+                    error_code="LLM_UNAVAILABLE",
+                    message="LLM planning is unavailable for second-level auto-composition.",
+                    details={"reason": self._safe_error(exc)},
+                    explanation=explanation,
+                    recoverable=True,
+                )
+            except Exception as exc:
+                explanation.append(
+                    self._step(
+                        SecondLevelAutoCompositionStage.PLANNING,
+                        SecondLevelCompositionExplanationStatus.FAILED,
+                        "Failed to create a valid second-level composition plan.",
+                    )
+                )
+                return self._failure(
+                    stage=SecondLevelAutoCompositionFailureStage.PLANNING_FAILED,
+                    error_code="PLANNING_FAILED",
+                    message="Failed to create a valid second-level composition plan.",
+                    details={"reason": self._safe_error(exc)},
+                    explanation=explanation,
+                    recoverable=True,
+                )
 
-        acquisition_results: list[SkillAcquisitionResult] = []
-        for need in plan.first_level_needs:
-            acquisition_request = SkillAcquisitionRequest(
-                query=need.query,
-                platform=need.platform,
-                category=need.category,
-                allow_local_search=payload.allow_local_search,
-                allow_remote_search=payload.allow_remote_search,
-                allow_create_fallback=payload.allow_create_fallback,
-                remote_sources=payload.remote_sources,
-                remote_source_ref=payload.remote_source_ref,
-                verification_inputs=need.verification_inputs
-                or payload.validation_inputs,
-            )
+        for index, need in enumerate(plan.first_level_needs[start_index:], start=start_index):
+            if continuation and index == start_index and continuation.get("pending_acquisition_request"):
+                acquisition_request = SkillAcquisitionRequest(
+                    **dict(continuation.get("pending_acquisition_request") or {})
+                )
+            else:
+                acquisition_request = SkillAcquisitionRequest(
+                    query=need.query,
+                    platform=need.platform,
+                    category=need.category,
+                    allow_local_search=payload.allow_local_search,
+                    allow_remote_search=payload.allow_remote_search,
+                    allow_create_fallback=payload.allow_create_fallback,
+                    remote_sources=payload.remote_sources,
+                    remote_source_ref=payload.remote_source_ref,
+                    verification_inputs=need.verification_inputs
+                    or payload.validation_inputs,
+                )
             try:
                 result = await self._maybe_await(
                     self.acquire_first_level_skill(acquisition_request)
@@ -276,11 +314,26 @@ class SecondLevelAutoCompositionService:
                 SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED,
                 SkillAcquisitionStatus.DEPENDENCY_CONFIRMATION_REQUIRED,
             }:
+                continuation_state = {
+                    "request": payload.model_dump(mode="json", exclude={"continuation"}),
+                    "plan": plan.model_dump(mode="json"),
+                    "acquisition_results": [
+                        item.model_dump(mode="json") for item in acquisition_results[:-1]
+                    ],
+                    "current_need_index": index,
+                    "pending_acquisition_request": acquisition_request.model_dump(mode="json"),
+                    "pending_acquisition_status": result.status.value,
+                    "pending_acquisition_result": result.model_dump(mode="json"),
+                }
                 return self._failure(
                     stage=SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_PENDING,
                     error_code="FIRST_LEVEL_ACQUISITION_PENDING_CONFIRMATION",
                     message="First-level acquisition requires confirmation before composition can continue.",
-                    details={"status": result.status.value, "query": need.query},
+                    details={
+                        "status": result.status.value,
+                        "query": need.query,
+                        "continuation": continuation_state,
+                    },
                     plan=plan,
                     acquisition_results=acquisition_results,
                     explanation=explanation,
@@ -377,7 +430,9 @@ class SecondLevelAutoCompositionService:
                         acquisition_results=acquisition_results,
                         input_contract=plan.input_contract,
                         output_contract=plan.output_contract,
-                        execution_policy=plan.execution_policy,
+                        execution_policy=self._execution_policy_for_acquisitions(
+                            plan, acquisition_results
+                        ),
                         created_by="p2_5_auto_composition",
                         source_run_id=payload.source_run_id,
                     )
@@ -421,6 +476,34 @@ class SecondLevelAutoCompositionService:
             )
         )
         return result
+
+    @staticmethod
+    def _execution_policy_for_acquisitions(
+        plan: SecondLevelCompositionPlan,
+        acquisition_results: list[SkillAcquisitionResult],
+    ) -> SecondLevelExecutionPolicy:
+        unique_skill_ids: list[str] = []
+        for result in acquisition_results:
+            if result.status not in {
+                SkillAcquisitionStatus.LOCAL_HIT,
+                SkillAcquisitionStatus.REMOTE_INSTALL,
+                SkillAcquisitionStatus.LOCAL_CREATE_FALLBACK,
+            }:
+                continue
+            if result.skill_id and result.skill_id not in unique_skill_ids:
+                unique_skill_ids.append(result.skill_id)
+        unique_count = len(unique_skill_ids)
+        if unique_count == plan.execution_policy.expected_first_level_skill_count:
+            return plan.execution_policy
+        mode = (
+            SecondLevelExecutionPolicyMode.SINGLE_FIRST_LEVEL_SKILL
+            if unique_count <= 1
+            else SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS
+        )
+        return SecondLevelExecutionPolicy(
+            mode=mode,
+            expected_first_level_skill_count=max(unique_count, 1),
+        )
 
     async def _validate_execution(
         self,
@@ -658,10 +741,13 @@ class SecondLevelAutoCompositionService:
             elif isinstance(value, list):
                 safe[key] = [self._bounded(str(item)) for item in value[:10]]
             elif isinstance(value, dict):
-                safe[key] = {
-                    self._bounded(str(k)): self._bounded(str(v))
-                    for k, v in list(value.items())[:10]
-                }
+                if key == "continuation":
+                    safe[key] = value
+                else:
+                    safe[key] = {
+                        self._bounded(str(k)): self._bounded(str(v))
+                        for k, v in list(value.items())[:10]
+                    }
             else:
                 safe[key] = self._bounded(str(value))
         return safe

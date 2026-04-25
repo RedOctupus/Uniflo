@@ -40,3 +40,19 @@ It is not yet a Market-governed capability:
 This remains deferred to P4 identity / Market / governance work. It does not
 block `P2-7`, because trigger execution only requires local or personal-space
 saved second-level skills and can use the existing local real-provider skill.
+
+## P2-8 Update
+
+`P2-8` strengthens the local usability gate but does not move provider
+governance into P2:
+
+- remote command skills are no longer attributed as `adapter_name=mock` by
+  default
+- mock/demo candidates remain visible and degraded
+- semantic mismatches such as Shanghai validation input with London-only output
+  fail verification
+- auto-compose remote confirmation can pause and resume without pretending
+  remote success
+
+Provider quality telemetry, package trust, publication policy, identity,
+permissions, version governance, and Market distribution remain P4 work.

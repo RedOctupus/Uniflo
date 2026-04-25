@@ -9,6 +9,7 @@ from modules.orchestration.api import chat_service as chat_module
 from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.run.engine import RunEngine
 from shared.schemas.natural_language_routing import (
+    CapabilityCoverage,
     DialogIntentType,
     NaturalLanguageNextAction,
     NaturalLanguagePendingStateType,
@@ -120,6 +121,39 @@ def _candidate_route(required_inputs=None) -> NaturalLanguageRouteResult:
         why_suitable="适合复用天气判断能力。",
         required_inputs=required_inputs or ["query"],
         capability_summary={"name": "天气判断"},
+        second_level_skill_id="sls_weather",
+    )
+    return NaturalLanguageRouteResult(
+        status=NaturalLanguageRouteStatus.CONFIRMATION_REQUIRED,
+        route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+        next_action=NaturalLanguageNextAction.CONFIRM_SECOND_LEVEL_CANDIDATE,
+        classification_reason="second-level",
+        candidates=[candidate],
+    )
+
+
+def _weather_only_trip_candidate_route() -> NaturalLanguageRouteResult:
+    candidate = SecondLevelRouteCandidate(
+        candidate_id="sls_weather",
+        source=SecondLevelCandidateSource.LOCAL_SECOND_LEVEL_DEFINITION,
+        score=0.62,
+        why_suitable="只覆盖上海天气判断。",
+        required_inputs=["query"],
+        capability_summary={"name": "天气判断", "domains": ["weather"]},
+        capability_coverage=CapabilityCoverage(
+            required_capability_areas=[
+                "local_life_travel_data",
+                "weather_forecast",
+                "itinerary_route_planning",
+            ],
+            covered_capability_areas=["weather_forecast"],
+            missing_capability_areas=[
+                "local_life_travel_data",
+                "itinerary_route_planning",
+            ],
+            coverage_sufficient=False,
+            coverage_reason="Candidate only covers weather.",
+        ),
         second_level_skill_id="sls_weather",
     )
     return NaturalLanguageRouteResult(
@@ -277,6 +311,96 @@ def test_second_level_candidate_confirmation_missing_input_and_execution(tmp_pat
     pending = runtime._pending_state(first["session_id"])
     assert pending["state_type"] == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value
     assert pending["metadata"]["second_level_skill_id"] == "sls_weather"
+
+
+def test_candidate_insufficiency_rejection_continues_to_auto_compose(tmp_path, monkeypatch):
+    auto_calls = []
+
+    async def fake_route(_request):
+        return _weather_only_trip_candidate_route()
+
+    async def fake_auto_compose(request):
+        auto_calls.append(request)
+        return _auto_compose_result("sls_trip_auto")
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(
+        runtime.run(
+            "我下周末想带孩子去上海玩两天，顺便考虑天气、吃饭、酒店和每天路线。"
+        )
+    )
+    second = asyncio.run(
+        runtime.run("这个不满足，只包含天气，继续创建完整方案", session_id=first["session_id"])
+    )
+
+    assert second["status"] == "waiting_input"
+    assert second["metadata"]["pending_state"] == "candidate_confirmation"
+    assert auto_calls
+    assert auto_calls[0]["max_first_level_skills"] >= 2
+    assert auto_calls[0]["allow_remote_search"] is True
+    assert runtime._pending_state(first["session_id"])["state_type"] == "candidate_confirmation"
+
+
+def test_chat_auto_compose_remote_confirmation_resumes_after_user_confirm(tmp_path, monkeypatch):
+    auto_calls = []
+    successful = _auto_compose_result("sls_trip_auto")
+    pending_remote = SecondLevelAutoCompositionFailure(
+        stage=SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_PENDING,
+        error_code="FIRST_LEVEL_ACQUISITION_PENDING",
+        message="remote confirmation required",
+        recoverable=True,
+        details={
+            "continuation": {
+                "plan": successful.plan.model_dump(mode="json"),
+                "acquisition_results": [],
+                "current_need_index": 0,
+                "pending_acquisition_request": {
+                    "query": "Shanghai weather",
+                    "allow_remote_search": True,
+                    "remote_sources": ["skillhub"],
+                },
+                "pending_acquisition_status": SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED.value,
+                "pending_acquisition_result": SkillAcquisitionResult(
+                    status=SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED,
+                    source_type=SkillSourceType.SKILLHUB,
+                    source_ref="remote/weather",
+                    pending_remote_candidate=PendingRemoteCandidate(
+                        source_type=SkillSourceType.SKILLHUB,
+                        source_ref="remote/weather",
+                        name="Remote Weather",
+                    ),
+                ).model_dump(mode="json"),
+            }
+        },
+    )
+
+    async def fake_route(_request):
+        return _weather_only_trip_candidate_route()
+
+    async def fake_auto_compose(request):
+        auto_calls.append(request)
+        if len(auto_calls) == 1:
+            return pending_remote
+        return successful
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("上海亲子旅行，考虑天气、吃饭、酒店和路线。"))
+    pending = asyncio.run(
+        runtime.run("这个只包含天气，继续创建完整方案", session_id=first["session_id"])
+    )
+    resumed = asyncio.run(runtime.run("确认安装", session_id=first["session_id"]))
+
+    assert pending["metadata"]["pending_state"] == "auto_compose_remote_confirmation"
+    assert resumed["status"] == "waiting_input"
+    assert resumed["metadata"]["pending_state"] == "candidate_confirmation"
+    assert auto_calls[1]["continuation"]["pending_acquisition_request"]["remote_confirmation"] == "confirm"
+    assert auto_calls[1]["continuation"]["pending_acquisition_request"]["confirmed_source_ref"] == "remote/weather"
 
 
 def test_p2_5_fallback_candidate_uses_same_confirmation_loop(tmp_path, monkeypatch):
@@ -576,7 +700,7 @@ def test_post_execution_adjustment_generates_candidate_confirmation(tmp_path, mo
     assert adjusted["status"] == "waiting_input"
     assert adjusted["metadata"]["pending_state"] == "candidate_confirmation"
     assert "穿衣建议" in adjust_calls[0]["user_need"]
-    assert adjust_calls[0]["max_first_level_skills"] == 1
+    assert adjust_calls[0]["max_first_level_skills"] >= 2
     assert adjust_calls[0]["validation_inputs"]["query"]
     pending = runtime._pending_state(first["session_id"])
     assert pending["candidate"]["second_level_skill_id"] == "sls_adjusted"

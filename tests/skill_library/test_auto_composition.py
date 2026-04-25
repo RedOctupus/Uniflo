@@ -35,6 +35,7 @@ from shared.schemas.second_level_skill import (
     SecondLevelSkillFailure,
 )
 from shared.schemas.skill_acquisition import (
+    PendingRemoteCandidate,
     SkillAcquisitionResult,
     SkillAcquisitionStatus,
 )
@@ -320,6 +321,113 @@ async def test_auto_composition_stops_on_pending_confirmation_before_assembly():
     assert isinstance(result, SecondLevelAutoCompositionFailure)
     assert result.stage == SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_PENDING
     assert [name for name, _ in calls] == ["acquire"]
+
+
+@pytest.mark.asyncio
+async def test_auto_composition_remote_confirmation_continuation_resumes_remaining_needs():
+    calls = []
+
+    async def acquire(request):
+        data = request.model_dump(mode="json") if hasattr(request, "model_dump") else request
+        calls.append(("acquire", data))
+        if data.get("remote_confirmation") == "confirm":
+            return make_acquisition(skill_id="remote_weather")
+        if "weather forecast need 0" in data["query"]:
+            return SkillAcquisitionResult(
+                status=SkillAcquisitionStatus.REMOTE_CONFIRMATION_REQUIRED,
+                source_type=SkillSourceType.SKILLHUB,
+                source_ref="remote/weather",
+                pending_remote_candidate=PendingRemoteCandidate(
+                    source_type=SkillSourceType.SKILLHUB,
+                    source_ref="remote/weather",
+                    name="Remote Weather",
+                ),
+            )
+        return make_acquisition(skill_id="local_route")
+
+    async def assemble(request):
+        calls.append(("assemble", request))
+        return make_assembly()
+
+    async def execute(request):
+        calls.append(("execute", request))
+        return make_execution()
+
+    service = SecondLevelAutoCompositionService(
+        planner=FakePlanner(make_plan(2)),
+        acquire_first_level_skill=acquire,
+        assemble_second_level_skill=assemble,
+        execute_second_level_skill=execute,
+    )
+
+    pending = await service.auto_compose(
+        {
+            "user_need": "Need weather and route planning",
+            "user_id": "user_auto",
+            "auto_save": False,
+        }
+    )
+    assert isinstance(pending, SecondLevelAutoCompositionFailure)
+    assert pending.stage == SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_PENDING
+    continuation = pending.details["continuation"]
+    continuation["pending_acquisition_request"]["remote_confirmation"] = "confirm"
+    continuation["pending_acquisition_request"]["confirmed_source_type"] = "skillhub"
+    continuation["pending_acquisition_request"]["confirmed_source_ref"] = "remote/weather"
+
+    resumed = await service.auto_compose(
+        {
+            "user_need": "Need weather and route planning",
+            "user_id": "user_auto",
+            "auto_save": False,
+            "continuation": continuation,
+        }
+    )
+
+    assert isinstance(resumed, SecondLevelAutoCompositionResult)
+    acquire_requests = [request for name, request in calls if name == "acquire"]
+    assert len(acquire_requests) == 3
+    assert acquire_requests[1]["remote_confirmation"] == "confirm"
+    assert acquire_requests[2]["query"] == "weather forecast need 1"
+    assert [name for name, _ in calls][-2:] == ["assemble", "execute"]
+
+
+@pytest.mark.asyncio
+async def test_auto_composition_adjusts_policy_when_acquisition_dedupes_skills():
+    captured = {}
+    acquisitions = [
+        make_acquisition(skill_id="local_travel"),
+        make_acquisition(skill_id="local_travel"),
+        make_acquisition(skill_id="weather_forecast"),
+    ]
+
+    async def acquire(request):
+        return acquisitions.pop(0)
+
+    async def assemble(request):
+        captured["policy"] = request.execution_policy
+        return make_assembly()
+
+    service = SecondLevelAutoCompositionService(
+        planner=FakePlanner(make_plan(3)),
+        acquire_first_level_skill=acquire,
+        assemble_second_level_skill=assemble,
+        execute_second_level_skill=lambda request: make_execution(),
+    )
+
+    result = await service.auto_compose(
+        {
+            "user_need": "Need local travel data, weather, and route planning",
+            "user_id": "user_auto",
+            "auto_save": False,
+        }
+    )
+
+    assert isinstance(result, SecondLevelAutoCompositionResult)
+    assert captured["policy"].expected_first_level_skill_count == 2
+    assert (
+        captured["policy"].mode
+        == SecondLevelExecutionPolicyMode.EXPLICIT_SEQUENTIAL_FIRST_LEVEL_SKILLS
+    )
 
 
 @pytest.mark.asyncio

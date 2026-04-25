@@ -10,6 +10,7 @@
   2. `P2-6B`：参数补全、确认、执行体验
   3. `P2-6C`：执行后保存 / 不满意后调整二级 Skill
   4. `P2-7`：二级 Skill 触发执行
+  5. `P2-8`：复杂多一级 Skill 主链路 closeout
 - `P3` 才进入 memory baseline、memory routing、recommendation、learning 和更广 checkpoint/recovery lifecycle。
 - `P4` 才进入用户登录、身份、权限、Market 发布/安装/治理和远程分发。
 
@@ -34,6 +35,7 @@
 | Main Interaction | Save Or Adjust After Execution | 执行后询问保存；不满意时自然语言调整二级 skill 并重新验证 | `P2-Core Interaction` | 让可复用二级 skill 在用户满意后沉淀 | `已完成` | `018` 已提供 post-execution review pending state、personal-space save、no-save/end、P2-5 adjustment candidate 和 streaming parity | 复杂版本管理、diff UI、自动学习不在 P2-6C |
 | Main Interaction | Natural Provider And Renderer Closeout | 自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、执行结果渲染 | `P2-Core Interaction` | 让 P2-6 主链路从功能闭环提升到自然语言真实可用 | `已完成` | `019` 已提供不依赖 `query:` 的参数抽取、确认语过滤、状态化 intent fallback、weather/open_meteo 默认、mock/demo 标注降权和用户可读 renderer；closeout 已确认剩余 renderer/dialog/provider governance 风险后置且不阻塞 P2-7 | 正式 first-level renderer skill、完整 LLM dialog policy、memory 和 Market/治理仍留给后续 |
 | Triggering | Second-level Trigger Execution | 对已保存二级 skill 建立最小定时触发任务 | `P2-Core Automation` | 让可复用二级 skill 能在用户指定时间运行 | `已完成` | `020` 已提供 trigger contract、SQLite store、API/runtime tools、deterministic tick/manual fire、pause/resume/disable/delete、personal-space/P2-3 执行复用和结构化失败记录 | 复杂条件引擎、分布式 scheduler、P3 recommendation/memory 仍后置 |
+| Main Interaction | Complex Multi-Skill Mainline Closeout | 复杂需求 coverage、候选拒绝 continuation、多一级 explicit sequential auto-compose、远程确认恢复、语义 usability、provider/mock 归因和数据源参数化 | `P2-Core Interaction` | 让真实复杂可复用任务在 P2 主链路内诚实闭环 | `已完成` | `022` 已防止单一能力候选冒充完整方案，支持本地优先一级能力匹配、远程/依赖 pending continuation、语义不匹配失败、弱默认城市不覆盖用户城市，并保持 P2-7 回归 | 完整 dialog policy 进入 P2-9；正式 renderer skill 进入 P2-10；memory/recommendation/learning 进入 P3；Market/provider governance 进入 P4 |
 | Intelligence | Memory Baseline / Routing | conversation memory、global cross-conversation memory、抽取、检索、注入、路由 | `P3-Intelligence` | 让系统跨对话复用历史需求、参数、事实和成功经验 | `未开始` | 当前仅有文档目标 | 缺 memory schema、store、治理、注入边界 |
 | Intelligence | Recommendation / Learning | 推荐、反馈、排序调整、质量趋势 | `P3-Intelligence` | 长期智能化与经验积累 | `未开始` | 当前仅有文档目标 | 缺评估、反馈治理和行为边界 |
 | Reliability | Broader Checkpoint / Recovery | 自动编排、二级 step、触发任务、remote replacement 的恢复 | `P3-Reliability` | 扩展 P1 最小 recovery 到长期运行场景 | `未开始` | P1 checkpoint/recover baseline 已完成 | 缺 step-level checkpoint 和 trigger recovery policy |
@@ -51,5 +53,6 @@
 8. `P2-6C` 已完成执行后保存/调整闭环。
 9. `P2-6D` 已完成自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示和结果渲染收尾。
 10. `P2-7` 已完成二级 skill 触发执行，复用 P2-4/P2-3 中保存和确认过的二级 skill 对象。
-11. `P3` 才进入 memory、recommendation、learning 和更广 recovery。
-12. `P4` 最后进入 identity 和 Market，避免在登录、权限、发布治理未完成前提前建设市场主线。
+11. `P2-8` 已完成复杂多一级 skill 主链路 closeout，补齐真实复杂可复用任务的 coverage、fallback、远程确认、语义验证和数据源参数化。
+12. `P3` 才进入 memory、recommendation、learning 和更广 recovery。
+13. `P4` 最后进入 identity 和 Market，避免在登录、权限、发布治理未完成前提前建设市场主线。

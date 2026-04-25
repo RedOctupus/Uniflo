@@ -446,6 +446,7 @@ class SkillUsabilityVerifier:
         if re.search(r"(^|\n)\s*help\s*[:\n]", lowered):
             return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
         stripped = re.sub(r"\s+", " ", text).strip().lower()
+        output_lowered = text.lower()
         if not stripped or stripped in {
             "command executed successfully",
             "ok",
@@ -467,13 +468,20 @@ class SkillUsabilityVerifier:
                 *need.search_terms,
             ]
         )
+        required_terms = _required_relevance_terms(need)
         if expects_data_result:
             if self._looks_like_data_result(text):
+                if required_terms and not any(term in output_lowered for term in required_terms):
+                    return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
                 return ""
-            if not any(term in lowered for term in terms):
+            if required_terms and not any(term in output_lowered for term in required_terms):
+                return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+            if not required_terms and not any(term in lowered for term in terms):
                 return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
             return ""
-        if terms and not any(term in lowered for term in terms):
+        if required_terms and not any(term in output_lowered for term in required_terms):
+            return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
+        if not required_terms and terms and not any(term in lowered for term in terms):
             return BLOCKED_SEMANTIC_OUTPUT_MISMATCH
         return ""
 
@@ -635,3 +643,42 @@ def _semantic_terms(values: list[str]) -> list[str]:
             if token not in terms:
                 terms.append(token)
     return terms[:12]
+
+
+def _required_relevance_terms(need: SkillAcquisitionNeed) -> list[str]:
+    text = " ".join(
+        [
+            need.original_query or "",
+            need.normalized_query or "",
+            json.dumps(need.constraints, ensure_ascii=False),
+            *need.search_terms,
+        ]
+    )
+    terms: list[str] = []
+    city_aliases = {
+        "上海": ["上海", "shanghai"],
+        "北京": ["北京", "beijing"],
+        "广州": ["广州", "guangzhou"],
+        "深圳": ["深圳", "shenzhen"],
+        "杭州": ["杭州", "hangzhou"],
+        "成都": ["成都", "chengdu"],
+        "南京": ["南京", "nanjing"],
+        "苏州": ["苏州", "suzhou"],
+        "伦敦": ["伦敦", "london"],
+        "london": ["london", "伦敦"],
+        "shanghai": ["shanghai", "上海"],
+    }
+    lowered = text.lower()
+    for key, aliases in city_aliases.items():
+        if key.lower() in lowered:
+            terms.extend(alias.lower() for alias in aliases)
+            break
+    for key in ("city", "location", "destination", "to_city"):
+        value = need.constraints.get(key)
+        if isinstance(value, str) and value.strip():
+            terms.append(value.strip().lower())
+    unique: list[str] = []
+    for term in terms:
+        if term and term not in unique:
+            unique.append(term)
+    return unique[:6]

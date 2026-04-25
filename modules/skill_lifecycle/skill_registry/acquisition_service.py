@@ -399,20 +399,21 @@ class SkillAcquisitionService:
                 ]
             ).lower()
             if self._text_matches_need(haystack, need):
-                collected.setdefault(
-                    manifest.skill_id,
-                    SearchResultItem(
-                        source_type=SkillSourceType.LOCAL,
-                        source_ref=manifest.skill_id,
-                        name=manifest.name,
-                        description=manifest.description,
-                        state=SkillSourceState.RUNNABLE,
-                        metadata={
-                            "category": manifest.category,
-                            "platform": manifest.platform,
-                        },
-                    ),
+                enriched = SearchResultItem(
+                    source_type=SkillSourceType.LOCAL,
+                    source_ref=manifest.skill_id,
+                    name=manifest.name,
+                    description=manifest.description,
+                    state=SkillSourceState.RUNNABLE,
+                    metadata={
+                        "category": manifest.category,
+                        "platform": manifest.platform,
+                        "capability_domains": capabilities.domains if capabilities else [],
+                        "capability_resources": capabilities.resources if capabilities else [],
+                        "capability_intents": capabilities.intents if capabilities else [],
+                    },
                 )
+                collected[manifest.skill_id] = enriched
 
         return SearchResultSchema(
             query=need.normalized_query,
@@ -720,6 +721,12 @@ class SkillAcquisitionService:
             allow_dependency_install=request.allow_dependency_install,
             dependency_install_confirmed=dependency_install_confirmed,
         )
+        gate.verification.provider = self._provider_name_for_manifest(manifest)
+        gate.verification.source_type = str(manifest.source_type or "")
+        gate.verification.is_mock_or_demo = self._is_mock_or_demo_manifest(manifest)
+        gate.verification.semantic_verification_status = (
+            "completed" if gate.verification.execution_verified else "failed"
+        )
         source_type = None
         try:
             source_type = SkillSourceType(manifest.source_type)
@@ -921,9 +928,19 @@ class SkillAcquisitionService:
                 continue
             item_platform = item.metadata.get("platform")
             item_category = item.metadata.get("category")
-            if platform and item_platform and item_platform != platform:
+            domains, resources, intents = self._item_capability_sets(item)
+            platform_matches_capability = bool(platform and platform.lower() in domains)
+            category_matches_capability = bool(
+                category
+                and (
+                    category.lower() in resources
+                    or category.lower() in intents
+                    or self._compatible_resource(category.lower(), resources)
+                )
+            )
+            if platform and item_platform and item_platform != platform and not platform_matches_capability:
                 continue
-            if category and item_category and item_category != category:
+            if category and item_category and item_category != category and not category_matches_capability:
                 continue
             if (platform or category) and not item_platform and not item_category:
                 haystack = " ".join(
@@ -938,7 +955,11 @@ class SkillAcquisitionService:
                 if not self._text_matches_need(haystack, need):
                     continue
             matches.append(item)
-        return matches[: request.limit]
+        return sorted(
+            matches,
+            key=lambda item: self._match_rank(item, request, need),
+            reverse=True,
+        )[: request.limit]
 
     def _creation_request_from_acquisition(
         self, request: SkillAcquisitionRequest, need: SkillAcquisitionNeed
@@ -1011,6 +1032,77 @@ class SkillAcquisitionService:
         return False
 
     @staticmethod
+    def _compatible_resource(category: str, resources: set[str]) -> bool:
+        aliases = {
+            "content": {"route", "itinerary", "recommend", "attraction", "travel"},
+            "route": {"content", "travel", "attraction"},
+            "itinerary": {"content", "travel", "attraction"},
+            "food": {"restaurant", "dining", "local_life"},
+            "hotel": {"lodging", "travel"},
+            "attraction": {"ticket", "tickets", "poi", "travel"},
+            "ticket": {"attraction", "product", "travel"},
+        }
+        return bool(resources.intersection(aliases.get(category, set())))
+
+    @classmethod
+    def _match_rank(
+        cls,
+        item: SearchResultItem,
+        request: SkillAcquisitionRequest,
+        need: SkillAcquisitionNeed,
+    ) -> float:
+        score = 0.0
+        domains, resources, intents = cls._item_capability_sets(item)
+        platform = (request.platform or need.platform or "").lower()
+        category = (request.category or need.category or "").lower()
+        if platform and (platform == str(item.metadata.get("platform", "")).lower() or platform in domains):
+            score += 3
+        if category and (
+            category == str(item.metadata.get("category", "")).lower()
+            or category in resources
+            or category in intents
+            or cls._compatible_resource(category, resources)
+        ):
+            score += 3
+        for term in need.search_terms:
+            lowered = str(term).lower()
+            if lowered in domains or lowered in resources or lowered in intents:
+                score += 1
+        if item.state == SkillSourceState.RUNNABLE:
+            score += 1
+        return score
+
+    @staticmethod
+    def _item_capability_sets(
+        item: SearchResultItem,
+    ) -> tuple[set[str], set[str], set[str]]:
+        capabilities = item.metadata.get("capabilities") or {}
+        if not isinstance(capabilities, dict):
+            capabilities = {}
+        domains = {
+            str(value).lower()
+            for value in [
+                *(item.metadata.get("capability_domains") or []),
+                *(capabilities.get("domains") or []),
+            ]
+        }
+        resources = {
+            str(value).lower()
+            for value in [
+                *(item.metadata.get("capability_resources") or []),
+                *(capabilities.get("resources") or []),
+            ]
+        }
+        intents = {
+            str(value).lower()
+            for value in [
+                *(item.metadata.get("capability_intents") or []),
+                *(capabilities.get("intents") or []),
+            ]
+        }
+        return domains, resources, intents
+
+    @staticmethod
     def _need_terms(need: SkillAcquisitionNeed) -> list[str]:
         terms = [
             need.normalized_query,
@@ -1068,9 +1160,36 @@ class SkillAcquisitionService:
                     "state": item.state.value,
                     "platform": item.metadata.get("platform"),
                     "category": item.metadata.get("category"),
+                    "provider": item.metadata.get("provider")
+                    or item.metadata.get("adapter_name")
+                    or item.source_type.value,
                 }
             )
         return summary
+
+    @staticmethod
+    def _provider_name_for_manifest(manifest: Any) -> str:
+        adapter = str(getattr(manifest, "adapter_name", "") or "")
+        source_type = str(getattr(manifest, "source_type", "") or "")
+        if adapter and adapter != "mock":
+            return adapter
+        if "mock" in adapter.lower():
+            return "mock"
+        return source_type or "unknown"
+
+    @staticmethod
+    def _is_mock_or_demo_manifest(manifest: Any) -> bool:
+        text = json.dumps(
+            {
+                "skill_id": getattr(manifest, "skill_id", ""),
+                "name": getattr(manifest, "name", ""),
+                "description": getattr(manifest, "description", ""),
+                "adapter_name": getattr(manifest, "adapter_name", ""),
+                "source_type": getattr(manifest, "source_type", ""),
+            },
+            ensure_ascii=False,
+        ).lower()
+        return "mock" in text or "demo" in text or "示例" in text
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:

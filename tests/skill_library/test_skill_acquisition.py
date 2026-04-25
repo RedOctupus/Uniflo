@@ -225,6 +225,29 @@ def create_local_skill(library, *, name="Local Weather Skill"):
     )
 
 
+def create_local_life_travel_skill(library, *, name="Local Life Travel Data"):
+    factory = SkillFactory(library)
+    bundle = factory.build_skill_bundle(
+        platform="meituan",
+        category="attraction",
+        description="Local runnable skill for hotels, restaurants, attractions, tickets, and travel recommendations.",
+        name=name,
+        capabilities={
+            "domains": ["local_life", "travel"],
+            "resources": ["hotel", "restaurant", "attraction", "ticket", "route"],
+            "intents": ["search", "recommend"],
+            "executable_modes": ["single_skill_run"],
+        },
+    )
+    return library.register_bundle(
+        bundle,
+        source_type="local_factory",
+        source_ref="travel_fixture",
+        installed_by="test",
+        allow_overwrite=False,
+    )
+
+
 def stages(result):
     return [step.stage for step in result.explanation]
 
@@ -293,6 +316,32 @@ async def test_local_only_natural_language_hit_disables_remote_and_create(tmp_pa
     assert local.search_calls > 0
     assert remote.search_calls == 0
     assert remote.install_calls == 0
+    assert creation.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_local_first_matching_uses_normalized_travel_capabilities(tmp_path):
+    service, library, local, remote, creation = build_service(tmp_path)
+    create_local_skill(library, name="Generic Weather Skill")
+    travel_manifest = create_local_life_travel_skill(library)
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "上海两天亲子旅行，帮我找住得方便的酒店、吃饭、景点和门票推荐",
+            "platform": "meituan",
+            "category": "attraction",
+            "allow_local_search": True,
+            "allow_remote_search": True,
+            "allow_create_fallback": True,
+            "remote_sources": ["skillhub"],
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.LOCAL_HIT
+    assert result.skill_id == travel_manifest.skill_id
+    assert result.skill_id != "meituan-travel"
+    assert local.search_calls >= 1
+    assert remote.search_calls == 0
     assert creation.calls == 0
 
 
@@ -845,6 +894,40 @@ python3 -c 'print("open-meteo forecast_days")'
     assert "definitely-missing-optional-bin" not in engine.calls[0]["skill_markdown"]
 
 
+def test_remote_command_skill_import_is_not_attributed_as_mock_provider(tmp_path):
+    library = LocalSkillLibrary(
+        tmp_path / "skills" / "user",
+        default_root=tmp_path / "skills" / "default",
+    )
+    skill_root = tmp_path / "remote-command-skill"
+    skill_root.mkdir()
+    (skill_root / "SKILL.md").write_text(
+        """---
+name: "Remote Command Weather"
+description: "Runs a command skill for weather forecast."
+---
+
+```bash
+python3 -c 'print("Shanghai weather")'
+```
+""",
+        encoding="utf-8",
+    )
+    (skill_root / "adapter_config.json").write_text("{}", encoding="utf-8")
+
+    manifest = library.import_skill_from_path(
+        skill_root,
+        platform="weather",
+        category="forecast",
+        source_type="skillhub",
+        source_ref="remote/command-weather",
+        installed_by="test",
+    )
+
+    assert manifest.source_type == "skillhub"
+    assert manifest.adapter_name == "command"
+
+
 @pytest.mark.asyncio
 async def test_remote_execution_verification_failure_returns_failure_or_fallback(tmp_path):
     verifier = SkillUsabilityVerifier(skill_engine=FakeSkillEngine(success=False))
@@ -972,6 +1055,44 @@ async def test_remote_verification_rejects_no_skills_found_output(tmp_path):
             "remote_confirmation": "confirm",
             "confirmed_source_type": "skillhub",
             "confirmed_source_ref": "bad-output",
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert SkillAcquisitionStage.EXECUTION_VERIFICATION_FAILED in stages(result)
+    serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    assert "semantic_output_mismatch" in serialized
+
+
+@pytest.mark.asyncio
+async def test_remote_verification_rejects_shanghai_query_with_london_only_output(tmp_path):
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(
+            success=True,
+            output={
+                "result_path": "/tmp/openuniflo-verification.json",
+                "steps": [{"output": "London weather: cloudy, 12C."}],
+            },
+        )
+    )
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("london-output")])
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "Shanghai weather forecast",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "london-output",
         }
     )
 
