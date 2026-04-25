@@ -4554,6 +4554,12 @@ class ChatAgentRuntime:
             else {}
         )
         policy_evidence = ChatAgentRuntime._route_policy_evidence(route_result)
+        route_correction_reason = ""
+        first_level_sufficient = False
+        fallback_reason = classification.get("fallback_reason", "")
+        if str(fallback_reason).startswith("first_level_capability_sufficiency_correction"):
+            route_correction_reason = fallback_reason
+            first_level_sufficient = True
         return {
             "steps": 1,
             "agent": "P2-6B-router",
@@ -4561,7 +4567,9 @@ class ChatAgentRuntime:
             "route_type": route_result.route_type.value,
             "next_action": route_result.next_action.value,
             "classifier_source": classification.get("classifier_source"),
-            "fallback_reason": classification.get("fallback_reason", ""),
+            "fallback_reason": fallback_reason,
+            "route_correction_reason": route_correction_reason,
+            "first_level_sufficient": first_level_sufficient,
             "classification": classification,
             "policy_evidence": policy_evidence,
         }

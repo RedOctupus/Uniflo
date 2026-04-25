@@ -192,6 +192,17 @@ class LLMAgentPolicyService:
         from modules.orchestration.runtime.llm_impl import LLM
 
         llm = LLM()
+        task_specific = ""
+        if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
+            task_specific = (
+                "For command_placeholders, inspect selected_command_template and detected_placeholders. "
+                "Map documentation placeholders to structured command inputs. "
+                "Examples: LOCATION, City, State, <location>, [city], and {{location}} mean location/city; "
+                "QUERY, [query], and {{query}} mean a concise search query. "
+                "Do not put the whole user sentence into location or city. "
+                "For 'Please get the weather forecast for San Diego tomorrow', output location='San Diego', "
+                "city='San Diego', date_range='tomorrow', and query='San Diego weather forecast tomorrow'. "
+            )
         response = await llm.ask(
             [
                 {
@@ -210,6 +221,7 @@ class LLMAgentPolicyService:
                         "missing_inputs, schema_errors, confidence, reason, fallback_reason, safety_blocks, "
                         "source='llm_agent', model_provider. Do not invent unavailable facts. Do not authorize "
                         "mutations unless the current pending state explicitly allows that action."
+                        + task_specific
                     ),
                 }
             ],
@@ -294,6 +306,19 @@ class LLMAgentPolicyService:
 
     @staticmethod
     def _sanitize_policy_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(payload.get("field_sources"), dict):
+            payload["field_sources"] = field_sources_for(
+                payload.get("normalized_inputs") or payload.get("args") or {},
+                source_type="llm_agent",
+            )
+        if payload.get("field_sources") is None or not isinstance(payload.get("field_sources"), list):
+            payload["field_sources"] = []
+        if payload.get("missing_inputs") is None or not isinstance(payload.get("missing_inputs"), list):
+            payload["missing_inputs"] = []
+        if payload.get("schema_errors") is None or not isinstance(payload.get("schema_errors"), list):
+            payload["schema_errors"] = []
+        if payload.get("safety_blocks") is None or not isinstance(payload.get("safety_blocks"), list):
+            payload["safety_blocks"] = []
         for key in ("reason", "fallback_reason", "model_provider", "allowed_action", "next_mutation"):
             if payload.get(key) is None:
                 payload[key] = ""

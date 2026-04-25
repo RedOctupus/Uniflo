@@ -13,6 +13,8 @@ from shared.schemas.natural_language_routing import (
     CapabilityCoverage,
     ConstraintMatchDecision,
     DialogIntentType,
+    NaturalLanguageClassificationDecision,
+    NaturalLanguageClassifierSource,
     NaturalLanguageNextAction,
     NaturalLanguagePendingStateType,
     NaturalLanguageRouteResult,
@@ -1094,6 +1096,88 @@ def test_first_level_weather_clean_env_uses_default_open_meteo_execution(tmp_pat
     assert result["metadata"]["acquisition"]["skill_id"] == "skills/default/open-meteo-weather"
     assert result["metadata"]["execution"]["status"] == "completed"
     assert "open-meteo" in result["metadata"]["rendered_execution"]["data_source_summary"]
+
+
+def test_first_level_local_life_route_boundary_uses_generic_execution(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="帮我找北京故宫附近适合带孩子吃饭和玩的地方",
+            classification=NaturalLanguageClassificationDecision(
+                route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+                confidence=0.82,
+                reason="Corrected to first-level route because one first-level capability is sufficient.",
+                candidate_need_summary="北京故宫附近亲子吃饭和游玩检索",
+                suggested_required_inputs=["query"],
+                whether_first_level_is_enough=True,
+                classifier_source=NaturalLanguageClassifierSource.FALLBACK,
+                fallback_reason=(
+                    "first_level_capability_sufficiency_correction:"
+                    "local_first_level_manifest:skills/default/meituan-travel"
+                ),
+            ),
+        )
+
+    async def fake_acquire(request):
+        assert request["query"] == "帮我找北京故宫附近适合带孩子吃饭和玩的地方"
+        manifest = SkillManifest(
+            skill_id="skills/default/meituan-travel",
+            name="meituan-travel",
+            platform="meituan",
+            category="food",
+            source_type="local_default",
+            source_ref="skills/default/meituan-travel",
+            created_at="2026-04-26T00:00:00Z",
+            updated_at="2026-04-26T00:00:00Z",
+            capabilities={
+                "domains": ["local_life", "travel"],
+                "resources": ["food", "restaurant", "attraction", "leisure"],
+                "intents": ["search", "recommend"],
+            },
+        )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.LOCAL_HIT,
+            skill_id=manifest.skill_id,
+            manifest=manifest,
+            source_ref=manifest.source_ref,
+        )
+
+    async def fake_execute(
+        self, *, prompt, run_id, acquisition_payload, policy_evidence
+    ):
+        assert acquisition_payload["skill_id"] == "skills/default/meituan-travel"
+        return True, "已完成执行，返回 1 条结果。", {
+            "status": "completed",
+            "skill_id": acquisition_payload["skill_id"],
+            "inputs": {"query": prompt},
+            "policy_evidence": policy_evidence,
+            "rendered_execution": {
+                "user_facing_answer": "已完成执行，返回 1 条结果。",
+                "data_source_summary": "meituan",
+                "limitations": [],
+            },
+            "provider_failure": {},
+        }
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(ChatAgentRuntime, "_execute_acquired_first_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(runtime.run("帮我找北京故宫附近适合带孩子吃饭和玩的地方"))
+
+    assert result["status"] == "success"
+    assert result["metadata"]["route_type"] == "first_level_route"
+    assert result["metadata"].get("pending_state") != "candidate_confirmation"
+    assert result["metadata"]["route_correction_reason"].startswith(
+        "first_level_capability_sufficiency_correction"
+    )
+    assert result["metadata"]["first_level_sufficient"] is True
+    assert result["metadata"]["acquisition"]["status"] == "local_hit"
+    assert result["metadata"]["acquisition"]["skill_id"] == "skills/default/meituan-travel"
+    assert result["metadata"]["execution"]["skill_id"] == "skills/default/meituan-travel"
 
 
 def test_mock_weather_provider_is_not_success_in_real_mode(tmp_path, monkeypatch):

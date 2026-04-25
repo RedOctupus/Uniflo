@@ -29,13 +29,27 @@ Fixes:
 - Preserved `SecondLevelAutoCompositionFailure` as `NaturalLanguageRouteResult.fallback_result` and routed failed fallback results back through `/api/chat` recovery handling.
 - Hardened missing-capability evidence construction for partial P2-5 failure payloads.
 
+## Phase 10 Closeout Continuation Blockers
+
+Subsequent closeout review identified three remaining P2-11 blockers:
+
+1. **Remote SkillsMP placeholder mapping**: remote command Skills could keep `LOCATION`/`City, State` unresolved or substitute an entire natural-language request into a location slot.
+2. **Route boundary**: one-shot local-life retrieval with multiple filters could be misclassified as `second_level_route` and enter auto-compose.
+3. **Real recoverable pending proof**: `auto_compose_capability_choice` was automated-test covered, but still needed real missing-capability validation.
+
+Fixes:
+
+- Added a command-placeholder policy step before remote command verification, with selected command template, detected placeholders, mapped inputs, policy evidence, and whole-query location blocking recorded in remote install evidence.
+- Added generic first-level sufficiency route correction using local first-level capability summaries and one-shot retrieval signals, with `route_correction_reason` and `first_level_sufficient=true` metadata.
+- Extended real validation requirements to cover remote-only SkillsMP mapping and a real missing-capability continuation scenario.
+
 ## Automated Validation
 
 Required closeout commands:
 
 ```bash
 .venv/bin/pytest tests/service/test_chat_natural_language_continuation.py -q
-# 58 passed
+# 59 passed
 
 .venv/bin/pytest tests/service/test_data_ingest_fetch_tool.py tests/service/test_skill_runtime_input_normalization.py -q
 # 8 passed
@@ -44,13 +58,13 @@ Required closeout commands:
 # 11 passed
 
 .venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
-# 37 passed
+# 39 passed
 
 .venv/bin/pytest tests/skill_library/test_auto_composition.py -q
 # 12 passed
 
 .venv/bin/pytest tests/skill_library/test_natural_language_routing.py tests/skill_library/test_second_level_skill.py -q
-# 28 passed
+# 30 passed
 
 .venv/bin/pytest tests/task_triggers tests/service/test_task_trigger_api.py tests/personal_space -q
 # 28 passed
@@ -60,6 +74,19 @@ Required closeout commands:
 ```
 
 Final `git diff --check` is recorded in the commit checklist.
+
+Phase 10 targeted pre-validation:
+
+```bash
+.venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
+# 39 passed
+
+.venv/bin/pytest tests/skill_library/test_natural_language_routing.py -q
+# 23 passed
+
+.venv/bin/pytest tests/service/test_chat_natural_language_continuation.py -q
+# 59 passed
+```
 
 ## Real Validation
 
@@ -168,6 +195,112 @@ find skills/user skills/second_level -mindepth 1 -maxdepth 2 -type d -print
 ```
 
 `workspace/` and `logs/` remain ignored runtime roots and are not staged. No `.env`, generated Skill, second-level Skill, or mock/demo artifact is staged.
+
+### G. Remote SkillsMP Placeholder Mapping
+
+Input shape: remote-only first-level acquisition with `allow_local_search=false`, `allow_remote_search=true`, `allow_create_fallback=false`, and no manual `verification_inputs`.
+
+User request: `Please get the weather forecast for San Diego tomorrow.`
+
+Real SkillsMP candidates were searched with network access enabled. Several candidates failed for external quality reasons: install failure, fixed-location sample output that failed semantic verification, or missing command dependencies. The relevant command-placeholder candidate reached the new policy mapping path:
+
+- `source_ref=https://github.com/amkessler/nicar2026_skills_in_codex_claude/tree/main/.claude/skills/weather-forecast`
+- `selected_command_template=uv run python skills/weather-forecast/scripts/get_coordinates.py "City, State"`
+- `detected_placeholders=["City, State"]`
+- `placeholder_mapping={"location":"San Diego","city":"San Diego","date_range":"tomorrow","query":"San Diego weather forecast tomorrow"}`
+- `placeholder_policy_evidence.policy_source=llm_agent`
+- `selected_command=uv run python skills/weather-forecast/scripts/get_coordinates.py "San+Diego"`
+- `placeholder_failure_reason=""`
+- final verification status: failed with `command_not_found` because the candidate required an unavailable `uv` execution path in the installed remote Skill environment.
+
+Conclusion: passed for the P2-11 placeholder mapping blocker. The remaining failure for this real remote candidate was a dependency/candidate execution issue, not unresolved placeholders, whole-query location misuse, semantic mismatch from mapping, or a skipped verification. No SkillsMP remote candidate was disguised as a local/default Skill and no execution verification was bypassed.
+
+### H. Route Boundary
+
+Input: `帮我找北京故宫附近适合带孩子吃饭和玩的地方`
+
+Result: `status=success`, `route_type=first_level_route`, `pending_state` absent, no `candidate_confirmation`, and no generated second-level Skill.
+
+Evidence summary:
+
+- `classification.route_type=first_level_route`
+- `classification.whether_first_level_is_enough=true`
+- `classifier_source=llm`
+- `acquisition.status=local_hit`
+- `acquisition.skill_id=skills/default/meituan-travel`
+- `manifest.source_type=local_default`
+- `execution.skill_id=skills/default/meituan-travel`
+- `execution.policy_evidence.policy_source=llm_agent`
+- `execution.report.steps[0].tool=data_ingest_fetch`
+- `rendered_execution.data_source_summary=meituan`
+
+The LLM classifier selected first-level directly in real validation, so `route_correction_reason` was empty. Automated validation separately covers the generic correction case where the LLM initially chooses `second_level_route` and a sufficient first-level capability corrects it.
+
+Conclusion: passed. The Beijing local-life request is no longer mis-upgraded to auto-compose and `skills/default/meituan-travel` is reached only through registry/acquisition evidence.
+
+### I. Real Missing-Capability Recovery
+
+Input: `我下周要准备一次产品发布会，帮我整理会议准备、任务分工和后续跟进。`
+
+Result: `status=waiting_input`, `pending_state=auto_compose_capability_choice`.
+
+Evidence summary:
+
+- `recoverable_capability_gap.required_capability_areas=["Non-tourism planning requires first-level capabilities that are not currently available."]`
+- `covered_capability_areas=[]`
+- `missing_capability_areas=["Non-tourism planning requires first-level capabilities that are not currently available."]`
+- `missing_acquisition_evidence[0].capability_area` matched the missing capability area
+- `missing_acquisition_evidence[0].acquisition_status=not_started`
+- `choices=["continue_remote_search","continue_degraded","cancel"]`
+- `can_continue_remote_search=true`
+- `can_continue_degraded=false`
+- `policy_evidence.policy_source=deterministic_guardrail`
+- `policy_evidence.fallback_reason=route_auto_compose_fallback_failed`
+- `safety_blocks[0].code=missing_first_level_capability`
+
+Continuation input: `继续远程搜索缺失能力`
+
+Continuation result: still `status=waiting_input`, `pending_state=auto_compose_capability_choice`, with preserved required/covered/missing capability metadata and remote-search acquisition evidence. The system did not collapse to terminal `status=failed` with `pending_state=null`.
+
+Conclusion: passed. A real missing-capability request now enters recoverable pending and a continuation choice keeps state instead of losing the recovery path.
+
+### J. Phase 10 Regression Checks
+
+Weather input: `查一下上海明天天气`
+
+- `status=success`
+- `route_type=first_level_route`
+- `acquisition.status=local_hit`
+- `acquisition.skill_id=skills/default/open-meteo-weather`
+- generic execution used `data_ingest_fetch`
+- records contained real Shanghai Open-Meteo forecasts for 2026-04-26 through 2026-04-28
+- no `remote_confirmation`
+
+Trigger input: `每天早上8点帮我运行这个上海天气能力`
+
+- `status=waiting_input`
+- `pending_state=trigger_clarification`
+- missing input: personal-space capability to run
+- no trigger mutation before confirmation
+- `policy_evidence.policy_source=deterministic_guardrail`
+
+Chat-only input: `你好，用一句话说明你能帮我做什么。`
+
+- `status=success`
+- no Skill execution
+- no OpenManus self-identification
+- `policy_evidence.normalized_inputs.route_type=chat_only`
+
+Cleanup:
+
+```bash
+find skills/user skills/second_level -mindepth 1 -maxdepth 2 -type d -print
+# no output
+```
+
+No `.env`, logs, generated remote/user Skill, generated second-level Skill, or runtime artifacts were staged. `skills/default/open-meteo-weather` remains the checked-in stable default capability and is not validation pollution.
+
+Overall Phase 10 conclusion: remote placeholder mapping, first-level route boundary, and real missing-capability recovery all passed. No P2-11 blocker remains from this continuation.
 
 ## Residual Scope
 

@@ -1,42 +1,44 @@
-# Implementation Plan: P2-11 Closeout Continuation - Clean-Env Weather + Recoverable Auto-Compose Failure
+# Implementation Plan: P2-11 Closeout Continuation - Remote Placeholder Mapping + Route Boundary + Real Recovery Validation
 
 **Branch**: `025-llm-agent-policy` | **Date**: 2026-04-26 | **Spec**: [spec.md](./spec.md)
 **Input**: Continuation closeout bugfix for `/specs/025-llm-agent-policy/spec.md`
 
 ## Summary
 
-This continuation fixes two P2-11 closeout blockers found during clean-environment real validation. First, a weather request with empty `skills/user` must still use the unified first-level route and hit a stable provider-backed Open-Meteo local/default Skill rather than entering remote install confirmation. Second, P2-5 `FIRST_LEVEL_ACQUISITION_FAILED` must retain structured evidence through routing so `/api/chat` can return recoverable `auto_compose_capability_choice` pending instead of terminal failure with no pending state.
+This continuation fixes three remaining P2-11 closeout issues without creating a new slice. Remote SkillsMP command Skills must receive LLM-agent placeholder mapping before execution verification. Natural-language routing must avoid upgrading one-shot first-level retrieval tasks into second-level auto-compose when one first-level capability is sufficient. Real validation must prove missing first-level capability failures become recoverable `auto_compose_capability_choice` pending, not terminal failure.
 
 ## Technical Context
 
 **Language/Version**: Python 3.12+, Markdown
-**Primary Dependencies**: FastAPI, Pydantic, pytest, existing LLM runtime, chat service, Skill lifecycle, Skill registry, Skill execution engine, data-ingest, Open-Meteo connector, task-trigger, personal-space
+**Primary Dependencies**: FastAPI, Pydantic, pytest, existing LLM runtime, chat service, Skill lifecycle, Skill registry, SkillsMP/SkillHub sources, Skill execution engine, command execution, data-ingest, task-trigger, personal-space
 **Storage**: Existing local Skill registry roots (`skills/default`, `skills/user`), `skills/second_level`, chat session metadata, personal-space/task-trigger SQLite stores, ignored runtime logs/artifacts
-**Testing**: pytest service, skill-library, data-ingest, task-trigger, personal-space, startup regressions, `git diff --check`, real `/api/chat` validation with `.env`
+**Testing**: pytest service, skill-library, data-ingest, task-trigger, personal-space, startup regressions, `git diff --check`, real validation with `.env`, real LLM, real SkillsMP, and real network
 **Target Platform**: Local OpenUniflo backend/runtime environment
 **Project Type**: Layered Python backend service with existing frontend untouched
-**Performance Goals**: Preserve existing first-level/auto-compose timeout behavior and avoid extra LLM/provider calls beyond the existing unified policy/acquisition/execution path
-**Constraints**: No new `026-*` spec, no P2-12 dataflow linkage, no P2-13 renderer Skill, no P3/P4 scope, no chat-service weather branch, no prompt/city-specific hacks, no mock/demo success
-**Scale/Scope**: Two blocker fixes plus docs/tests/real validation/cleanup only
+**Performance Goals**: Preserve existing route/acquisition timeouts; add at most one policy mapping call before remote command verification and one bounded first-level sufficiency correction check during routing
+**Constraints**: No new `026-*` spec, no P2-12 dataflow linkage, no P2-13 renderer Skill, no P3/P4 scope, no prompt/city/provider/remote-skill-id hardcoding, no remote candidate disguised as local/default Skill, no mock/demo success, no skipped execution verification
+**Scale/Scope**: Three closeout issues plus docs/tests/real validation/cleanup only
 
 ## Constitution Check
 
-- **Product positioning**: Pass. The fix preserves Uniflo's natural-language Skill orchestration and real provider result path.
-- **Reference boundary**: Pass. No external implementation blueprint is copied; Spec Kit remains workflow governance only.
-- **Spec readiness**: Pass. Existing P2-11 spec covers policy, evidence, provider honesty, and P2 regression requirements; this plan narrows to closeout blocker continuation.
-- **Governance-sensitive scope**: Pass. Changes affect Skill acquisition, routing failure recovery, metadata evidence, and real validation, with explicit tests.
-- **Incremental delivery**: Pass. Work is limited to stable default weather capability, recoverable P2-5 failure propagation, docs, validation, cleanup, and commit.
-- **Validation**: Pass. Required automated and real validation commands are listed.
+- **Product positioning**: Pass. The work preserves Uniflo's natural-language Skill orchestration and real provider/remote Skill execution semantics.
+- **Reference boundary**: Pass. SkillsMP remains an external source; no external project behavior is copied as blueprint.
+- **Spec readiness**: Pass. Existing P2-11 spec covers policy mapping, command placeholders, route evidence, provider honesty, and real validation.
+- **Governance-sensitive scope**: Pass. Remote install, execution verification, route correction, and recoverable pending all remain evidence-gated.
+- **Incremental delivery**: Pass. This is a narrow closeout continuation on `025` only.
+- **Validation**: Pass. Automated and real validation commands are explicitly listed.
 
 ## Project Structure
 
 ```text
-skills/default/
-├── meituan-travel/
-└── open-meteo-weather/        # new stable provider-backed first-level Skill
+modules/orchestration/skill_runtime/
+├── llm_agent_policy.py
+└── engine.py
 
 modules/skill_lifecycle/skill_registry/
-└── natural_language_routing_service.py
+├── acquisition_service.py
+├── natural_language_routing_service.py
+└── usability.py
 
 modules/orchestration/api/
 └── chat_service.py
@@ -46,7 +48,7 @@ tests/
 └── skill_library/
 ```
 
-**Structure Decision**: Put the stable weather capability in `skills/default` so P2-2 local registry/acquisition can find it in a clean user-skill environment. Keep `/api/chat` generic and route all first-level execution through acquisition/execution.
+**Structure Decision**: Keep generic policy and route changes in the existing P2-11 policy/acquisition/routing boundaries. Do not add a new default Skill or local fixture to force real validation success.
 
 ## Complexity Tracking
 
@@ -56,41 +58,55 @@ No constitution violations are introduced.
 
 Existing inspection confirmed:
 
-- `skills/default` only contains `meituan-travel`; clean `skills/user` has no weather local hit.
-- `acquire_first_level_skill()` searches local, then remote, then create fallback; a remote weather candidate can preempt create fallback and trigger remote confirmation.
-- `SkillFactory`/`SkillCreationService` already generate valid Open-Meteo first-level Skills through `data_ingest_fetch`, so a checked-in default Skill can use the same generic runtime contract.
-- Natural-language routing currently converts `SecondLevelAutoCompositionFailure` into `NaturalLanguageRouteFailure`, preserving only `stage/details` and losing full `plan/acquisition_results` before chat can create recoverable pending.
+- Remote command verification currently selects a command, then substitutes existing `verification_inputs`; common placeholder fallback can still use whole `query` for `LOCATION` when no structured location is present.
+- `SkillAcquisitionService._verification_inputs_from_acquisition()` maps general acquisition inputs, but remote command verification lacks selected-command and parsed-README context.
+- `SkillUsabilityVerifier._verify_execution()` already blocks unresolved placeholders, command-not-found, semantic mismatch, and mock/demo outputs after substitution.
+- Natural-language routing can accept an LLM `second_level_route` decision before proving a first-level capability can satisfy one-shot retrieval.
+- Auto-compose failure preservation exists for failed fallback results, but real validation still needs a missing-capability scenario.
 
 Closeout continuation decisions:
 
-- Use a checked-in default Open-Meteo Skill instead of changing `/api/chat` or making remote ordering special for weather.
-- Preserve P2-5 failure payload via `NaturalLanguageRouteResult.fallback_result`, then let chat's existing `_handle_auto_compose_chat_result()` build pending recovery.
+- Add command-placeholder mapping as a policy task immediately before remote command substitution and verification.
+- Detect placeholders from the selected command and parsed Skill markdown, then require mapped values only for detected placeholder concepts.
+- Treat whole-sentence location/query substitutions as unsafe for location-like placeholders when a more specific field cannot be mapped.
+- Add a generic first-level sufficiency correction after LLM classification and before second-level candidate/auto-compose search.
+- Use real validation prompts to prove remote-only mapping, first-level route correction, and recoverable missing-capability pending.
 
 ## Phase 1: Design & Contracts
 
-- Add `skills/default/open-meteo-weather` as a local default Skill:
-  - `platform=weather`, `category=forecast`, `adapter_name=open_meteo`.
-  - `capabilities.domains=["weather"]`, `resources=["forecast"]`, `intents=["search"]`, `executable_modes=["single_skill_run"]`.
-  - `skill.json` calls `data_ingest_fetch` with `platform=weather`, `category=forecast`, `query={{query}}`, `adapter_name=open_meteo`, and no mock config.
-- Update natural-language routing fallback failure handling:
-  - Return a `NaturalLanguageRouteResult` with `route_type=second_level_route`, `fallback_result=<SecondLevelAutoCompositionFailure>`, and existing classification/evidence when P2-5 fails.
-  - Preserve `plan`, `acquisition_results`, `definition`, `validation`, and `explanation` through `fallback_result`.
-- Update chat route handling:
-  - If route result has failed `fallback_result`, call `_handle_auto_compose_chat_result()` instead of terminal route failure.
-  - Strengthen `_auto_compose_missing_capability_choice_pending()` to build minimal required/covered/missing capability evidence from `plan`, `acquisition_results`, `details`, `explanation`, and original user input.
+- Remote placeholder mapping:
+  - Extend `SkillUsabilityVerifier` with command placeholder detection and policy mapping before `substitute_inputs()`.
+  - Policy context includes original query, normalized need, candidate/source evidence, manifest fields, parsed `SKILL.md` summary, selected command template, detected placeholders, allowed fields, and existing known inputs.
+  - Policy output updates verification inputs with structured fields such as `location`, `city`, `date_range`, and `query`.
+  - Verification evidence records `selected_command_template`, `selected_command`, `detected_placeholders`, `placeholder_mapping`, `placeholder_policy_evidence`, and `placeholder_failure_reason`.
+  - Low confidence, schema mismatch, missing required placeholder input, unresolved placeholders, or whole-query location substitution blocks verification.
+
+- Route boundary correction:
+  - Strengthen the classifier prompt to state that one-shot retrieval with multiple filters remains first-level when one first-level capability is sufficient.
+  - Add a first-level sufficiency gate using capability context summaries and semantic constraint matching, independent of fixed Skill ids or prompts.
+  - If LLM chooses `second_level_route` but sufficiency gate says one first-level capability covers the request and no reuse/workflow/schedule/save/multi-step-composition signal exists, return `first_level_route` with correction evidence.
+  - Metadata/explanation records `route_correction_reason`, `first_level_sufficient=true`, candidate identifier/source, and classifier source.
+
+- Recoverable pending validation:
+  - Preserve existing `fallback_result` route-to-chat recovery.
+  - Ensure partial or missing acquisition failure payload still produces required/covered/missing areas and continuation choices.
+  - Real validation tries non-tourism complex missing-capability requests until `auto_compose_capability_choice` is observed, then verifies a continuation choice keeps state.
 
 ### Re-check Constitution After Design
 
-Pass. The continuation stays inside P2-11, removes clean-env validation blockers, preserves confirmation gates and evidence, and does not introduce P2-12/P2-13/P3/P4 scope.
+Pass. The continuation remains inside P2-11 policy, evidence, routing, and validation boundaries; it does not add P2-12 dataflow, P2-13 renderer Skill, Market/governance, memory, recommendation, learning, identity, or permissions.
 
 ## Implementation Strategy
 
 1. Update Spec Kit artifacts for this continuation.
-2. Add mechanism tests for clean-env default weather acquisition and recoverable auto-compose failure propagation.
-3. Add stable `skills/default/open-meteo-weather`.
-4. Preserve P2-5 failure payload through natural-language routing and route it to chat's recoverable pending handler.
-5. Harden missing-capability metadata construction for partial payloads.
-6. Run automated validation, real `.env` validation, cleanup, `git diff --check`, and commit through `speckit-git-commit`.
+2. Add tests for command placeholder policy mapping and failure blocking without manual `verification_inputs`.
+3. Add tests for generic first-level sufficiency correction and Beijing local-life routing.
+4. Add or strengthen tests for recoverable missing-capability pending metadata.
+5. Implement remote command placeholder policy mapping in usability verification.
+6. Implement generic route sufficiency correction in natural-language routing.
+7. Run required automated validation.
+8. Run real `.env` validation for remote SkillsMP mapping, route boundary, missing-capability pending continuation, and regressions.
+9. Clean validation artifacts and commit through `speckit-git-commit`.
 
 ## Validation Plan
 
@@ -111,10 +127,9 @@ git diff --check
 Real validation:
 
 1. Confirm `skills/user` and `skills/second_level` contain no temporary validation Skills.
-2. Start `/api/chat` with real `.env`, real LLM, and real provider/network.
-3. Validate:
-   - `查一下上海明天天气` returns success through first-level acquisition/execution, not remote confirmation.
-   - `我下个月想带孩子去苏州玩两天，帮我安排一个包含天气、景点门票、餐饮和住宿建议的行程。` either enters candidate/parameter/execution path or `auto_compose_capability_choice` pending; never terminal failed/null pending.
-   - `帮我找北京故宫附近适合带孩子吃饭和玩的地方` hits `skills/default/meituan-travel` through acquisition/execution.
-   - `每天早上8点帮我运行这个上海天气能力` enters trigger clarification, persists pending, and does not mutate.
-4. Clean validation-created Skills, second-level Skills, personal assets, triggers, and runtime artifacts before commit.
+2. Start `/api/chat` or call public APIs with real `.env`, real LLM, real SkillsMP, and real network.
+3. Validate remote-only SkillsMP acquisition with local search and create fallback disabled, no manual `verification_inputs`, and record every candidate's source, command before/after mapping, mapping evidence, status, and failure/success.
+4. Validate `帮我找北京故宫附近适合带孩子吃饭和玩的地方` returns `status=success`, `route_type=first_level_route`, acquisition `local_hit`, Skill `skills/default/meituan-travel`, no candidate confirmation, and no generated second-level Skill.
+5. Validate a real missing-capability complex request returns `waiting_input` with `pending_state=auto_compose_capability_choice`, required/covered/missing areas, missing acquisition evidence, and continuation choices; then send a continuation choice and verify pending state continues.
+6. Regress weather first-level through `skills/default/open-meteo-weather`, trigger clarification, and chat-only.
+7. Clean validation-created Skills, second-level Skills, personal assets, triggers, and runtime artifacts before commit.

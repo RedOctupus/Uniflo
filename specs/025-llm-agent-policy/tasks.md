@@ -162,6 +162,7 @@
 - US4 depends on US1-US3.
 - Phase 8 closeout runs after the original P2-11 implementation and before final commit.
 - Phase 9 closeout continuation runs after Phase 8 and fixes clean-env validation blockers before final commit.
+- Phase 10 closeout continuation runs after Phase 9 and fixes remote command placeholder mapping, route boundary, and real missing-capability recovery validation before final commit.
 - Validation and cleanup run after implementation and docs.
 
 ## Parallel Opportunities
@@ -173,6 +174,7 @@
 - T035 and T036 can be prepared in parallel.
 - Documentation tasks T037 through T040 can be drafted after implementation stabilizes.
 - Phase 9 tests T061 through T064 can be prepared in parallel before implementation.
+- Phase 10 tests T074 through T078 can be prepared in parallel before implementation.
 
 ## Implementation Strategy
 
@@ -184,6 +186,7 @@
 6. Run real validation with `.env`, clean artifacts, and commit using `speckit-git-commit`.
 7. Closeout: remove residual weather shortcut, unify first-level acquisition/execution, add recoverable second-level missing-capability pending, rerun required validations, clean artifacts, and commit using `speckit-git-commit`.
 8. Closeout continuation: add stable default Open-Meteo Skill, preserve auto-compose failure payload through routing, rerun required validations and real clean-env checks, clean artifacts, and commit using `speckit-git-commit`.
+9. Closeout continuation: add remote command placeholder policy mapping, generic first-level sufficiency route correction, real missing-capability recovery validation, cleanup, and commit using `speckit-git-commit`.
 
 ---
 
@@ -214,3 +217,35 @@
 - [X] T071 Run real clean-env `.env` API validation for weather, complex second-level, local-life/travel, trigger clarification, and cleanup
 - [X] T072 Clean validation-created Skills, second-level Skills, personal assets, triggers, and runtime artifacts
 - [X] T073 Run git diff --check and final staged-scope review
+
+---
+
+## Phase 10: P2-11 Closeout Continuation - Remote Placeholder Mapping + Route Boundary + Real Recovery Validation
+
+**Goal**: Fix remote SkillsMP command placeholder mapping, prevent simple first-level tasks from being upgraded to second-level auto-compose, and prove missing-capability recovery in real validation.
+
+**Independent Test**: Remote command verification maps placeholders from natural language without manual `verification_inputs`; one-shot local-life retrieval routes to first-level; a real missing-capability complex request returns `auto_compose_capability_choice` and can continue.
+
+### Tests for Continuation
+
+- [X] T074 [P] Add remote command placeholder policy mapping tests without manual verification_inputs in tests/skill_library/test_skill_acquisition.py
+- [X] T075 [P] Add remote command placeholder blocking tests for low-confidence, unresolved, and whole-query location mapping in tests/skill_library/test_skill_acquisition.py
+- [X] T076 [P] Add generic first-level sufficiency route correction tests in tests/skill_library/test_natural_language_routing.py
+- [X] T077 [P] Add Beijing local-life first-level route boundary regression in tests/service/test_chat_natural_language_continuation.py
+- [X] T078 [P] Add or strengthen recoverable missing-capability pending tests in tests/service/test_chat_natural_language_continuation.py
+
+### Implementation for Continuation
+
+- [X] T079 Add command placeholder detection and policy mapping before remote command verification in modules/skill_lifecycle/skill_registry/usability.py
+- [X] T080 Add placeholder mapping evidence fields to remote usability and acquisition evidence in modules/skill_lifecycle/skill_registry/usability.py and modules/skill_lifecycle/skill_registry/acquisition_service.py
+- [X] T081 Add whole-query location misuse guardrail and unresolved placeholder blockers in modules/skill_lifecycle/skill_registry/usability.py
+- [X] T082 Strengthen LLM route classifier prompt and add generic first-level sufficiency correction in modules/skill_lifecycle/skill_registry/natural_language_routing_service.py
+- [X] T083 Preserve route correction evidence through `/api/chat` metadata in modules/orchestration/api/chat_service.py
+- [X] T084 Update specs/025-llm-agent-policy/quickstart.md and specs/025-llm-agent-policy/validation-report.md with remote mapping, route boundary, real recovery, and cleanup evidence
+
+### Validation for Continuation
+
+- [X] T085 Run required automated pytest commands from specs/025-llm-agent-policy/quickstart.md
+- [X] T086 Run real `.env` validation for remote-only SkillsMP placeholder mapping, route boundary, missing-capability recovery continuation, weather, trigger, chat-only, and cleanup
+- [X] T087 Clean validation-created remote/user Skills, second-level Skills, personal assets, triggers, and runtime artifacts
+- [X] T088 Run git diff --check and final staged-scope review

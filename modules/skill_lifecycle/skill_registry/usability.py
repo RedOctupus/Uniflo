@@ -7,6 +7,7 @@ import shlex
 import shutil
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote_plus
 
 from modules.skill_lifecycle.skill_registry.models import SkillBundle
 from modules.skill_lifecycle.skill_registry.parser import parse_skill_markdown
@@ -17,7 +18,9 @@ from modules.orchestration.runtime.tools.command_execute import CommandExecute
 from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.skill_runtime.engine import substitute_inputs
+from modules.orchestration.skill_runtime.llm_agent_policy import policy_service
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
+from shared.schemas.llm_agent_policy import PolicyContext, PolicyRisk, PolicyTask
 from shared.schemas.skill_acquisition import (
     PendingDependencyPlan,
     SkillAcquisitionNeed,
@@ -258,9 +261,44 @@ class SkillUsabilityVerifier:
                         identity_evidence=identity_evidence or {},
                     )
                 )
+            selected_command_template = selected_command
+            placeholder_mapping = await self._map_command_placeholders(
+                bundle=bundle,
+                need=need,
+                parsed=parsed,
+                selected_command=selected_command_template,
+                verification_inputs=verification_inputs,
+                identity_evidence=identity_evidence or {},
+            )
+            identity_evidence = {
+                **(identity_evidence or {}),
+                **placeholder_mapping["evidence"],
+            }
+            if placeholder_mapping.get("blocked_reason"):
+                return UsabilityGateResult(
+                    verification=SkillUsabilityVerification(
+                        dependency_ready=True,
+                        dependency_install_attempted=dependency_install_attempted,
+                        execution_verified=False,
+                        execution_status="failed",
+                        selected_command=selected_command_template,
+                        summary="Selected verification command placeholders could not be mapped safely.",
+                        blocked_reason=placeholder_mapping["blocked_reason"],
+                        error_code=BLOCKED_SEMANTIC_OUTPUT_MISMATCH,
+                        identity_match=bool(identity_evidence),
+                        identity_evidence=identity_evidence,
+                    )
+                )
+            verification_inputs = placeholder_mapping["inputs"]
+            selected_command = self._substitute_document_placeholders(
+                selected_command_template,
+                verification_inputs,
+                placeholder_mapping["detected_placeholders"],
+            )
             selected_command = str(
                 substitute_inputs(selected_command, verification_inputs or {})
             )
+            identity_evidence["selected_command"] = selected_command
             placeholder_reason = self._placeholder_failure(selected_command)
             if placeholder_reason:
                 return UsabilityGateResult(
@@ -361,6 +399,242 @@ class SkillUsabilityVerifier:
                 identity_evidence=identity_evidence or {},
             )
         )
+
+    async def _map_command_placeholders(
+        self,
+        *,
+        bundle: SkillBundle,
+        need: SkillAcquisitionNeed,
+        parsed: Any,
+        selected_command: str,
+        verification_inputs: dict[str, Any],
+        identity_evidence: dict[str, Any],
+    ) -> dict[str, Any]:
+        placeholders = self._detect_command_placeholders(selected_command)
+        if not placeholders:
+            return {
+                "inputs": dict(verification_inputs or {}),
+                "detected_placeholders": [],
+                "blocked_reason": "",
+                "evidence": {
+                    "selected_command_template": selected_command,
+                    "detected_placeholders": [],
+                    "placeholder_mapping": {},
+                    "placeholder_policy_evidence": {},
+                    "placeholder_failure_reason": "",
+                },
+            }
+        known_inputs = self._seed_placeholder_inputs(verification_inputs or {}, need=need)
+        allowed_fields = [
+            "query",
+            "search_query",
+            "keyword",
+            "city",
+            "location",
+            "destination",
+            "to_city",
+            "from_city",
+            "date",
+            "date_range",
+            "start_date",
+            "end_date",
+            "travelers",
+        ]
+        decision = await policy_service.normalize_arguments(
+            PolicyContext(
+                policy_task=PolicyTask.COMMAND_PLACEHOLDERS,
+                user_text=need.normalized_query or need.original_query,
+                original_user_input=need.original_query,
+                known_inputs=known_inputs,
+                required_inputs=[],
+                skill_context={
+                    "need": need.model_dump(mode="json"),
+                    "candidate": identity_evidence,
+                    "manifest": bundle.manifest.model_dump(mode="json"),
+                    "parsed_skill": {
+                        "name": getattr(parsed, "name", ""),
+                        "description": getattr(parsed, "description", ""),
+                    },
+                },
+                tool_context={
+                    "tool_name": "remote_command_placeholder_mapping",
+                    "selected_command_template": selected_command,
+                    "detected_placeholders": placeholders,
+                    "allowed_fields": allowed_fields,
+                    "expected_contract": {
+                        "location_like_placeholders": [
+                            item["raw"] for item in placeholders if item["concept"] == "location"
+                        ],
+                        "query_like_placeholders": [
+                            item["raw"] for item in placeholders if item["concept"] == "query"
+                        ],
+                    },
+                },
+                risk_level=PolicyRisk.MEDIUM,
+            ),
+            fallback_inputs=known_inputs,
+        )
+        mapped = dict(known_inputs)
+        for key, value in (decision.normalized_inputs or {}).items():
+            if key in allowed_fields and value not in (None, ""):
+                mapped[key] = value
+        blocked_reason = self._placeholder_mapping_failure(
+            mapped,
+            placeholders,
+            need,
+            decision_safety_blocks=policy_service.evidence(decision).get("safety_blocks") or [],
+        )
+        evidence = {
+            "selected_command_template": selected_command,
+            "detected_placeholders": placeholders,
+            "placeholder_mapping": {
+                key: value for key, value in mapped.items() if value not in (None, "")
+            },
+            "placeholder_policy_evidence": policy_service.evidence(decision),
+            "placeholder_failure_reason": blocked_reason,
+        }
+        return {
+            "inputs": mapped,
+            "detected_placeholders": placeholders,
+            "blocked_reason": blocked_reason,
+            "evidence": evidence,
+        }
+
+    @staticmethod
+    def _seed_placeholder_inputs(
+        inputs: dict[str, Any], *, need: SkillAcquisitionNeed | None = None
+    ) -> dict[str, Any]:
+        seeded = dict(inputs or {})
+        if need is not None and not any(
+            seeded.get(key) for key in ("location", "city", "destination")
+        ):
+            extracted = SkillUsabilityVerifier._generic_location_from_text(
+                need.original_query or need.normalized_query
+            )
+            if extracted:
+                seeded["location"] = extracted
+                seeded["city"] = extracted
+        if seeded.get("city") and not seeded.get("location"):
+            seeded["location"] = seeded["city"]
+        if seeded.get("destination") and not seeded.get("location"):
+            seeded["location"] = seeded["destination"]
+        if seeded.get("location") and not seeded.get("city"):
+            seeded["city"] = seeded["location"]
+        return seeded
+
+    @staticmethod
+    def _generic_location_from_text(text: str) -> str:
+        text = text or ""
+        english = re.search(
+            r"\b(?:for|in|near|around)\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,3})(?=\s+(?:today|tomorrow|weather|forecast|restaurant|restaurants|hotel|hotels|near|around)|[?.!,]|$)",
+            text,
+        )
+        if english:
+            candidate = english.group(1).strip()
+            if candidate.lower() not in {"the", "a", "an"}:
+                return candidate
+        chinese = re.search(
+            r"(?:查一下|查询|搜索|找|在|去|到|附近)([\u4e00-\u9fff]{2,8})(?:天气|预报|餐厅|吃饭|酒店|景点|门票|附近|玩|旅游|旅行)",
+            text,
+        )
+        if chinese:
+            return chinese.group(1).strip()
+        return ""
+
+    @staticmethod
+    def _detect_command_placeholders(command: str) -> list[dict[str, str]]:
+        patterns = [
+            (r"\{\{\s*([^}]+?)\s*\}\}", "braces"),
+            (r"\[\s*([A-Za-z][A-Za-z0-9_ -]{1,40})\s*\]", "square"),
+            (r"<\s*([A-Za-z][A-Za-z0-9_ -]{1,40})\s*>", "angle"),
+            (r"\b(LOCATION|CITY|DESTINATION|QUERY|KEYWORD)\b", "upper"),
+            (r"\b(City,\s*State|City|State|Location|Destination|Query|Keyword)\b", "doc_text"),
+        ]
+        found: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for pattern, style in patterns:
+            for match in re.finditer(pattern, command):
+                raw = match.group(0)
+                label = match.group(1) if match.groups() else raw
+                concept = SkillUsabilityVerifier._placeholder_concept(label)
+                key = (raw, concept)
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append({"raw": raw, "label": label.strip(), "concept": concept, "style": style})
+        return found
+
+    @staticmethod
+    def _placeholder_concept(label: str) -> str:
+        lowered = re.sub(r"[^a-z0-9]+", "_", (label or "").lower()).strip("_")
+        if lowered in {"location", "city", "city_state", "state", "destination", "place", "where"}:
+            return "location"
+        if lowered in {"query", "search_query", "keyword", "keywords", "topic", "prompt", "input"}:
+            return "query"
+        if "date" in lowered or "time" in lowered:
+            return "date_range"
+        return lowered or "query"
+
+    @staticmethod
+    def _placeholder_mapping_failure(
+        inputs: dict[str, Any],
+        placeholders: list[dict[str, str]],
+        need: SkillAcquisitionNeed,
+        *,
+        decision_safety_blocks: list[dict[str, Any]],
+    ) -> str:
+        if decision_safety_blocks and not any(inputs.get(key) for key in ("location", "city", "query", "keyword")):
+            return "placeholder_policy_blocked"
+        concepts = {item["concept"] for item in placeholders}
+        if "location" in concepts:
+            location = _first_input(inputs, "location", "city", "destination")
+            if not location:
+                return BLOCKED_UNRESOLVED_PLACEHOLDER
+            if SkillUsabilityVerifier._looks_like_whole_query_location(location, need):
+                return "whole_query_location_mapping"
+        if "query" in concepts and not _first_input(inputs, "query", "search_query", "keyword"):
+            return BLOCKED_UNRESOLVED_PLACEHOLDER
+        return ""
+
+    @staticmethod
+    def _looks_like_whole_query_location(value: str, need: SkillAcquisitionNeed) -> bool:
+        normalized_value = re.sub(r"\s+", " ", str(value or "")).strip().lower()
+        if not normalized_value:
+            return False
+        queries = [
+            need.original_query or "",
+            need.normalized_query or "",
+        ]
+        for query in queries:
+            normalized_query = re.sub(r"\s+", " ", query).strip().lower()
+            if normalized_query and normalized_value == normalized_query:
+                return True
+        token_count = len(re.findall(r"[\w\u4e00-\u9fff]+", normalized_value))
+        return token_count > 6 and any(
+            term in normalized_value
+            for term in ("weather", "forecast", "please", "get", "查询", "查一下", "帮我")
+        )
+
+    @staticmethod
+    def _substitute_document_placeholders(
+        command: str, inputs: dict[str, Any], placeholders: list[dict[str, str]]
+    ) -> str:
+        out = command
+        for item in placeholders:
+            raw = item["raw"]
+            concept = item["concept"]
+            if concept == "location":
+                value = _first_input(inputs, "location", "city", "destination")
+            elif concept == "query":
+                value = _first_input(inputs, "query", "search_query", "keyword")
+            elif concept == "date_range":
+                value = _first_input(inputs, "date_range", "date", "start_date")
+            else:
+                value = _first_input(inputs, concept, "query")
+            if not value:
+                continue
+            out = out.replace(raw, _quote_placeholder_value(value))
+        return out
 
     @staticmethod
     def extract_dependencies(
@@ -654,9 +928,13 @@ class SkillUsabilityVerifier:
         lowered = text.lower()
         if re.search(r"\[(query|city|location|keyword|input|topic|prompt)\]", lowered):
             return BLOCKED_UNRESOLVED_PLACEHOLDER
+        if re.search(r"<\s*(query|city|location|keyword|input|topic|prompt)\s*>", lowered):
+            return BLOCKED_UNRESOLVED_PLACEHOLDER
         if re.search(r"\{\{\s*[^}]+\s*\}\}", text):
             return BLOCKED_UNRESOLVED_PLACEHOLDER
         if re.search(r"\b(LOCATION|CITY|DESTINATION|QUERY|KEYWORD)\b", text):
+            return BLOCKED_UNRESOLVED_PLACEHOLDER
+        if re.search(r"\b(City,\s*State|City|State|Location|Destination|Query|Keyword)\b", text):
             return BLOCKED_UNRESOLVED_PLACEHOLDER
         return ""
 
@@ -780,6 +1058,18 @@ def _is_safe_minimum_command(command: str) -> bool:
         return False
     binary = _command_binary(stripped)
     return bool(binary and shutil.which(binary))
+
+
+def _first_input(inputs: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = inputs.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return ""
+
+
+def _quote_placeholder_value(value: Any) -> str:
+    return quote_plus(str(value).strip())
 
 
 def _semantic_terms(values: list[str]) -> list[str]:

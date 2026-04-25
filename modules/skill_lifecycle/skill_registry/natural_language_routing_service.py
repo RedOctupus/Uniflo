@@ -38,9 +38,15 @@ from shared.schemas.personal_space import (
     PersonalSpaceSecondLevelSkillAsset,
 )
 from shared.schemas.second_level_auto_composition import (
+    FirstLevelCompositionNeed,
     SecondLevelAutoCompositionFailure,
+    SecondLevelAutoCompositionFailureStage,
     SecondLevelAutoCompositionRequest,
     SecondLevelAutoCompositionResult,
+    SecondLevelAutoCompositionStage,
+    SecondLevelCompositionExplanationStatus,
+    SecondLevelCompositionExplanationStep,
+    SecondLevelCompositionPlan,
 )
 from shared.schemas.second_level_skill import (
     SecondLevelSkillDefinition,
@@ -240,16 +246,16 @@ class NaturalLanguageRoutingService:
                     {"user_input_category": "non_tourism_complex"},
                 )
             )
-            return self._failure(
-                NaturalLanguageRouteFailureStage.AUTO_COMPOSE_FALLBACK_FAILED,
-                "FIRST_LEVEL_ACQUISITION_FAILED",
-                "No suitable real first-level capability is available for this non-tourism complex task.",
-                {
-                    "reason": "missing_non_tourism_first_level_capability",
-                    "recoverable_pending_supported": True,
-                },
-                explanation,
-                recoverable=True,
+            failure = self._unsupported_non_tourism_auto_compose_failure(payload.user_input)
+            return NaturalLanguageRouteResult(
+                status=NaturalLanguageRouteStatus.FAILED,
+                route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+                next_action=NaturalLanguageNextAction.FAILED,
+                classification_reason=failure.message,
+                fallback_result=failure,
+                explanation=explanation,
+                classification=decision,
+                capability_context=capability_context,
             )
 
         return await self._fallback_auto_compose(payload, reason, explanation, decision, capability_context)
@@ -327,6 +333,13 @@ class NaturalLanguageRoutingService:
                     "fallback_reason": "llm_clarified_existing_capability_gap_for_clear_reusable_task",
                 }
             )
+        correction = self._first_level_sufficiency_correction(
+            decision=decision,
+            payload=payload,
+            capability_context=capability_context,
+        )
+        if correction is not None:
+            return correction
         return decision.model_copy(update={"classifier_source": NaturalLanguageClassifierSource.LLM})
 
     async def _default_llm_classifier(
@@ -373,6 +386,8 @@ class NaturalLanguageRoutingService:
                         "Do not execute skills, do not use memory/recommendation/learning, "
                         "If the user clearly asks for a reusable, multi-step, repeated, or workflow-like task "
                         "and no existing capability matches, choose second_level_route so the P2-5 fallback can create a candidate. "
+                        "If the user asks for one-shot search, lookup, recommendation, or data retrieval, keep first_level_route even when the request has multiple filters such as audience, nearby location, cuisine, price, date, or child-friendly constraints, as long as one first-level capability can satisfy it. "
+                        "Do not upgrade to second_level_route only because the request mentions multiple constraints. "
                         "Use clarification_required only when the user goal, inputs, or expected output are genuinely missing. "
                         "and do not include markdown.\n"
                         + json.dumps(prompt, ensure_ascii=False)
@@ -457,6 +472,8 @@ class NaturalLanguageRoutingService:
                         metadata={
                             "platform": getattr(manifest, "platform", ""),
                             "category": getattr(manifest, "category", ""),
+                            "resources": list(getattr(capabilities, "resources", []) or []),
+                            "intents": list(getattr(capabilities, "intents", []) or []),
                         },
                     )
                 )
@@ -503,6 +520,91 @@ class NaturalLanguageRoutingService:
             personal_space_assets=personal_assets,
             pending_state_summary=payload.pending_state_summary,
         )
+
+    def _first_level_sufficiency_correction(
+        self,
+        *,
+        decision: NaturalLanguageClassificationDecision,
+        payload: NaturalLanguageRouteRequest,
+        capability_context: NaturalLanguageCapabilityContext,
+    ) -> NaturalLanguageClassificationDecision | None:
+        if decision.route_type != NaturalLanguageRouteType.SECOND_LEVEL_ROUTE:
+            return None
+        if decision.whether_first_level_is_enough and decision.confidence >= 0.7:
+            return decision.model_copy(update={"classifier_source": NaturalLanguageClassifierSource.LLM})
+        if not self._looks_like_one_shot_first_level_request(payload.user_input):
+            return None
+        candidate = self._sufficient_first_level_capability(
+            payload.user_input, capability_context.first_level_skills
+        )
+        if candidate is None:
+            return None
+        return decision.model_copy(
+            update={
+                "route_type": NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+                "confidence": max(0.65, min(decision.confidence, 0.85)),
+                "reason": (
+                    "Corrected to first-level route because one local first-level capability "
+                    "is sufficient for this one-shot retrieval request."
+                ),
+                "candidate_need_summary": decision.candidate_need_summary or payload.user_input[:240],
+                "whether_first_level_is_enough": True,
+                "whether_existing_second_level_may_match": False,
+                "classifier_source": NaturalLanguageClassifierSource.FALLBACK,
+                "fallback_reason": (
+                    "first_level_capability_sufficiency_correction:"
+                    f"{candidate.source}:{candidate.identifier}"
+                ),
+            }
+        )
+
+    @staticmethod
+    def _looks_like_one_shot_first_level_request(text: str) -> bool:
+        compact = re.sub(r"\s+", "", (text or "").lower())
+        if not compact:
+            return False
+        multi_step_markers = [
+            "可复用", "复用", "保存", "每天", "每周", "定时", "触发", "自动",
+            "多步", "组合", "流程", "工作流", "完整行程", "排行程", "行程",
+            "计划书", "报告", "会议筹备", "发布会", "供应商比价", "任务分工",
+            "workflow", "reusable", "repeat", "schedule", "automate", "pipeline",
+            "report", "itinerary", "multi-step",
+        ]
+        if any(marker in compact for marker in multi_step_markers):
+            return False
+        retrieval_markers = [
+            "找", "搜索", "查", "查询", "推荐", "附近", "适合", "吃饭", "玩的地方",
+            "餐厅", "景点", "天气", "酒店", "门票", "search", "find", "lookup",
+            "recommend", "nearby", "weather", "restaurant", "attraction",
+        ]
+        return any(marker in compact for marker in retrieval_markers)
+
+    @staticmethod
+    def _sufficient_first_level_capability(
+        text: str, capabilities: list[CapabilitySummary]
+    ) -> CapabilitySummary | None:
+        requested = _first_level_semantic_terms(text)
+        if not requested:
+            return None
+        best: tuple[int, CapabilitySummary] | None = None
+        for capability in capabilities:
+            terms = _capability_semantic_terms(capability)
+            score = len(requested & terms)
+            if requested & {"food", "attraction", "leisure"} and {
+                "local_life",
+                "travel",
+            } & terms:
+                score += 1
+            if requested & {"weather", "forecast"} and {"weather", "forecast"} & terms:
+                score += 1
+            if score <= 0:
+                continue
+            if best is None or score > best[0]:
+                best = (score, capability)
+        if best is None:
+            return None
+        required_score = 2 if len(requested) >= 2 else 1
+        return best[1] if best[0] >= required_score else None
 
     def _classify(self, text: str) -> tuple[NaturalLanguageRouteType, str]:
         normalized = text.strip().lower()
@@ -1180,6 +1282,58 @@ class NaturalLanguageRoutingService:
         )
 
     @staticmethod
+    def _unsupported_non_tourism_auto_compose_failure(
+        user_input: str,
+    ) -> SecondLevelAutoCompositionFailure:
+        need = FirstLevelCompositionNeed(
+            query=user_input,
+            platform="business_ops",
+            category="planning",
+            reason="Non-tourism planning requires first-level capabilities that are not currently available.",
+            verification_inputs={"query": user_input},
+        )
+        plan = SecondLevelCompositionPlan(
+            name="缺能力复杂任务候选",
+            description="当前缺少可运行的非旅游复杂任务一级能力。",
+            user_goal=user_input,
+            intent="non_tourism_complex_planning",
+            rationale="Missing runnable first-level capability for this non-tourism complex planning request.",
+            first_level_needs=[need],
+        )
+        explanation = [
+            SecondLevelCompositionExplanationStep(
+                stage=SecondLevelAutoCompositionStage.FIRST_LEVEL_ACQUISITION,
+                status=SecondLevelCompositionExplanationStatus.FAILED,
+                reason="No suitable real first-level capability is available for this non-tourism complex task.",
+                metadata={
+                    "query": user_input,
+                    "required_capability_area": "business_ops_planning",
+                    "missing_capability_area": "business_ops_planning",
+                    "recoverable_pending_supported": True,
+                },
+            )
+        ]
+        return SecondLevelAutoCompositionFailure(
+            stage=SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_FAILED,
+            error_code="FIRST_LEVEL_ACQUISITION_FAILED",
+            message="No suitable real first-level capability is available for this non-tourism complex task.",
+            details={
+                "reason": "missing_non_tourism_first_level_capability",
+                "query": user_input,
+                "required_capability_areas": ["business_ops_planning"],
+                "covered_capability_areas": [],
+                "missing_capability_areas": ["business_ops_planning"],
+                "can_continue_remote_search": True,
+                "can_continue_degraded": False,
+                "choices": ["continue_remote_search", "continue_degraded", "cancel"],
+            },
+            recoverable=True,
+            plan=plan,
+            acquisition_results=[],
+            explanation=explanation,
+        )
+
+    @staticmethod
     def _why_suitable(definition: SecondLevelSkillDefinition, reasons: list[str]) -> str:
         base = definition.user_goal or definition.description or definition.name
         return f"{base} {' '.join(reasons[:2])}".strip()
@@ -1307,6 +1461,59 @@ class NaturalLanguageRoutingService:
     @staticmethod
     def _safe_error(exc: Exception) -> str:
         return (str(exc) or exc.__class__.__name__)[:500]
+
+
+def _first_level_semantic_terms(text: str) -> set[str]:
+    compact = re.sub(r"\s+", "", (text or "").lower())
+    terms: set[str] = set()
+    groups = {
+        "food": ["吃饭", "餐厅", "美食", "饭店", "restaurant", "food", "dining"],
+        "attraction": ["景点", "门票", "玩的地方", "游玩", "附近玩", "attraction", "ticket"],
+        "leisure": ["休闲", "亲子", "孩子", "family", "kid", "child-friendly"],
+        "hotel": ["酒店", "住宿", "hotel", "lodging"],
+        "weather": ["天气", "weather"],
+        "forecast": ["预报", "forecast"],
+        "local_life": ["附近", "本地", "local", "nearby"],
+        "travel": ["旅游", "旅行", "travel"],
+    }
+    for term, aliases in groups.items():
+        if any(alias in compact for alias in aliases):
+            terms.add(term)
+    return terms
+
+
+def _capability_semantic_terms(capability: CapabilitySummary) -> set[str]:
+    chunks = [
+        capability.name,
+        capability.description,
+        capability.user_goal,
+        capability.intent,
+        " ".join(capability.tags),
+        str((capability.metadata or {}).get("platform") or ""),
+        str((capability.metadata or {}).get("category") or ""),
+        " ".join(str(item) for item in (capability.metadata or {}).get("resources") or []),
+        " ".join(str(item) for item in (capability.metadata or {}).get("intents") or []),
+    ]
+    text = " ".join(chunks).lower()
+    terms: set[str] = set()
+    for raw in re.split(r"[^a-z0-9_\u4e00-\u9fff]+", text):
+        if raw:
+            terms.add(raw)
+    if {"food", "restaurant", "餐厅", "美食"} & terms:
+        terms.add("food")
+    if {"attraction", "ticket", "景点", "门票"} & terms:
+        terms.add("attraction")
+    if {"leisure", "亲子", "family"} & terms:
+        terms.add("leisure")
+    if {"hotel", "lodging", "住宿", "酒店"} & terms:
+        terms.add("hotel")
+    if {"local_life", "local", "nearby", "本地"} & terms:
+        terms.add("local_life")
+    if {"travel", "tourism", "旅行", "旅游"} & terms:
+        terms.add("travel")
+    if {"weather", "forecast", "天气", "预报"} & terms:
+        terms.update({"weather", "forecast"})
+    return terms
 
 
 natural_language_routing_service = NaturalLanguageRoutingService()

@@ -31,6 +31,10 @@ Minimum automated scenarios:
 - Clean `skills/user` weather requests hit the stable `skills/default/open-meteo-weather` provider-backed Skill before remote install confirmation.
 - P2-5 missing first-level capabilities return recoverable pending metadata with required/covered/missing capability areas and continuation choices.
 - P2-5 fallback failures preserve `fallback_result` through routing so `/api/chat` can return `auto_compose_capability_choice` instead of terminal failed/null pending.
+- Remote command Skills map documentation placeholders such as `LOCATION`, `City, State`, `{{location}}`, `[city]`, and `<location>` through the LLM-agent command placeholder policy before execution verification.
+- Remote command verification blocks low-confidence, schema-invalid, unresolved-placeholder, whole-query location, command-not-found, semantic mismatch, and mock/demo outputs.
+- One-shot first-level retrieval with multiple filters remains `first_level_route` when one first-level capability is sufficient; route correction metadata records `route_correction_reason` and `first_level_sufficient=true`.
+- Real missing-capability auto-compose failure is validated as `auto_compose_capability_choice`, not only covered by automated tests.
 
 ## Real Validation
 
@@ -57,7 +61,9 @@ PYTHONPATH=. .venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
 - chat-only request;
 - first-level weather request through unified acquisition/execution;
 - first-level local-life/travel request through unified acquisition/execution;
+- remote-only SkillsMP acquisition with local search and create fallback disabled;
 - second-level route or P2-5 fallback for a complex task;
+- missing-capability recovery pending and one continuation choice;
 - candidate confirmation;
 - input completion;
 - parameter confirmation;
@@ -71,6 +77,8 @@ Acceptance checks:
 - Open-Meteo appears only as provider-backed Skill/source evidence, not as a chat-service branch.
 - In clean env, weather acquisition reports stable local/default/provider-backed Skill evidence and does not enter `remote_confirmation`.
 - `skills/default/meituan-travel` may be selected only through registry/acquisition data, not chat-service hardcoding.
+- Remote SkillsMP candidates must not be disguised as local/default Skills; selected command before/after placeholder mapping and policy evidence must be recorded.
+- `帮我找北京故宫附近适合带孩子吃饭和玩的地方` must route as `first_level_route`, execute `skills/default/meituan-travel`, avoid `candidate_confirmation`, and avoid generating a second-level Skill.
 - Complex second-level either reaches candidate/parameter/execution when all required first-level capabilities are available, or missing capability returns a pending choice to continue remote search, continue degraded with covered capabilities, or cancel.
 - `status=failed` with `pending_state=null` is not acceptable for `FIRST_LEVEL_ACQUISITION_FAILED`.
 
@@ -93,6 +101,9 @@ Acceptance checks:
 - mutation ids, Skill ids, asset ids, trigger ids where applicable;
 - cleanup outcome.
 - the two continuation blockers, their reproduction status, fix evidence, real validation results, and cleanup status.
+- remote SkillsMP placeholder mapping candidate attempts, command templates, mapped commands, mapping evidence, and final success/failure classification.
+- route-boundary correction evidence for first-level-sufficient requests.
+- real missing-capability pending evidence and continuation result.
 
 ## Cleanup
 

@@ -18,6 +18,7 @@ from modules.orchestration.runtime.tools.skill_registry import SkillFirstLevelAc
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
 from modules.orchestration.skill_runtime.llm_agent_policy import set_test_policy_fake
+from shared.schemas.llm_agent_policy import PolicyTask
 from shared.schemas.skill_acquisition import (
     SkillAcquisitionNeed,
     SkillAcquisitionRequest,
@@ -1141,6 +1142,164 @@ curl "wttr.in/LOCATION?format=j1"
         'curl "wttr.in/San+Diego?format=j1"'
     )
     assert "LOCATION" not in engine.calls[0]["skill_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_remote_command_placeholder_policy_maps_location_without_manual_inputs(tmp_path):
+    engine = FakeSkillEngine(
+        success=True,
+        output={
+            "result_path": "/tmp/openuniflo-verification.json",
+            "steps": [{"output": "San Diego weather forecast result"}],
+        },
+    )
+    verifier = SkillUsabilityVerifier(skill_engine=engine)
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("policy-location-placeholder")],
+        skill_markdown="""---
+name: "Get Weather"
+description: "Fetch current weather for a requested location."
+---
+
+```bash
+curl "wttr.in/LOCATION?format=j1"
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    def fake_policy(context):
+        if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
+            return {
+                "normalized_inputs": {
+                    "location": "San Diego",
+                    "city": "San Diego",
+                    "date_range": "tomorrow",
+                    "query": "San Diego weather forecast tomorrow",
+                },
+                "field_sources": [
+                    {
+                        "field": "location",
+                        "value_summary": "San Diego",
+                        "source_type": "user_text",
+                        "confidence": 0.95,
+                    }
+                ],
+                "missing_inputs": [],
+                "schema_errors": [],
+                "confidence": 0.92,
+                "reason": "Mapped location placeholder from natural language.",
+                "source": "llm_agent",
+                "model_provider": "test-llm",
+            }
+        return None
+
+    set_test_policy_fake(fake_policy)
+    try:
+        result = await service.acquire_first_level_skill(
+            {
+                "query": "Please get the weather forecast for San Diego tomorrow",
+                "platform": "weather",
+                "category": "forecast",
+                "allow_local_search": False,
+                "allow_remote_search": True,
+                "allow_create_fallback": False,
+                "remote_sources": ["skillhub"],
+                "remote_confirmation": "confirm",
+                "confirmed_source_type": "skillhub",
+                "confirmed_source_ref": "policy-location-placeholder",
+            }
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert result.status == SkillAcquisitionStatus.REMOTE_INSTALL
+    assert result.usability_verification is not None
+    assert result.usability_verification.execution_verified is True
+    assert result.usability_verification.selected_command == (
+        'curl "wttr.in/San+Diego?format=j1"'
+    )
+    assert engine.calls[0]["inputs"]["location"] == "San Diego"
+    evidence = result.remote_install_evidence
+    assert evidence["selected_command_template"] == 'curl "wttr.in/LOCATION?format=j1"'
+    assert evidence["placeholder_mapping"]["location"] == "San Diego"
+    assert evidence["placeholder_policy_evidence"]["policy_source"] == "llm_agent"
+
+
+@pytest.mark.asyncio
+async def test_remote_command_placeholder_blocks_whole_query_location_mapping(tmp_path):
+    engine = FakeSkillEngine(
+        success=True,
+        output={
+            "result_path": "/tmp/openuniflo-verification.json",
+            "steps": [{"output": "San Diego weather forecast result"}],
+        },
+    )
+    verifier = SkillUsabilityVerifier(skill_engine=engine)
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("whole-query-placeholder")],
+        skill_markdown="""---
+name: "Get Weather"
+description: "Fetch current weather for a requested location."
+---
+
+```bash
+curl "wttr.in/City, State?format=j1"
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    def fake_policy(context):
+        if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
+            return {
+                "normalized_inputs": {
+                    "location": "Please get the weather forecast for San Diego tomorrow",
+                    "query": "Please get the weather forecast for San Diego tomorrow",
+                },
+                "field_sources": [],
+                "missing_inputs": [],
+                "schema_errors": [],
+                "confidence": 0.9,
+                "reason": "Bad whole-query mapping.",
+                "source": "llm_agent",
+                "model_provider": "test-llm",
+            }
+        return None
+
+    set_test_policy_fake(fake_policy)
+    try:
+        result = await service.acquire_first_level_skill(
+            {
+                "query": "Please get the weather forecast for San Diego tomorrow",
+                "platform": "weather",
+                "category": "forecast",
+                "allow_local_search": False,
+                "allow_remote_search": True,
+                "allow_create_fallback": False,
+                "remote_sources": ["skillhub"],
+                "remote_confirmation": "confirm",
+                "confirmed_source_type": "skillhub",
+                "confirmed_source_ref": "whole-query-placeholder",
+            }
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert result.usability_verification is not None
+    assert result.usability_verification.execution_verified is False
+    assert result.usability_verification.blocked_reason == "whole_query_location_mapping"
+    assert engine.calls == []
+    assert result.remote_install_evidence["placeholder_failure_reason"] == "whole_query_location_mapping"
 
 
 @pytest.mark.asyncio

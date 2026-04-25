@@ -349,6 +349,111 @@ async def test_auto_compose_failure_is_preserved_as_fallback_result(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_second_level_llm_route_corrects_to_first_level_when_capability_sufficient(tmp_path):
+    manifest = SkillManifest(
+        skill_id="local_life_travel",
+        name="Local Life Travel Data",
+        platform="meituan",
+        category="food",
+        created_at="2026-04-25T00:00:00Z",
+        updated_at="2026-04-25T00:00:00Z",
+        description="Search restaurants, attractions, leisure, and travel recommendations.",
+        capabilities={
+            "domains": ["local_life", "travel"],
+            "resources": ["food", "restaurant", "attraction", "leisure"],
+            "intents": ["search", "recommend"],
+        },
+    )
+
+    async def mistaken_classifier(_request, _context):
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            confidence=0.91,
+            reason="Incorrectly treated multiple filters as composition.",
+            candidate_need_summary="Family food and play near palace",
+            suggested_required_inputs=["query"],
+            whether_existing_second_level_may_match=False,
+            whether_first_level_is_enough=False,
+        )
+
+    async def fail_auto(_request):
+        raise AssertionError("auto-compose should not run after first-level correction")
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [manifest],
+        llm_classifier=mistaken_classifier,
+        auto_compose_second_level_skill=fail_auto,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "帮我找北京故宫附近适合带孩子吃饭和玩的地方",
+            "user_id": "user_a",
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE
+    assert result.next_action == NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE
+    assert result.classification is not None
+    assert result.classification.whether_first_level_is_enough is True
+    assert result.classification.fallback_reason.startswith(
+        "first_level_capability_sufficiency_correction"
+    )
+
+
+@pytest.mark.asyncio
+async def test_first_level_sufficiency_does_not_correct_multi_step_itinerary(tmp_path):
+    manifest = SkillManifest(
+        skill_id="local_life_travel",
+        name="Local Life Travel Data",
+        platform="meituan",
+        category="food",
+        created_at="2026-04-25T00:00:00Z",
+        updated_at="2026-04-25T00:00:00Z",
+        description="Search restaurants, attractions, leisure, and travel recommendations.",
+        capabilities={
+            "domains": ["local_life", "travel"],
+            "resources": ["food", "restaurant", "attraction", "leisure"],
+            "intents": ["search", "recommend"],
+        },
+    )
+    failure = make_auto_compose_failure()
+
+    async def complex_classifier(_request, _context):
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            confidence=0.91,
+            reason="Itinerary needs composition.",
+            candidate_need_summary="Family trip itinerary",
+            suggested_required_inputs=["query"],
+            whether_existing_second_level_may_match=False,
+            whether_first_level_is_enough=False,
+        )
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [manifest],
+        llm_classifier=complex_classifier,
+        auto_compose_second_level_skill=lambda _request: failure,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "我下个月想带孩子去苏州玩两天，帮我安排一个包含天气、餐饮和住宿建议的行程。",
+            "user_id": "user_a",
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+    assert result.fallback_result is failure
+
+
+@pytest.mark.asyncio
 async def test_llm_chat_only_conflict_with_task_signal_falls_back_even_high_confidence(tmp_path):
     async def wrong_chat_classifier(request, context):
         return NaturalLanguageClassificationDecision(
@@ -766,10 +871,13 @@ async def test_non_tourism_complex_missing_capability_returns_structured_failure
         }
     )
 
+    assert isinstance(result, NaturalLanguageRouteResult)
     assert result.status == NaturalLanguageRouteStatus.FAILED
-    assert result.error_code == "FIRST_LEVEL_ACQUISITION_FAILED"
-    assert result.recoverable is True
-    assert result.details["reason"] == "missing_non_tourism_first_level_capability"
+    assert result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+    assert result.fallback_result is not None
+    assert result.fallback_result.error_code == "FIRST_LEVEL_ACQUISITION_FAILED"
+    assert result.fallback_result.recoverable is True
+    assert result.fallback_result.details["reason"] == "missing_non_tourism_first_level_capability"
 
 
 @pytest.mark.asyncio
