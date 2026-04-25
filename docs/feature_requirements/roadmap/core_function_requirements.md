@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，P2-7 已保存二级 skill 最小定时触发执行闭环，以及 P2-8 复杂多一级 skill 主链路 closeout。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，P2-7 已保存二级 skill 最小定时触发执行闭环，P2-8 复杂多一级 skill 主链路 closeout，以及 P2-9 主链路可靠性收尾。P2 后续仍需按 `P2-10` 远程 skill 安装与依赖执行、`P2-11` 二级数据流联动、`P2-12` 完整 LLM dialog policy、`P2-13` 正式 first-level renderer skill 顺序收口。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -61,12 +61,16 @@ P1 不包含：
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
 | Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备。P2-7 已补最小触发执行入口。 |
-| Complex Mainline Closeout | `P2` 已完成复杂多一级 skill 主链路收口 | P2-8 已补复杂需求 coverage check、候选拒绝 continuation、多一级显式 sequential auto-compose、本地优先一级能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因、数据源城市参数化和 P2-7 回归边界。 |
+| Complex Mainline Closeout | `P2` 已完成复杂多一级 skill 主链路收口 | P2-8 已补复杂需求 coverage check、候选拒绝 continuation、多一级显式 sequential auto-compose、本地优先一级能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因、数据源城市参数化和 P2-7 回归边界。P2-8 后的真实验证暴露的问题进入 P2-9/P2-10/P2-11，不直接跳到 P3。 |
+| Mainline Reliability | `P2` 已完成可靠性收尾 | P2-9 已修复真实主链路中 mock/provider 策略、澄清续接、trigger 错误传播、参数继承和非旅游复杂任务失败恢复，保证已完成能力不会假成功。 |
+| Remote Skill Install And Dependency Execution | `P2` 后续 | 远程一级 skill 真实安装、身份匹配、依赖确认/安装、安装后执行验证需要独立收口，不与 Market 发布治理混淆。 |
+| Second-level Dataflow Execution | `P2` 后续 | 二级 skill 中上游一级 skill 输出作为下游一级 skill 输入的显式数据流联动，仍属于 P2 核心执行能力，不属于 P3 自动编排或 learning。 |
+| Dialog Policy / Renderer | `P2` 后续 | 完整 LLM dialog policy 和正式 first-level renderer skill 已从原 P2-9/P2-10 后移为 P2-12/P2-13。 |
 | Triggering | `P2` 已完成最小定时触发执行 | 已保存 personal-space 二级 skill 可创建 one-shot/daily/weekly trigger，并通过 deterministic tick/manual fire 复用 personal-space/P2-3 执行路径。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
 
-## P2 剩余正确顺序
+## P2 当前正确顺序
 
 ### 1. `P2-5` 二级 Skill 自动编排创建保存 - 已完成
 
@@ -210,8 +214,103 @@ P1 不包含：
 
 - 不做 P3 memory、recommendation、learning 或动态编排。
 - 不做 Market、identity、权限、远程二级 skill 市场检索。
-- 不做正式 first-level renderer skill；该项进入 P2-10。
-- 不做完整 dialog policy；该项进入 P2-9。
+- 不做主链路可靠性总收口；该项进入 P2-9。
+- 不做远程 skill 安装与依赖执行收口；该项进入 P2-10。
+- 不做二级数据流联动执行；该项进入 P2-11。
+- 不做完整 dialog policy；该项进入 P2-12。
+- 不做正式 first-level renderer skill；该项进入 P2-13。
+
+### 7. `P2-9` 主链路可靠性收尾 - 已完成
+
+目标：把 P2-8 真实复杂主链路验证中暴露出的可靠性问题收口，确保系统不假成功、不丢 pending、不把 provider 错误包装成成功。
+
+必须包含：
+
+- 真实场景验证中，一级 weather/provider 路径不能在未显式开发调试时使用 mock 作为成功结果。
+- 模糊需求应进入 clarification pending，并能在用户补充后继续，不应直接 `FIRST_LEVEL_ACQUISITION_FAILED` 或掉回普通聊天。
+- trigger fire 对下游一级 skill/provider 的错误、空结果、超时和 partial failure 必须诚实传播到 trigger result。
+- trigger 复用已确认参数时，不应把用户后续触发语误拼接成业务 query，也不应丢失 city/date/travelers 等已确认输入。
+- 非旅游复杂任务在能力缺失时应保持结构化失败或可恢复 pending，不应进入无上下文的普通聊天。
+- 回归覆盖 chat_only、first_level_route、clarification_required、second_level_route、本地命中、P2-5 fallback、保存、trigger create/manual fire。
+
+边界：
+
+- 不做远程 skill 安装与依赖执行；该项进入 P2-10。
+- 不做二级 step 间数据流联动；该项进入 P2-11。
+- 不做完整 LLM dialog policy；该项进入 P2-12。
+- 不做正式 first-level renderer skill；该项进入 P2-13。
+- 不做 memory、recommendation、learning 或 Market。
+
+### 8. `P2-10` 远程 Skill 安装与依赖执行收尾
+
+目标：让 P2-2/P2-5/P2-8 中的远程一级 skill 获取路径可以在真实网络与真实 provider 环境中安装、依赖确认、执行验证，并在失败时给出结构化原因。
+
+必须包含：
+
+- SkillsMP 搜索命中后，确认安装的 skill identity / package / command 与候选语义一致。
+- `installed_skill_mismatch`、`skills_add_failed`、command missing、help/demo/placeholder output 等均不得返回成功。
+- 远程 skill 需要依赖安装时，进入 `dependency_confirmation_required`，用户确认后安装依赖并继续执行验证。
+- 安装成功后必须进入真实可执行验证，不能只以“已下载/已注册”作为可用结论。
+- 主链路 fallback 使用远程 skill 时，pending continuation 能恢复剩余 acquisition、assembly、validation、candidate confirmation 和 execution。
+
+边界：
+
+- 不做用户登录、权限、发布治理或远程二级 skill Market。
+- 不做 provider 质量市场化排序。
+- 不做 P3 memory/recommendation/learning。
+
+### 9. `P2-11` 二级 Skill 数据流联动执行
+
+目标：让二级 skill 的多个一级 skill step 不只是并列执行同一输入，而是可以显式声明上游输出到下游输入的映射关系，支持真实复杂任务中的联动执行。
+
+必须包含：
+
+- 在 second-level definition 中表达 step 输出、intermediate artifact 和下游 input binding。
+- 支持上游一级 skill 的结构化输出经过 schema 校验后进入下游一级 skill。
+- 执行报告展示每一步输入来源、输出摘要、映射结果和失败边界。
+- 若上游失败、输出为空或 schema 不匹配，下游 step 应按声明策略跳过、失败或请求用户补充。
+- 自动编排生成二级 skill 时可以生成显式数据流，但必须可解释、可验证。
+
+边界：
+
+- 这是显式数据流执行，不是 P3 的开放式自动编排、self-learning 或 recommendation。
+- 不引入 memory 参数预填。
+- 不做 Market。
+
+### 10. `P2-12` 完整 LLM Dialog Policy
+
+目标：把当前最小 schema + fallback 的 dialog intent 升级为完整、可审计、可降级的 LLM dialog policy。
+
+必须包含：
+
+- 多意图识别：确认、拒绝、修改、保存、结束、调整、追问、补参、触发任务创建/控制。
+- 根据当前 pending state 限定允许动作，避免“非拒绝即确认”。
+- LLM 输出必须经过 schema 校验、置信度门控和 deterministic fallback。
+- 用户自然表达不应依赖固定短语，例如“用第一个”“保存”“确认执行”。
+- 保留完整解释：为什么进入当前 intent、还需要什么输入、下一步会触发什么 mutation。
+
+边界：
+
+- 不做 memory。
+- 不做 recommendation / learning。
+- 不把 dialog policy 变成自动代理长期规划。
+
+### 11. `P2-13` 正式 First-level Renderer Skill
+
+目标：把当前 orchestration 层 helper 形式的结果展示能力收敛为正式 first-level renderer skill，使结果渲染成为可复用、可替换、可审计的一级能力。
+
+必须包含：
+
+- Renderer 作为正式一级 skill，具备 manifest、input/output contract、provider/source 归因和执行验证。
+- 支持至少 weather、local-life/travel、multi-step itinerary 等 P2 主链路结果的用户化摘要。
+- 二级 skill 可以显式引用 renderer step，而不是只依赖 orchestration helper。
+- 渲染结果应记录 artifact/audit relation。
+
+边界：
+
+- 不做前端富文本编辑器。
+- 不做 Market 发布。
+- 不做 P3 个性化推荐渲染。
 
 ## P3 正确顺序
 
@@ -320,6 +419,11 @@ P1 不包含：
 | Second-level Automatic Composition And Save | `modules/skill_lifecycle` 自动编排创建、验证、保存 service | 自动创建/保存交互面 | auto-composition + save contracts | auto-compose + save tests | `P2-5-complete` |
 | Natural-language Main Interaction Routing | chat/API/CLI routing + second-level retrieval + P2-5 fallback + trigger confirmation | 需求判断、候选确认 gate、参数追问、执行、执行后保存/调整与最小触发创建/控制已完成 | main interaction / retrieval / confirmation / post-execution / trigger contracts | real natural-language mainline e2e | `P2-6A/B/C/D/P2-7-complete` |
 | Second-level Trigger Execution | `modules/task_triggers` + personal-space execution bridge | 触发任务管理、deterministic tick、manual fire、结果和失败记录 | trigger contracts | trigger execution e2e | `P2-7-complete` |
+| Mainline Reliability Closeout | chat/API pending state、provider policy、trigger result propagation | 澄清续接、真实 provider 策略、trigger 错误传播、参数继承 | mainline reliability contracts | real complex route regression | `P2-9-complete` |
+| Remote Skill Install And Dependency Execution | `modules/skill_lifecycle` remote acquisition + dependency verifier | 远程安装确认、依赖确认、安装后执行验证 | remote acquisition/dependency contracts | real SkillsMP install/dependency tests | `P2-10` |
+| Second-level Dataflow Execution | `modules/skill_lifecycle` second-level executor | step 输出到下游输入的显式映射、intermediate artifacts | second-level dataflow contracts | multi-step dataflow execution tests | `P2-11` |
+| LLM Dialog Policy | chat/API dialog policy service | 多意图、pending-state 限定、LLM + fallback intent | dialog policy contracts | dialog policy safety tests | `P2-12` |
+| First-level Renderer Skill | renderer first-level skill + execution bridge | 正式 renderer skill、结果 artifact 和 audit relation | renderer skill contracts | renderer skill execution tests | `P2-13` |
 | Memory Baseline / Routing | memory extraction/store/retrieval/injection | memory 管理与解释 | memory contracts | memory retrieval/injection tests | `P3-1/2` |
 | Recommendation / Learning | recommendation/feedback/quality services | 推荐与反馈交互 | feedback/recommendation contracts | recommendation/learning eval | `P3-3/4` |
 | Identity / Market | auth / market services | login / market UI | identity / market contracts | market governance tests | `P4` |
@@ -330,7 +434,7 @@ P1 不包含：
 
 - 不应再把未完成的 skill 平台化目标误算成 `P1` 未完成。
 - Market 已后置到 `P4`，因为它依赖用户登录、身份、权限和发布治理。
-- `P2` 已补 Uniflo 二级 skill 最小触发执行；自然语言主交互的参数补全、确认后执行、执行后保存/调整和触发任务确认均已完成最小闭环。
+- `P2` 已补 Uniflo 二级 skill 最小触发执行、复杂多一级主链路 closeout 和主链路可靠性收尾；进入 P3 前还需完成远程安装依赖、二级数据流联动、完整 dialog policy 和正式 renderer skill。
 - `P3` 才进入 memory、recommendation、learning 和更广恢复策略。
 - 本地二级 skill 检索应先基于 skill 自身 metadata，不应把 memory 作为前置依赖；Market 检索在 P4 前跳过。
 

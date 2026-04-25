@@ -1499,6 +1499,32 @@ class ChatAgentRuntime:
             execution_payload=payload,
             execution_summary=execution_summary,
         )
+        provider_blocking_limitations = {
+            "mock_provider_rejected",
+            "provider_error",
+            "provider_empty_result",
+        }
+        provider_blocked = bool(
+            provider_blocking_limitations.intersection(set(rendered.limitations or []))
+        )
+        if provider_blocked and payload.get("status") != "failed":
+            payload = {
+                **payload,
+                "status": "failed",
+                "error_code": next(
+                    item
+                    for item in rendered.limitations
+                    if item in provider_blocking_limitations
+                ),
+                "message": rendered.user_facing_answer,
+            }
+            execution_summary = {
+                **execution_summary,
+                "success": False,
+                "error_code": payload["error_code"],
+                "message": rendered.user_facing_answer,
+            }
+            success = False
         review_metadata = {
             **(pending.get("metadata") or {}),
             "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
@@ -1632,6 +1658,32 @@ class ChatAgentRuntime:
     ) -> dict[str, Any]:
         candidate = pending.get("candidate") or {}
         metadata = pending.get("metadata") or {}
+        if metadata.get("execution_status") == "failed":
+            content = "本次执行未成功，不能保存为可复用能力。请先调整或重新执行成功后再保存。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="waiting_input",
+                step_count=1,
+                agent_name="P2-6C-review",
+            )
+            return self._chat_return(
+                content,
+                "waiting_input",
+                session_id,
+                run_id,
+                {
+                    "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
+                    "save_blocked": {
+                        "error_code": "EXECUTION_NOT_SUCCESSFUL",
+                        "execution_status": metadata.get("execution_status"),
+                    },
+                    "dialog_intent": dialog_intent.model_dump(mode="json")
+                    if dialog_intent
+                    else {},
+                },
+                requires_input=True,
+            )
         request = {
             "user_id": "default_user",
             "source_second_level_skill_id": candidate.get("second_level_skill_id")
@@ -2252,6 +2304,10 @@ class ChatAgentRuntime:
         run_id: str,
         metadata: dict[str, Any],
     ) -> dict[str, Any]:
+        if self._is_weather_data_request(prompt):
+            return await self._execute_first_level_weather(
+                prompt, session_id, run_id, metadata
+            )
         result = await acquire_first_level_skill(
             {
                 "query": prompt,
@@ -2263,6 +2319,145 @@ class ChatAgentRuntime:
         )
         return await self._finish_acquisition_result(
             prompt, session_id, run_id, result, metadata
+        )
+
+    async def _execute_first_level_weather(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            from modules.data_ingest import fetch
+            from modules.orchestration.skill_runtime.input_normalization import (
+                normalize_tool_args_with_llm,
+            )
+
+            tool_args = await normalize_tool_args_with_llm(
+                tool_name="data_ingest_fetch",
+                args={
+                    "platform": "weather",
+                    "category": "forecast",
+                    "query": prompt,
+                    "adapter_name": "open_meteo",
+                    "adapter_config": {},
+                },
+                user_inputs={"query": prompt},
+            )
+
+            result = await fetch(
+                platform=tool_args.get("platform") or "weather",
+                category=tool_args.get("category") or "forecast",
+                query=tool_args.get("query") or prompt,
+                context={
+                    "adapter_name": tool_args.get("adapter_name") or "open_meteo",
+                    "adapter_config": tool_args.get("adapter_config") or {},
+                },
+            )
+            payload = result.model_dump(mode="json")
+        except Exception as exc:
+            content = "真实天气 provider 获取失败：" + self._safe_error(exc)
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="failed",
+                step_count=1,
+                agent_name="P2-9-first-level-weather",
+            )
+            return self._chat_return(
+                content,
+                "failed",
+                session_id,
+                run_id,
+                {
+                    **metadata,
+                    "route_type": "first_level_route",
+                    "provider": "open-meteo",
+                    "provider_failure": {
+                        "error_code": "WEATHER_PROVIDER_FAILED",
+                        "message": self._safe_error(exc),
+                    },
+                },
+            )
+
+        provider = ""
+        for record in payload.get("records") or []:
+            extra = record.get("extra") or {}
+            provider = provider or str(extra.get("provider") or "")
+        provider = provider or str(payload.get("provider") or "open-meteo")
+        if "mock" in provider.lower() or not payload.get("records"):
+            content = "真实天气 provider 没有返回可用记录，未作为成功结果。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="failed",
+                step_count=1,
+                agent_name="P2-9-first-level-weather",
+            )
+            return self._chat_return(
+                content,
+                "failed",
+                session_id,
+                run_id,
+                {
+                    **metadata,
+                    "route_type": "first_level_route",
+                    "provider": provider,
+                    "provider_failure": {
+                        "error_code": "MOCK_OR_EMPTY_WEATHER_PROVIDER",
+                        "provider": provider,
+                        "record_count": len(payload.get("records") or []),
+                    },
+                },
+            )
+
+        rendered = self._render_execution_result(
+            original_user_request=prompt,
+            candidate={
+                "capability_summary": {
+                    "first_level_refs": [
+                        {
+                            "skill_id": "weather_forecast_open_meteo",
+                            "name": "Open-Meteo Weather Forecast",
+                            "platform": "weather",
+                            "category": "forecast",
+                            "source_type": "local_factory",
+                        }
+                    ]
+                }
+            },
+            inputs={"query": prompt},
+            execution_payload={"status": "completed", "run_id": run_id},
+            execution_summary={
+                "success": True,
+                "first_level_results": [
+                    {"steps": [{"output": json.dumps(payload, ensure_ascii=False)}]}
+                ],
+            },
+        )
+        self._record_assistant_message(
+            session_id,
+            content=rendered.user_facing_answer,
+            status="completed",
+            step_count=1,
+            agent_name="P2-9-first-level-weather",
+        )
+        self._mark_session_active(
+            session_id, agent_name="P2-9-first-level-weather", step_count=1
+        )
+        return self._chat_return(
+            rendered.user_facing_answer,
+            "success",
+            session_id,
+            run_id,
+            {
+                **metadata,
+                "route_type": "first_level_route",
+                "provider": provider,
+                "rendered_execution": rendered.model_dump(mode="json"),
+                "first_level_result": payload,
+            },
         )
 
     async def _continue_first_level_acquisition(
@@ -2825,6 +3020,23 @@ class ChatAgentRuntime:
         data_errors = self._extract_data_errors(execution_summary)
         if data_errors:
             limitations.extend(data_errors[:3])
+        provider_blocker = self._provider_evidence_blocker(
+            candidate=candidate,
+            inputs=inputs,
+            records=records,
+            provider=provider,
+            data_errors=data_errors,
+            execution_summary=execution_summary,
+            original_user_request=original_user_request,
+        )
+        if provider_blocker:
+            limitations.append(provider_blocker["error_code"])
+            return RenderedExecutionResult(
+                user_facing_answer=provider_blocker["message"],
+                data_source_summary=provider_blocker.get("provider") or provider or "unknown",
+                limitations=[item for item in limitations if item],
+                artifact_refs=artifacts,
+            )
 
         complex_preview = self._complex_result_preview(execution_summary, records)
         if complex_preview and self._has_multiple_first_level_results(execution_summary):
@@ -2914,6 +3126,64 @@ class ChatAgentRuntime:
             limitations=limitations,
             artifact_refs=artifacts,
         )
+
+    def _provider_evidence_blocker(
+        self,
+        *,
+        candidate: dict[str, Any],
+        inputs: dict[str, Any],
+        records: list[dict[str, Any]],
+        provider: str,
+        data_errors: list[str],
+        execution_summary: dict[str, Any],
+        original_user_request: str,
+    ) -> dict[str, str]:
+        provider_from_refs = self._provider_from_refs(
+            ((candidate.get("capability_summary") or {}).get("first_level_refs") or [])
+        )
+        provider_text = str(provider or provider_from_refs or "").lower()
+        serialized = json.dumps(execution_summary, ensure_ascii=False).lower()
+        explicit_mock = any(
+            term in str(original_user_request or "").lower()
+            for term in ["mock", "demo", "调试", "开发测试"]
+        )
+        if not explicit_mock and (
+            "mock" in provider_text
+            or "demo" in provider_text
+            or "mock-weather" in serialized
+            or "示例数据" in serialized
+        ):
+            return {
+                "error_code": "mock_provider_rejected",
+                "message": "真实 provider 校验失败：返回的是 mock/demo 数据，未作为成功结果。",
+                "provider": provider or "mock",
+            }
+        provider_backed = bool(provider_text) or self._looks_like_weather(candidate, inputs, records)
+        if provider_backed and data_errors:
+            return {
+                "error_code": "provider_error",
+                "message": "真实 provider 返回错误，未作为成功结果：" + "；".join(data_errors[:3]),
+                "provider": provider or provider_from_refs or "unknown",
+            }
+        if (
+            provider_backed
+            and execution_summary.get("first_level_results")
+            and self._looks_like_weather(candidate, inputs, records)
+            and not records
+        ):
+            return {
+                "error_code": "provider_empty_result",
+                "message": "真实 provider 没有返回可用天气记录，未作为成功结果。",
+                "provider": provider or provider_from_refs or "unknown",
+            }
+        return {}
+
+    @staticmethod
+    def _is_weather_data_request(text: str) -> bool:
+        value = (text or "").lower()
+        if any(term in value for term in ["能力", "skill", "复用"]):
+            return False
+        return any(term in value for term in ["天气", "气温", "降雨", "weather", "forecast"])
 
     @staticmethod
     def _has_multiple_first_level_results(execution_summary: dict[str, Any]) -> bool:
@@ -3013,6 +3283,10 @@ class ChatAgentRuntime:
         except Exception:
             return {}
         return parsed if isinstance(parsed, dict) else {}
+
+    @staticmethod
+    def _safe_error(exc: Exception) -> str:
+        return (str(exc) or exc.__class__.__name__).splitlines()[0][:300]
 
     @staticmethod
     def _looks_like_weather(

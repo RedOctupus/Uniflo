@@ -1,8 +1,14 @@
 import asyncio
 import json
+from types import SimpleNamespace
 
 from modules.data_ingest.core import data_ingest_service
+from modules.data_ingest.core.connectors import _extract_weather_location
 from modules.data_ingest.core.models import FetchContext
+from modules.orchestration.skill_runtime.input_normalization import (
+    normalize_tool_args_with_llm,
+)
+from shared.config.backend_config import config
 
 
 async def _run_data_ingest_fetch_and_cache():
@@ -132,3 +138,76 @@ async def _run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
 
 def test_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
     asyncio.run(_run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch))
+
+
+async def _run_weather_location_extracts_tianjin_from_complex_query():
+    result = await data_ingest_service.fetch(
+        "weather",
+        "forecast",
+        "我下周末想去天津玩两天，带一个孩子，帮我安排天气注意事项",
+        context=FetchContext(
+            ttl_seconds=0,
+            force_refresh=True,
+            adapter_name="mock",
+        ),
+    )
+
+    assert result.records
+    assert result.records[0].location == "天津"
+    assert "我下" not in result.records[0].location
+
+
+def test_weather_location_extracts_tianjin_from_complex_query():
+    asyncio.run(_run_weather_location_extracts_tianjin_from_complex_query())
+
+
+async def _run_skill_input_normalizer_uses_llm_for_tool_args(monkeypatch):
+    class FakeLLM:
+        async def ask(self, *args, **kwargs):
+            return json.dumps(
+                {
+                    "args": {
+                        "platform": "weather",
+                        "category": "forecast",
+                        "query": "查一下泸州明天天气",
+                        "adapter_name": "open_meteo",
+                        "adapter_config": {"location": "Luzhou"},
+                    },
+                    "confidence": 0.91,
+                    "changed_fields": ["adapter_config.location"],
+                    "reason": "normalized from the Chinese place name using tool schema",
+                }
+            )
+
+    fake_config = SimpleNamespace(
+        model="fake-model",
+        base_url="http://127.0.0.1:9999/v1",
+        api_key="",
+        api_type="openai",
+    )
+    monkeypatch.setitem(config.llm, "default", fake_config)
+    monkeypatch.setattr("modules.orchestration.runtime.llm_impl.LLM", lambda: FakeLLM())
+
+    normalized = await normalize_tool_args_with_llm(
+        tool_name="data_ingest_fetch",
+        args={
+            "platform": "weather",
+            "category": "forecast",
+            "query": "查一下泸州明天天气",
+            "adapter_name": "open_meteo",
+            "adapter_config": {},
+        },
+        user_inputs={"query": "查一下泸州明天天气"},
+    )
+
+    assert normalized["adapter_config"]["location"] == "Luzhou"
+    assert normalized["query"] == "查一下泸州明天天气"
+
+
+def test_skill_input_normalizer_uses_llm_for_tool_args(monkeypatch):
+    asyncio.run(_run_skill_input_normalizer_uses_llm_for_tool_args(monkeypatch))
+
+
+def test_weather_location_extraction_is_not_tianjin_hardcoded():
+    assert _extract_weather_location("查一下泸州明天天气") == "泸州"
+    assert _extract_weather_location("帮我看看大理周末天气") == "大理"

@@ -15,6 +15,7 @@ from shared.schemas.personal_space import (
     PersonalSpaceSecondLevelSkillAsset,
 )
 from shared.schemas.second_level_skill import SecondLevelSkillExecutionResult
+from shared.schemas.second_level_skill import SecondLevelFailureStage, SecondLevelSkillFailure
 from shared.schemas.task_triggers import (
     RunDueTaskTriggersResult,
     TaskTriggerFailure,
@@ -75,6 +76,71 @@ class FakePersonalSpace:
                     "query": request["inputs"].get("query"),
                 },
                 artifact_refs=[],
+            ),
+        )
+
+
+class FailingPersonalSpace(FakePersonalSpace):
+    async def execute(self, request: dict):
+        self.execute_calls.append(request)
+        return PersonalAssetExecutionResult(
+            asset=self.assets[request["asset_id"]],
+            execution=SecondLevelSkillFailure(
+                stage=SecondLevelFailureStage.EXECUTION_FAILED,
+                error_code="FIRST_LEVEL_EXECUTION_FAILED",
+                message="provider down",
+                details={"skill_id": "weather_forecast", "provider": "open_meteo"},
+                run_id="run_failed_trigger",
+                recoverable=True,
+            ),
+        )
+
+
+class PartialPersonalSpace(FakePersonalSpace):
+    async def execute(self, request: dict):
+        self.execute_calls.append(request)
+        return PersonalAssetExecutionResult(
+            asset=self.assets[request["asset_id"]],
+            execution=SecondLevelSkillExecutionResult(
+                second_level_skill_id="sls_weather",
+                run_id="run_partial_trigger",
+                output_summary={
+                    "success": False,
+                    "provider": "open_meteo",
+                    "first_level_results": [
+                        {"first_level_skill_id": "weather", "status": "completed"},
+                        {
+                            "first_level_skill_id": "local_life",
+                            "status": "failed",
+                            "error_summary": "provider timeout",
+                        },
+                    ],
+                },
+            ),
+        )
+
+
+class EmptyProviderPersonalSpace(FakePersonalSpace):
+    async def execute(self, request: dict):
+        self.execute_calls.append(request)
+        return PersonalAssetExecutionResult(
+            asset=self.assets[request["asset_id"]],
+            execution=SecondLevelSkillExecutionResult(
+                second_level_skill_id="sls_weather",
+                run_id="run_empty_trigger",
+                output_summary={
+                    "success": True,
+                    "first_level_results": [
+                        {
+                            "provider": "open_meteo",
+                            "steps": [
+                                {
+                                    "output": '{"provider":"open_meteo","records":[],"errors":[]}'
+                                }
+                            ],
+                        }
+                    ],
+                },
             ),
         )
 
@@ -279,6 +345,90 @@ async def test_manual_fire_uses_persisted_complex_trigger_inputs(tmp_path):
     assert result.status == TaskTriggerRunStatus.SUCCESS
     assert fake.execute_calls[0]["inputs"]["trip_dates"] == "下周末"
     assert fake.execute_calls[0]["inputs"]["city"] == "上海"
+
+
+@pytest.mark.asyncio
+async def test_manual_fire_reports_nested_downstream_failure(tmp_path):
+    fake = FailingPersonalSpace()
+    service = _service(tmp_path, fake)
+    trigger = _create_one_shot(service, "2026-04-25T00:00:00Z")
+
+    result = await service.fire_task_trigger(
+        trigger.trigger_id,
+        "user_a",
+        now=datetime(2026, 4, 25, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert result.status == TaskTriggerRunStatus.FAILED
+    assert result.run_id == "run_failed_trigger"
+    assert result.error["error_code"] == "FIRST_LEVEL_EXECUTION_FAILED"
+    assert result.downstream_statuses[0]["status"] == "failed"
+    detail = service.get_task_trigger(trigger.trigger_id, "user_a")
+    assert detail.trigger.last_result_summary == {}
+    assert detail.trigger.last_error["error_code"] == "FIRST_LEVEL_EXECUTION_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_manual_fire_reports_partial_downstream_result(tmp_path):
+    fake = PartialPersonalSpace()
+    service = _service(tmp_path, fake)
+    trigger = _create_one_shot(service, "2026-04-25T00:00:00Z")
+
+    result = await service.fire_task_trigger(
+        trigger.trigger_id,
+        "user_a",
+        now=datetime(2026, 4, 25, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert result.status == TaskTriggerRunStatus.PARTIAL
+    assert result.run_id == "run_partial_trigger"
+    assert result.failed_step["status"] == "failed"
+    assert result.provider == "open_meteo"
+    assert result.error["error_code"] == "DOWNSTREAM_STEP_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_manual_fire_reports_empty_provider_result_as_failure(tmp_path):
+    fake = EmptyProviderPersonalSpace()
+    service = _service(tmp_path, fake)
+    trigger = _create_one_shot(service, "2026-04-25T00:00:00Z")
+
+    result = await service.fire_task_trigger(
+        trigger.trigger_id,
+        "user_a",
+        now=datetime(2026, 4, 25, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert result.status == TaskTriggerRunStatus.FAILED
+    assert result.error["error_code"] == "PROVIDER_EMPTY_RESULT"
+    assert result.provider == "open_meteo"
+
+
+@pytest.mark.asyncio
+async def test_manual_fire_rejects_missing_trigger_inputs(tmp_path):
+    fake = FakePersonalSpace()
+    service = _service(tmp_path, fake)
+    created = service.create_task_trigger(
+        {
+            "user_id": "user_a",
+            "asset_id": "psa_weather",
+            "trigger_type": "daily",
+            "schedule": {"time_of_day": "08:00"},
+            "timezone": "Asia/Shanghai",
+            "input_values": {},
+        }
+    )
+    assert isinstance(created, TaskTriggerResult)
+
+    result = await service.fire_task_trigger(
+        created.trigger.trigger_id,
+        "user_a",
+        now=datetime(2026, 4, 25, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert result.status == TaskTriggerRunStatus.FAILED
+    assert result.error["error_code"] == "TRIGGER_INPUTS_MISSING"
+    assert fake.execute_calls == []
 
 
 @pytest.mark.asyncio

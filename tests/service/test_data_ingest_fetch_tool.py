@@ -45,6 +45,54 @@ async def test_data_ingest_fetch_provider_mode_compatible(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_data_ingest_fetch_provider_mode_merges_constraints_into_adapter_config(monkeypatch):
+    tool = DataIngestFetchTool()
+
+    class _FakeResult:
+        def model_dump(self, mode: str = "json"):
+            return {
+                "platform": "weather",
+                "category": "forecast",
+                "query": "查一下天津明天天气",
+                "records": [],
+                "total": 0,
+                "batch_id": "b1",
+                "fetched_at": "2026-01-01T00:00:00Z",
+                "ttl_seconds": 1800,
+                "is_cached": False,
+                "errors": [],
+            }
+
+    async def _fake_normalize_tool_args_with_llm(**kwargs):
+        args = dict(kwargs["args"])
+        args["constraints"] = {"location": "Tianjin"}
+        return args
+
+    async def _fake_fetch(**kwargs):
+        assert kwargs["context"]["adapter_config"]["location"] == "Tianjin"
+        return _FakeResult()
+
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.normalize_tool_args_with_llm",
+        _fake_normalize_tool_args_with_llm,
+    )
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
+        _fake_fetch,
+    )
+
+    result = await tool.execute(
+        platform="weather",
+        category="forecast",
+        query="查一下天津明天天气",
+        adapter_name="open_meteo",
+    )
+
+    assert result.success is True
+    assert result.metadata["mode"] == "provider"
+
+
+@pytest.mark.asyncio
 async def test_data_ingest_fetch_business_mode_routes_then_fetch(monkeypatch):
     tool = DataIngestFetchTool()
 

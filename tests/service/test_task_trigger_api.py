@@ -143,6 +143,38 @@ def test_task_trigger_api_run_due_and_manual_fire(monkeypatch):
     assert fired.json()["result_summary"]["provider"] == "open_meteo"
 
 
+def test_task_trigger_api_exposes_partial_evidence(monkeypatch):
+    fire = TaskTriggerFireResult(
+        trigger_id="trg_api",
+        status=TaskTriggerRunStatus.PARTIAL,
+        run_id="run_api_partial",
+        result_summary={"provider": "open_meteo"},
+        error={"error_code": "DOWNSTREAM_STEP_FAILED"},
+        failed_step={"scope": "first_level", "status": "failed"},
+        provider="open_meteo",
+        source="second_level",
+        downstream_statuses=[
+            {"scope": "first_level", "status": "completed"},
+            {"scope": "first_level", "status": "failed"},
+        ],
+        fired_at=datetime(2026, 4, 25, 0, 0, tzinfo=timezone.utc),
+    )
+
+    async def fake_fire(trigger_id, user_id):
+        return fire
+
+    monkeypatch.setattr(api.task_triggers_api, "fire_task_trigger", fake_fire)
+
+    fired = client.post("/task-triggers/user_api/trg_api/fire")
+
+    assert fired.status_code == 200
+    payload = fired.json()
+    assert payload["status"] == "partial"
+    assert payload["failed_step"]["status"] == "failed"
+    assert payload["provider"] == "open_meteo"
+    assert payload["downstream_statuses"][1]["status"] == "failed"
+
+
 def test_task_trigger_api_structured_failure(monkeypatch):
     monkeypatch.setattr(
         api.task_triggers_api,

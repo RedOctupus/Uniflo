@@ -231,6 +231,27 @@ class NaturalLanguageRoutingService:
                 capability_context=capability_context,
             )
 
+        if self._is_unsupported_non_tourism_complex(payload.user_input):
+            explanation.append(
+                self._step(
+                    NaturalLanguageRouteStage.AUTO_COMPOSE_FALLBACK,
+                    NaturalLanguageRouteExplanationStatus.FAILED,
+                    "Current first-level capability ecosystem lacks a suitable non-tourism complex provider.",
+                    {"user_input_category": "non_tourism_complex"},
+                )
+            )
+            return self._failure(
+                NaturalLanguageRouteFailureStage.AUTO_COMPOSE_FALLBACK_FAILED,
+                "FIRST_LEVEL_ACQUISITION_FAILED",
+                "No suitable real first-level capability is available for this non-tourism complex task.",
+                {
+                    "reason": "missing_non_tourism_first_level_capability",
+                    "recoverable_pending_supported": True,
+                },
+                explanation,
+                recoverable=True,
+            )
+
         return await self._fallback_auto_compose(payload, reason, explanation, decision, capability_context)
 
     async def _classify_with_assistance(
@@ -272,12 +293,21 @@ class NaturalLanguageRoutingService:
                 }
             )
         if (
+            deterministic_type == NaturalLanguageRouteType.CLARIFICATION_REQUIRED
+            and decision.route_type != NaturalLanguageRouteType.CLARIFICATION_REQUIRED
+        ):
+            return fallback.model_copy(
+                update={
+                    "classifier_source": NaturalLanguageClassifierSource.FALLBACK,
+                    "fallback_reason": "deterministic_clarification_required_for_underspecified_input",
+                }
+            )
+        if (
             decision.route_type == NaturalLanguageRouteType.CHAT_ONLY
             and deterministic_type in {
                 NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
                 NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
             }
-            and decision.confidence < 0.8
         ):
             return fallback.model_copy(
                 update={
@@ -491,17 +521,37 @@ class NaturalLanguageRoutingService:
             "可复用", "复用", "流程", "每周", "每天", "定期", "多步", "组合",
             "自动", "整理", "汇总", "总结", "决策", "保存", "生成报告",
             "完整行程", "完整方案", "风险清单", "待确认事项", "跟进任务", "议程",
-            "路线", "行程", "安排一个完整", "排一下",
+            "路线", "行程", "安排一个完整", "排行程", "吃住玩", "玩两天",
             "workflow", "reusable", "repeat", "weekly", "daily", "pipeline",
             "summarize", "report", "decision", "automate",
         ]
-        vague_terms = ["帮我处理", "弄一下", "搞一下", "handle this", "do this"]
+        concrete_terms = task_terms + complex_terms + [
+            "下周末",
+            "孩子",
+            "带一个",
+            "产品发布会",
+            "会议准备",
+            "任务分工",
+            "后续跟进",
+        ]
+        vague_terms = [
+            "帮我处理",
+            "帮我安排一下",
+            "帮我准备一下这个事情",
+            "帮我准备一下",
+            "弄一下",
+            "搞一下",
+            "handle this",
+            "do this",
+        ]
         chat_terms = [
             "你好", "您好", "谢谢", "你是谁", "今天怎么样", "hello", "hi ",
             "thanks", "thank you", "how are you",
         ]
 
-        if any(term in compact for term in vague_terms):
+        if any(term in compact for term in vague_terms) and not any(
+            term in compact for term in concrete_terms
+        ):
             return (
                 NaturalLanguageRouteType.CLARIFICATION_REQUIRED,
                 "Input describes assistance but not the concrete task or output.",
@@ -1095,6 +1145,37 @@ class NaturalLanguageRoutingService:
             if source_type:
                 return source_type
         return "unknown"
+
+    @staticmethod
+    def _is_unsupported_non_tourism_complex(text: str) -> bool:
+        value = (text or "").lower()
+        non_tourism_terms = [
+            "产品发布会",
+            "发布会",
+            "会议准备",
+            "任务分工",
+            "后续跟进",
+            "项目计划",
+            "project kickoff",
+            "product launch",
+            "meeting prep",
+        ]
+        tourism_terms = [
+            "旅游",
+            "旅行",
+            "玩两天",
+            "天气",
+            "酒店",
+            "餐厅",
+            "景点",
+            "行程",
+            "travel",
+            "hotel",
+            "weather",
+        ]
+        return any(term in value for term in non_tourism_terms) and not any(
+            term in value for term in tourism_terms
+        )
 
     @staticmethod
     def _why_suitable(definition: SecondLevelSkillDefinition, reasons: list[str]) -> str:

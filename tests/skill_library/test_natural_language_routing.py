@@ -270,6 +270,30 @@ async def test_llm_classifier_exception_falls_back_to_deterministic(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_llm_chat_only_conflict_with_task_signal_falls_back_even_high_confidence(tmp_path):
+    async def wrong_chat_classifier(request, context):
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.CHAT_ONLY,
+            confidence=0.95,
+            reason="incorrectly treated task as chat",
+        )
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [],
+        llm_classifier=wrong_chat_classifier,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route({"user_input": "查一下天津明天天气", "user_id": "user_a"})
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE
+    assert result.classification.classifier_source == NaturalLanguageClassifierSource.FALLBACK
+    assert result.classification.fallback_reason == "llm_chat_decision_conflicted_with_task_signal"
+
+
+@pytest.mark.asyncio
 async def test_capability_context_includes_first_level_second_level_and_personal_assets(tmp_path):
     definition = make_definition()
     write_definition(tmp_path, definition)
@@ -351,6 +375,35 @@ async def test_clarification_required_for_vague_input(tmp_path):
     assert isinstance(result, NaturalLanguageRouteResult)
     assert result.route_type == NaturalLanguageRouteType.CLARIFICATION_REQUIRED
     assert result.clarification_questions
+
+
+@pytest.mark.asyncio
+async def test_clarification_required_for_vague_arrangement_request(tmp_path):
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route({"user_input": "帮我安排一下", "user_id": "user_a"})
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.CLARIFICATION_REQUIRED
+    assert result.clarification_questions
+
+
+@pytest.mark.asyncio
+async def test_vague_arrangement_continuation_with_tourism_details_routes_second_level(tmp_path):
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        second_level_root=tmp_path,
+    )
+
+    result_type, reason = service._classify(
+        "帮我安排一下\n补充信息：我下周末想去天津玩两天，带一个孩子"
+    )
+
+    assert result_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+    assert "complex" in reason
 
 
 @pytest.mark.asyncio
@@ -612,6 +665,30 @@ async def test_p2_5_failure_returns_bounded_route_failure(tmp_path):
     assert result.status == NaturalLanguageRouteStatus.FAILED
     assert result.error_code == "LLM_UNAVAILABLE"
     assert result.recoverable is True
+
+
+@pytest.mark.asyncio
+async def test_non_tourism_complex_missing_capability_returns_structured_failure(tmp_path):
+    async def fail_auto(_request):
+        raise AssertionError("unsupported non-tourism task should not auto-compose mock fallback")
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        auto_compose_second_level_skill=fail_auto,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "我下周要准备一次产品发布会，帮我整理会议准备、任务分工和后续跟进。",
+            "user_id": "user_a",
+        }
+    )
+
+    assert result.status == NaturalLanguageRouteStatus.FAILED
+    assert result.error_code == "FIRST_LEVEL_ACQUISITION_FAILED"
+    assert result.recoverable is True
+    assert result.details["reason"] == "missing_non_tourism_first_level_capability"
 
 
 @pytest.mark.asyncio

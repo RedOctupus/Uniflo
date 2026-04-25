@@ -32,5 +32,5 @@ Do not commit `.env`, API keys, generated logs, or workspace artifacts. Start fr
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/022-p2-complex-mainline-closeout/plan.md`
+`specs/023-p2-mainline-reliability-closeout/plan.md`
 <!-- SPECKIT END -->

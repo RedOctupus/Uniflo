@@ -309,6 +309,15 @@ class TaskTriggerService:
                 recoverable=True,
             )
             return self._record_failure(trigger, failure, now)
+        if not trigger.input_values:
+            failure = self._failure(
+                TaskTriggerFailureStage.EXECUTION_FAILED,
+                "TRIGGER_INPUTS_MISSING",
+                "Trigger execution inputs are missing.",
+                {"asset_id": trigger.asset_id, "trigger_id": trigger.trigger_id},
+                recoverable=True,
+            )
+            return self._record_failure(trigger, failure, now)
 
         execute = self._get_execute()
         try:
@@ -331,12 +340,14 @@ class TaskTriggerService:
             return self._record_failure(trigger, failure, now)
 
         payload = raw.model_dump(mode="json") if hasattr(raw, "model_dump") else dict(raw)
-        failed = payload.get("status") == "failed"
         execution = payload.get("execution") or {}
         run_id = execution.get("run_id") or payload.get("run_id")
         summary = execution.get("output_summary") or payload.get("output_summary") or payload
         artifact_refs = self._extract_artifact_refs(execution)
-        error = payload if failed else {}
+        evidence = self._classify_downstream_result(payload)
+        failed = evidence["status"] == TaskTriggerRunStatus.FAILED
+        partial = evidence["status"] == TaskTriggerRunStatus.PARTIAL
+        error = evidence["error"] if failed or partial else {}
         next_run_at = self._next_after_fire(trigger, now)
         updated = trigger.model_copy(
             update={
@@ -355,12 +366,16 @@ class TaskTriggerService:
         self.store.update(updated)
         return TaskTriggerFireResult(
             trigger_id=trigger.trigger_id,
-            status=TaskTriggerRunStatus.FAILED if failed else TaskTriggerRunStatus.SUCCESS,
+            status=evidence["status"],
             fired_at=now,
             run_id=run_id,
             result_summary=summary if not failed else {},
             artifact_refs=artifact_refs,
             error=error,
+            failed_step=evidence["failed_step"],
+            provider=evidence["provider"],
+            source=evidence["source"],
+            downstream_statuses=evidence["downstream_statuses"],
             next_run_at=next_run_at,
         )
 
@@ -390,6 +405,228 @@ class TaskTriggerService:
             error=failure.model_dump(mode="json"),
             next_run_at=next_run_at,
         )
+
+    def _classify_downstream_result(self, payload: dict[str, Any]) -> dict[str, Any]:
+        execution = payload.get("execution") or {}
+        summary = execution.get("output_summary") or payload.get("output_summary") or {}
+        downstream_statuses = self._downstream_statuses(execution, summary, payload)
+        provider = self._provider_from_payload(execution, summary, payload)
+        source = self._source_from_payload(execution, summary, payload)
+        failed_step = next(
+            (
+                item
+                for item in downstream_statuses
+                if str(item.get("status") or "").lower()
+                in {"failed", "error", "timeout", "degraded", "partial"}
+            ),
+            {},
+        )
+        error = self._error_from_payload(payload, execution, summary, failed_step)
+
+        if payload.get("status") == "failed" or execution.get("status") == "failed":
+            return {
+                "status": TaskTriggerRunStatus.FAILED,
+                "error": error or payload or execution,
+                "failed_step": failed_step,
+                "provider": provider,
+                "source": source,
+                "downstream_statuses": downstream_statuses,
+            }
+        if self._has_provider_errors(execution, summary, payload):
+            return {
+                "status": TaskTriggerRunStatus.FAILED,
+                "error": error,
+                "failed_step": failed_step,
+                "provider": provider,
+                "source": source,
+                "downstream_statuses": downstream_statuses,
+            }
+        if self._has_partial_downstream(summary, downstream_statuses):
+            return {
+                "status": TaskTriggerRunStatus.PARTIAL,
+                "error": error,
+                "failed_step": failed_step,
+                "provider": provider,
+                "source": source,
+                "downstream_statuses": downstream_statuses,
+            }
+        if self._provider_backed_empty_result(execution, summary, payload):
+            return {
+                "status": TaskTriggerRunStatus.FAILED,
+                "error": {
+                    "error_code": "PROVIDER_EMPTY_RESULT",
+                    "message": "Provider-backed trigger execution returned no usable records.",
+                    "provider": provider,
+                    "source": source,
+                },
+                "failed_step": failed_step,
+                "provider": provider,
+                "source": source,
+                "downstream_statuses": downstream_statuses,
+            }
+        return {
+            "status": TaskTriggerRunStatus.SUCCESS,
+            "error": {},
+            "failed_step": {},
+            "provider": provider,
+            "source": source,
+            "downstream_statuses": downstream_statuses,
+        }
+
+    def _downstream_statuses(
+        self,
+        execution: dict[str, Any],
+        summary: dict[str, Any],
+        payload: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        statuses: list[dict[str, Any]] = []
+        if execution.get("status"):
+            statuses.append(
+                {
+                    "scope": "second_level",
+                    "status": execution.get("status"),
+                    "run_id": execution.get("run_id"),
+                    "error_code": execution.get("error_code"),
+                }
+            )
+        for index, result in enumerate(summary.get("first_level_results") or [], start=1):
+            status = result.get("status") or result.get("state") or (
+                "failed" if result.get("success") is False else ""
+            )
+            item = {
+                "scope": "first_level",
+                "order": index,
+                "status": status or "completed",
+                "skill_id": result.get("first_level_skill_id") or result.get("skill_id"),
+                "provider": result.get("provider"),
+            }
+            if result.get("error") or result.get("error_summary"):
+                item["error"] = result.get("error_summary") or result.get("error")
+                if not status:
+                    item["status"] = "failed"
+            statuses.append(item)
+            for step_index, step in enumerate(result.get("steps") or [], start=1):
+                step_data = self._json_dict(step.get("output"))
+                errors = step_data.get("errors") or []
+                if errors:
+                    statuses.append(
+                        {
+                            "scope": "provider_step",
+                            "order": index,
+                            "step": step_index,
+                            "status": "failed",
+                            "provider": step_data.get("provider"),
+                            "error": errors[0],
+                        }
+                    )
+        if payload.get("status") == "failed" and not statuses:
+            statuses.append({"scope": "personal_space", "status": "failed"})
+        return statuses
+
+    def _provider_from_payload(
+        self, execution: dict[str, Any], summary: dict[str, Any], payload: dict[str, Any]
+    ) -> str:
+        for source in [summary, execution, payload]:
+            provider = source.get("provider") if isinstance(source, dict) else ""
+            if provider:
+                return str(provider)
+        for result in summary.get("first_level_results") or []:
+            if result.get("provider"):
+                return str(result.get("provider"))
+            for step in result.get("steps") or []:
+                data = self._json_dict(step.get("output"))
+                if data.get("provider"):
+                    return str(data.get("provider"))
+                for record in data.get("records") or []:
+                    extra = record.get("extra") or {}
+                    if extra.get("provider"):
+                        return str(extra.get("provider"))
+        return ""
+
+    def _source_from_payload(
+        self, execution: dict[str, Any], summary: dict[str, Any], payload: dict[str, Any]
+    ) -> str:
+        for source in [summary, execution, payload]:
+            value = source.get("source") if isinstance(source, dict) else ""
+            if value:
+                return str(value)
+        return ""
+
+    def _error_from_payload(
+        self,
+        payload: dict[str, Any],
+        execution: dict[str, Any],
+        summary: dict[str, Any],
+        failed_step: dict[str, Any],
+    ) -> dict[str, Any]:
+        for source in [execution, payload, summary]:
+            if source.get("error_code") or source.get("message") or source.get("details"):
+                return {
+                    "error_code": source.get("error_code") or "DOWNSTREAM_EXECUTION_FAILED",
+                    "message": source.get("message") or source.get("summary") or "Downstream execution failed.",
+                    "details": source.get("details") or {},
+                }
+        if failed_step:
+            return {
+                "error_code": "DOWNSTREAM_STEP_FAILED",
+                "message": str(failed_step.get("error") or failed_step.get("status") or "Downstream step failed."),
+                "details": failed_step,
+            }
+        provider_errors = self._provider_errors(summary)
+        if provider_errors:
+            return {
+                "error_code": "PROVIDER_ERROR",
+                "message": provider_errors[0],
+                "details": {"errors": provider_errors[:3]},
+            }
+        return {}
+
+    def _has_provider_errors(
+        self, execution: dict[str, Any], summary: dict[str, Any], payload: dict[str, Any]
+    ) -> bool:
+        return bool(self._provider_errors(summary)) or bool(
+            payload.get("provider_error") or execution.get("provider_error")
+        )
+
+    def _provider_errors(self, summary: dict[str, Any]) -> list[str]:
+        errors: list[str] = []
+        for result in summary.get("first_level_results") or []:
+            for step in result.get("steps") or []:
+                data = self._json_dict(step.get("output"))
+                errors.extend(str(item) for item in data.get("errors") or [])
+        return errors
+
+    def _has_partial_downstream(
+        self, summary: dict[str, Any], downstream_statuses: list[dict[str, Any]]
+    ) -> bool:
+        if str(summary.get("status") or "").lower() == "partial":
+            return True
+        if summary.get("success") is False and summary.get("first_level_results"):
+            return True
+        statuses = {str(item.get("status") or "").lower() for item in downstream_statuses}
+        return bool(statuses & {"partial", "degraded"}) or (
+            "failed" in statuses and "completed" in statuses
+        )
+
+    def _provider_backed_empty_result(
+        self, execution: dict[str, Any], summary: dict[str, Any], payload: dict[str, Any]
+    ) -> bool:
+        provider = self._provider_from_payload(execution, summary, payload)
+        if not provider:
+            return False
+        if "mock" in provider.lower():
+            return True
+        if summary.get("first_level_results") and not self._records_from_summary(summary):
+            return True
+        return False
+
+    def _records_from_summary(self, summary: dict[str, Any]) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for result in summary.get("first_level_results") or []:
+            for step in result.get("steps") or []:
+                data = self._json_dict(step.get("output"))
+                records.extend(data.get("records") or [])
+        return records
 
     def _next_after_fire(self, trigger: TaskTrigger, now: datetime) -> Optional[datetime]:
         if trigger.trigger_type == TaskTriggerType.ONE_SHOT:
@@ -508,6 +745,18 @@ class TaskTriggerService:
                 if ref:
                     output.append(str(ref))
         return output
+
+    @staticmethod
+    def _json_dict(value: Any) -> dict[str, Any]:
+        if isinstance(value, dict):
+            return value
+        try:
+            import json
+
+            parsed = json.loads(str(value))
+        except Exception:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:

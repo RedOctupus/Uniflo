@@ -6,6 +6,7 @@ from modules.business_logic.models import DataRequest
 from modules.business_logic.public_api import route_data_request
 from modules.data_ingest import fetch
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
+from modules.orchestration.skill_runtime.input_normalization import normalize_tool_args_with_llm
 
 
 class DataIngestFetchTool(BaseTool):
@@ -67,6 +68,39 @@ class DataIngestFetchTool(BaseTool):
     ) -> ToolResult:
         from shared.schemas.errors import ErrorCodes
 
+        normalized_args = await normalize_tool_args_with_llm(
+            tool_name=self.name,
+            args={
+                "platform": platform,
+                "category": category,
+                "domain": domain,
+                "resource": resource,
+                "query": query,
+                "constraints": constraints or {},
+                "ttl_seconds": ttl_seconds,
+                "force_refresh": force_refresh,
+                "max_retries": max_retries,
+                "min_interval_seconds": min_interval_seconds,
+                "adapter_name": adapter_name,
+                "adapter_config": adapter_config or {},
+            },
+            user_inputs={"query": query, **(constraints or {})},
+        )
+        platform = normalized_args.get("platform") or platform
+        category = normalized_args.get("category") or category
+        domain = normalized_args.get("domain") or domain
+        resource = normalized_args.get("resource") or resource
+        query = normalized_args.get("query") or query
+        constraints = normalized_args.get("constraints") or constraints
+        ttl_seconds = normalized_args.get("ttl_seconds", ttl_seconds)
+        force_refresh = normalized_args.get("force_refresh", force_refresh)
+        max_retries = normalized_args.get("max_retries", max_retries)
+        min_interval_seconds = normalized_args.get(
+            "min_interval_seconds", min_interval_seconds
+        )
+        adapter_name = normalized_args.get("adapter_name") or adapter_name
+        adapter_config = normalized_args.get("adapter_config") or adapter_config
+
         use_business_mode = bool(domain and resource)
 
         if not use_business_mode and not (platform and category and query):
@@ -84,6 +118,11 @@ class DataIngestFetchTool(BaseTool):
         router_reason = None
         fallback_routes = []
         resolved_adapter_config = dict(adapter_config or {})
+        if not use_business_mode and constraints:
+            resolved_adapter_config = {
+                **(constraints or {}),
+                **resolved_adapter_config,
+            }
 
         if use_business_mode:
             req = DataRequest(

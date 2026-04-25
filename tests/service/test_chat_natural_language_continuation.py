@@ -696,6 +696,124 @@ def test_weather_execution_renderer_returns_user_readable_summary(tmp_path, monk
     assert final["content"].startswith("上海")
 
 
+def test_first_level_weather_uses_real_provider_gate(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="天津明天天气",
+        )
+
+    class FakeWeatherResult:
+        def model_dump(self, mode="json"):
+            return {
+                "provider": "open-meteo",
+                "records": [
+                    {
+                        "title": "天津 2026-04-26 天气",
+                        "location": "天津",
+                        "extra": {
+                            "provider": "open-meteo",
+                            "date": "2026-04-26",
+                            "temperature_min": 12,
+                            "temperature_max": 23,
+                        },
+                    }
+                ],
+                "errors": [],
+            }
+
+    async def fake_fetch(**kwargs):
+        assert kwargs["context"]["adapter_name"] == "open_meteo"
+        return FakeWeatherResult()
+
+    import modules.data_ingest as data_ingest
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(data_ingest, "fetch", fake_fetch)
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(runtime.run("查一下天津明天天气"))
+
+    assert result["status"] == "success"
+    assert result["metadata"]["route_type"] == "first_level_route"
+    assert result["metadata"]["provider"] == "open-meteo"
+    assert "open-meteo" in result["metadata"]["rendered_execution"]["data_source_summary"]
+
+
+def test_mock_weather_provider_is_not_success_in_real_mode(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return _candidate_route(required_inputs=["query"])
+
+    mock_result = {
+        "provider": "mock-weather",
+        "records": [
+            {
+                "title": "上海 mock 天气",
+                "location": "上海",
+                "extra": {"provider": "mock-weather", "temperature_max": 25},
+            }
+        ],
+        "errors": [],
+    }
+
+    async def fake_execute(request):
+        return SecondLevelSkillExecutionResult(
+            second_level_skill_id=request["second_level_skill_id"],
+            run_id="run_mock_weather",
+            output_summary={
+                "success": True,
+                "first_level_results": [
+                    {"steps": [{"output": __import__("json").dumps(mock_result, ensure_ascii=False)}]}
+                ],
+            },
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "execute_second_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("查一下上海明天天气"))
+    asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+    final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
+
+    rendered = final["metadata"]["rendered_execution"]
+    assert final["metadata"]["execution"]["status"] == "failed"
+    assert "mock_provider_rejected" in rendered["limitations"]
+    assert "未作为成功结果" in rendered["user_facing_answer"]
+
+
+def test_empty_real_weather_provider_is_not_success(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return _candidate_route(required_inputs=["query"])
+
+    empty_result = {"provider": "open-meteo", "records": [], "errors": []}
+
+    async def fake_execute(request):
+        return SecondLevelSkillExecutionResult(
+            second_level_skill_id=request["second_level_skill_id"],
+            run_id="run_empty_weather",
+            output_summary={
+                "success": True,
+                "first_level_results": [
+                    {"steps": [{"output": __import__("json").dumps(empty_result, ensure_ascii=False)}]}
+                ],
+            },
+        )
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "execute_second_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("查一下上海明天天气"))
+    asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+    final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
+
+    assert final["metadata"]["execution"]["status"] == "failed"
+    assert "provider_empty_result" in final["metadata"]["rendered_execution"]["limitations"]
+
+
 def test_complex_execution_renderer_includes_travel_result_not_only_weather(tmp_path, monkeypatch):
     async def fake_route(_request):
         return _candidate_route(required_inputs=["query"])
@@ -855,6 +973,33 @@ def test_post_execution_save_failure_is_structured(tmp_path, monkeypatch):
     assert saved["status"] == "failed"
     assert saved["metadata"]["save_failure"]["error_code"] == "SECOND_LEVEL_SKILL_NOT_REUSABLE"
     assert runtime._pending_state(first["session_id"])["state_type"] == "post_execution_review"
+
+
+def test_post_execution_save_blocked_after_failed_execution(tmp_path, monkeypatch):
+    _install_executing_second_level(
+        monkeypatch,
+        SecondLevelSkillFailure(
+            stage=SecondLevelFailureStage.EXECUTION_FAILED,
+            error_code="EXEC_FAILED",
+            message="execution failed",
+            recoverable=True,
+            run_id="run_failed",
+        ),
+    )
+    save_calls = []
+    monkeypatch.setattr(
+        chat_module,
+        "save_second_level_skill_asset",
+        lambda request: save_calls.append(request) or PersonalAssetResult(asset=_asset()),
+    )
+    runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+
+    saved = asyncio.run(runtime.run("保存", session_id=first["session_id"]))
+
+    assert saved["status"] == "waiting_input"
+    assert saved["metadata"]["save_blocked"]["error_code"] == "EXECUTION_NOT_SUCCESSFUL"
+    assert save_calls == []
 
 
 def test_post_execution_no_save_clears_pending_without_asset(tmp_path, monkeypatch):
@@ -1351,6 +1496,36 @@ def test_clarification_continuation_reroutes_with_pending_context(tmp_path, monk
     assert requests[1]["pending_state_summary"]["state_type"] == "clarification"
 
 
+def test_vague_arrangement_persists_clarification_pending(tmp_path, monkeypatch):
+    requests = []
+
+    async def fake_route(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return NaturalLanguageRouteResult(
+                status=NaturalLanguageRouteStatus.CLARIFICATION_REQUIRED,
+                route_type=NaturalLanguageRouteType.CLARIFICATION_REQUIRED,
+                next_action=NaturalLanguageNextAction.CLARIFY,
+                clarification_questions=["请补充要安排什么事情。"],
+            )
+        return _candidate_route()
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("帮我安排一下"))
+    assert first["status"] == "waiting_input"
+    assert first["metadata"]["pending_state"] == "clarification"
+    assert runtime._pending_state(first["session_id"])["state_type"] == "clarification"
+
+    second = asyncio.run(
+        runtime.run("我下周末想去天津玩两天，带一个孩子", session_id=first["session_id"])
+    )
+
+    assert second["metadata"]["pending_state"] == "candidate_confirmation"
+    assert requests[1]["pending_state_summary"]["state_type"] == "clarification"
+
+
 def test_chat_trigger_creation_requires_confirmation(tmp_path, monkeypatch):
     create_calls = []
     asset = _asset("psa_weather")
@@ -1475,6 +1650,32 @@ def test_chat_trigger_creation_allows_explicit_input_override(tmp_path, monkeypa
         == "2026-05-09 到 2026-05-10"
     )
     assert first["metadata"]["proposed_trigger"]["input_values"]["query"] == "上海亲子两日游安排"
+
+
+def test_chat_trigger_creation_explicit_query_override_only_with_key_value(tmp_path, monkeypatch):
+    asset = _asset(
+        "psa_trip",
+        default_inputs={"query": "上海亲子两日游安排"},
+        last_successful_inputs={"query": "上海亲子两日游安排", "city": "上海"},
+    )
+
+    monkeypatch.setattr(
+        chat_module,
+        "list_second_level_skill_assets",
+        lambda user_id: PersonalAssetListResult(items=[asset]),
+    )
+    runtime = _runtime(tmp_path)
+
+    control_only = asyncio.run(runtime.run("每天早上 8 点更新，顺便考虑交通"))
+    assert control_only["metadata"]["proposed_trigger"]["input_values"]["query"] == "上海亲子两日游安排"
+
+    explicit = asyncio.run(
+        runtime.run(
+            "每天早上 8 点更新这个能力，query: 天津亲子两日游安排",
+            session_id="new_trigger_session",
+        )
+    )
+    assert explicit["metadata"]["proposed_trigger"]["input_values"]["query"] == "天津亲子两日游安排"
 
 
 def test_chat_trigger_creation_asks_when_asset_ambiguous(tmp_path, monkeypatch):

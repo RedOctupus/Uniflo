@@ -10,6 +10,7 @@ from typing import Any, Dict
 from modules.orchestration.runtime.tools.base import ToolResult
 from modules.skill_lifecycle.skill_registry.models import ParsedSkill, SkillStepSpec
 from modules.orchestration.skill_runtime.models import ExecutionReport, StepRunRecord, StepStatus
+from modules.orchestration.skill_runtime.input_normalization import normalize_tool_args_with_llm
 from modules.orchestration.skill_runtime.registry import SkillToolRegistry
 from shared.config.backend_config import WORKSPACE_ROOT
 from shared.utils.logger import logger
@@ -81,6 +82,13 @@ class SkillExecutionEngine:
             )
             try:
                 args = substitute_inputs(dict(step.args), inputs)
+                args = await normalize_tool_args_with_llm(
+                    tool_name=step.tool,
+                    args=args,
+                    user_inputs=inputs,
+                    parsed_skill=parsed,
+                    step=step,
+                )
                 raw = await self._registry.invoke(step.tool, args)
 
                 # Check for explicit failure in ToolResult

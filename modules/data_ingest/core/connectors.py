@@ -431,12 +431,17 @@ def _extract_weather_location(query: str) -> str:
     text = (query or "").strip()
     if not text:
         return "Shanghai"
-    for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
-        if city in text:
-            return city
+
+    travel_city = re.search(
+        r"(?:去|到|在)([\u4e00-\u9fff]{2,10}?)(?:市)?"
+        r"(?:玩|旅游|旅行|出差|行程|酒店|餐厅|景点|门票|天气)",
+        text,
+    )
+    if travel_city:
+        return travel_city.group(1)
 
     direct_city = re.search(
-        r"(?:帮我)?(?:查|查询|看看|问问)?\s*([\u4e00-\u9fff]{2,10})(?:市)?"
+        r"(?:帮我)?(?:查一下|查询一下|看一下|看看|查|查询|问问)?\s*([\u4e00-\u9fff]{2,10}?)(?:市)?"
         r"(?:未来\d+天|未来几天|今天|明天|后天|这周|本周|周末|天气|预报|气温|温度|降雨|风力)",
         text,
     )
@@ -444,7 +449,7 @@ def _extract_weather_location(query: str) -> str:
         return direct_city.group(1)
 
     lookup_city = re.search(
-        r"(?:帮我)?(?:查|查询|看看|问问)\s*([\u4e00-\u9fff]{2,10})(?:市)?",
+        r"(?:帮我)?(?:查一下|查询一下|看一下|看看|查|查询|问问)\s*([\u4e00-\u9fff]{2,10}?)(?:市)?",
         text,
     )
     if lookup_city:
@@ -496,10 +501,17 @@ def _resolve_location_constraint(
 
 def _extract_city_from_text(text: str) -> str:
     value = str(text or "")
-    for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州", "香港", "天津", "武汉", "开封"]:
-        if city in value:
-            return city
-    match = re.search(r"(?:去|到|在|查|查询|看看)([\u4e00-\u9fa5]{2,8})(?:玩|旅游|旅行|酒店|餐厅|景点|门票|天气|路线|行程)", value)
+    match = re.search(
+        r"(?:去|到|在|查一下|查询一下|看一下|查|查询|看看)([\u4e00-\u9fa5]{2,8}?)(?:市)?"
+        r"(?:玩|旅游|旅行|酒店|餐厅|景点|门票|天气|路线|行程)",
+        value,
+    )
+    if match:
+        return match.group(1)
+    match = re.search(
+        r"([\u4e00-\u9fa5]{2,8}?)(?:市)?(?:两天|三天|周末|亲子)?(?:游|旅行|旅游|行程|路线|天气)",
+        value,
+    )
     if match:
         return match.group(1)
     return ""
@@ -545,23 +557,13 @@ class WeatherConnector(BaseConnector):
                 f"adapter '{adapter_name}' is not configured for weather; falling back to open_meteo"
             )
 
-        location_query = adapter_config.get("location") or _extract_weather_location(query)
+        raw_location_query = str(adapter_config.get("location") or _extract_weather_location(query))
+        location_query = raw_location_query
         forecast_days = max(1, min(int(adapter_config.get("forecast_days", 3)), 7))
         timezone = str(adapter_config.get("timezone") or "Asia/Shanghai")
 
         async with httpx.AsyncClient(timeout=20.0, trust_env=False) as client:
-            geo_response = await client.get(
-                "https://geocoding-api.open-meteo.com/v1/search",
-                params={
-                    "name": location_query,
-                    "count": 1,
-                    "language": "zh",
-                    "format": "json",
-                },
-            )
-            geo_response.raise_for_status()
-            geo_payload = geo_response.json()
-            results = geo_payload.get("results") or []
+            results = await _open_meteo_geocode(client, location_query)
             if not results:
                 raise ValueError(f"no weather location matched query='{location_query}'")
 
@@ -629,3 +631,21 @@ class WeatherConnector(BaseConnector):
             )
 
         return records, errors
+
+
+async def _open_meteo_geocode(
+    client: httpx.AsyncClient, location_query: str
+) -> list[dict[str, Any]]:
+    geo_response = await client.get(
+        "https://geocoding-api.open-meteo.com/v1/search",
+        params={
+            "name": location_query,
+            "count": 1,
+            "language": "zh",
+            "format": "json",
+        },
+    )
+    geo_response.raise_for_status()
+    geo_payload = geo_response.json()
+    results = geo_payload.get("results") or []
+    return results if isinstance(results, list) else []

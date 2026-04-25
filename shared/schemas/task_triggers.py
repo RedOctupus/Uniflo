@@ -27,6 +27,7 @@ class TaskTriggerStatus(str, Enum):
 
 class TaskTriggerRunStatus(str, Enum):
     SUCCESS = "success"
+    PARTIAL = "partial"
     FAILED = "failed"
     SKIPPED = "skipped"
 
@@ -111,6 +112,10 @@ class TaskTriggerFireResult(BaseModel):
     result_summary: Dict[str, Any] = Field(default_factory=dict)
     artifact_refs: List[str] = Field(default_factory=list)
     error: Dict[str, Any] = Field(default_factory=dict)
+    failed_step: Dict[str, Any] = Field(default_factory=dict)
+    provider: str = ""
+    source: str = ""
+    downstream_statuses: List[Dict[str, Any]] = Field(default_factory=list)
     next_run_at: Optional[datetime] = None
 
 

@@ -12,12 +12,16 @@
 > 4. 已完成：personal space minimum asset contracts
 > 5. 已完成：second-level automatic composition / save contracts
 > 6. 已完成：P2-6A main interaction routing / local second-level retrieval / confirmation gate contracts
-> 7. 下一步：P2-6B/C parameter confirmation / execution / save-or-adjust contracts
-> 8. 随后：second-level trigger execution contracts
-> 9. P3：memory / recommendation / learning contracts
-> 10. P4：identity / permission / market contracts
+> 7. 已完成：P2-6B/C/D parameter confirmation / execution / save-or-adjust / natural provider contracts
+> 8. 已完成：second-level trigger execution contracts
+> 9. 已完成：P2-8 complex multi-skill mainline closeout contracts
+> 10. 已完成：P2-9 mainline reliability contracts
+> 11. 下一步：P2-10 remote install/dependency contracts
+> 12. 随后：P2-11 second-level dataflow contracts、P2-12 dialog policy contracts、P2-13 renderer skill contracts
+> 13. P3：memory / recommendation / learning contracts
+> 14. P4：identity / permission / market contracts
 
-当前状态：`008` 已完成 creation contracts，`009` 已完成 acquisition contracts，`010` 已完成 second-level minimum assembly / execution contracts，`013` 已完成 personal space minimum asset contracts，`015` 已完成 second-level automatic composition / save contracts，`016` 已完成 `P2-6A` main interaction routing、local second-level retrieval 和 confirmation gate contracts。下一步 shared contract 重点应进入 `P2-6B/C` parameter confirmation、execution、save-or-adjust。
+当前状态：`008` 已完成 creation contracts，`009` 已完成 acquisition contracts，`010` 已完成 second-level minimum assembly / execution contracts，`013` 已完成 personal space minimum asset contracts，`015` 已完成 second-level automatic composition / save contracts，`016`-`023` 已完成主交互、保存/调整、触发执行、复杂多一级 closeout 和 mainline reliability contracts。下一步 shared contract 重点应进入 `P2-10` remote install/dependency。
 
 ## P1 Schema 入口
 

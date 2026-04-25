@@ -13,12 +13,16 @@
 > 5. 已完成：最小资产化 / 个人空间
 > 6. 已完成：二级 skill 自动编排创建保存
 > 7. 已完成：`P2-6A` 自然语言主交互路由、本地二级 skill 检索、未命中回退 P2-5
-> 8. 下一步：`P2-6B/C` 参数确认执行、执行后保存/调整
-> 9. 随后：`P2-7` 二级 skill 触发执行
-> 10. P3：memory / recommendation / learning / 更广 recovery
-> 11. P4：用户登录 / 身份 / 权限 / Market
+> 8. 已完成：`P2-6B/C/D` 参数确认执行、执行后保存/调整、自然语言真实可用性收尾
+> 9. 已完成：`P2-7` 二级 skill 触发执行
+> 10. 已完成：`P2-8` 复杂多一级 skill 主链路 closeout
+> 11. 已完成：`P2-9` 主链路可靠性收尾
+> 12. 下一步：`P2-10` 远程 skill 安装与依赖执行
+> 13. 随后：`P2-11` 二级数据流联动、`P2-12` LLM dialog policy、`P2-13` first-level renderer skill
+> 14. P3：memory / recommendation / learning / 更广 recovery
+> 15. P4：用户登录 / 身份 / 权限 / Market
 
-当前状态：`P2-1` 到 `P2-6A` 已完成，`014` 已完成远程 skill usability hardening。下一切片应进入 `P2-6B` 参数补全、用户确认和执行体验。
+当前状态：`P2-1` 到 `P2-9` 已完成。下一切片应进入 `P2-10` 远程 skill 安装与依赖执行收尾；P2-9 已修复真实主链路中的 provider/mock、clarification、trigger result propagation、参数继承和复杂失败恢复问题。
 
 ## P1 模块入口
 
