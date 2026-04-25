@@ -16,6 +16,7 @@ from modules.skill_lifecycle.skill_registry.parser_utils import (
 from modules.orchestration.runtime.tools.command_execute import CommandExecute
 from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetchTool
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
+from modules.orchestration.skill_runtime.engine import substitute_inputs
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
 from shared.schemas.skill_acquisition import (
     PendingDependencyPlan,
@@ -257,6 +258,9 @@ class SkillUsabilityVerifier:
                         identity_evidence=identity_evidence or {},
                     )
                 )
+            selected_command = str(
+                substitute_inputs(selected_command, verification_inputs or {})
+            )
             placeholder_reason = self._placeholder_failure(selected_command)
             if placeholder_reason:
                 return UsabilityGateResult(
@@ -559,8 +563,9 @@ class SkillUsabilityVerifier:
         if re.search(r"\b(mock|demo|example output|sample output|placeholder)\b", lowered):
             return BLOCKED_MOCK_OR_DEMO_OUTPUT
         stripped = re.sub(r"\s+", " ", text).strip().lower()
-        output_lowered = text.lower()
         step_outputs = self._structured_step_outputs(result_output)
+        actual_output_text = "\n".join(step_outputs).strip() if step_outputs else text
+        output_lowered = actual_output_text.lower()
         if step_outputs and all(
             re.sub(r"\s+", " ", item).strip().lower()
             in {"", "command executed successfully", "ok", "success", "completed"}
@@ -650,6 +655,8 @@ class SkillUsabilityVerifier:
         if re.search(r"\[(query|city|location|keyword|input|topic|prompt)\]", lowered):
             return BLOCKED_UNRESOLVED_PLACEHOLDER
         if re.search(r"\{\{\s*[^}]+\s*\}\}", text):
+            return BLOCKED_UNRESOLVED_PLACEHOLDER
+        if re.search(r"\b(LOCATION|CITY|DESTINATION|QUERY|KEYWORD)\b", text):
             return BLOCKED_UNRESOLVED_PLACEHOLDER
         return ""
 
@@ -831,13 +838,29 @@ def _required_relevance_terms(need: SkillAcquisitionNeed) -> list[str]:
             break
     for key in ("city", "location", "destination", "to_city"):
         value = need.constraints.get(key)
-        if isinstance(value, str) and value.strip():
+        if isinstance(value, str) and value.strip() and not _is_generic_location_value(value):
             terms.append(value.strip().lower())
     unique: list[str] = []
     for term in terms:
         if term and term not in unique:
             unique.append(term)
     return unique[:6]
+
+
+def _is_generic_location_value(value: str) -> bool:
+    lowered = value.strip().lower()
+    if not lowered:
+        return True
+    generic_markers = (
+        "某",
+        "some city",
+        "some location",
+        "a city",
+        "any city",
+        "unknown",
+        "location",
+    )
+    return any(marker in lowered for marker in generic_markers)
 
 
 def _contains_conflicting_location(text: str, required_terms: list[str]) -> bool:

@@ -999,6 +999,98 @@ python3 -c 'print("open-meteo forecast_days")'
     assert "definitely-missing-optional-bin" not in engine.calls[0]["skill_markdown"]
 
 
+@pytest.mark.asyncio
+async def test_bash_document_skill_substitutes_location_placeholder(tmp_path):
+    engine = FakeSkillEngine(
+        success=True,
+        output={
+            "result_path": "/tmp/openuniflo-verification.json",
+            "steps": [{"output": "San Diego weather forecast result"}],
+        },
+    )
+    verifier = SkillUsabilityVerifier(skill_engine=engine)
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("location-placeholder")],
+        skill_markdown="""---
+name: "Get Weather"
+description: "Fetch current weather for a requested location."
+---
+
+```bash
+curl "wttr.in/LOCATION?format=j1"
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast for San Diego tomorrow",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "location-placeholder",
+            "verification_inputs": {"city": "San Diego"},
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.REMOTE_INSTALL
+    assert result.usability_verification is not None
+    assert result.usability_verification.selected_command == (
+        'curl "wttr.in/San+Diego?format=j1"'
+    )
+    assert "LOCATION" not in engine.calls[0]["skill_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_remote_verification_does_not_use_echoed_inputs_for_semantic_match(tmp_path):
+    verifier = SkillUsabilityVerifier(
+        skill_engine=FakeSkillEngine(
+            success=True,
+            output={
+                "result_path": "/tmp/openuniflo-verification.json",
+                "inputs": {"city": "San Diego"},
+                "steps": [{"output": "London weather forecast result"}],
+            },
+        )
+    )
+    remote = FakeRemoteSource(library=None, items=[remote_weather_item("wrong-city-output")])
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    result = await service.acquire_first_level_skill(
+        {
+            "query": "weather forecast for San Diego tomorrow",
+            "platform": "weather",
+            "category": "forecast",
+            "allow_local_search": False,
+            "allow_remote_search": True,
+            "allow_create_fallback": False,
+            "remote_sources": ["skillhub"],
+            "remote_confirmation": "confirm",
+            "confirmed_source_type": "skillhub",
+            "confirmed_source_ref": "wrong-city-output",
+            "verification_inputs": {"city": "San Diego"},
+        }
+    )
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert result.error_code == "semantic_mismatch"
+    serialized = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    assert "semantic_mismatch" in serialized
+
+
 def test_remote_command_skill_import_is_not_attributed_as_mock_provider(tmp_path):
     library = LocalSkillLibrary(
         tmp_path / "skills" / "user",

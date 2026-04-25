@@ -107,6 +107,24 @@ Real candidates found included `agent-browser`, `vercel-browser-agent-browser`, 
 
 Automated tests validate `/api/chat` first-level route, streaming route, remote confirmation continuation, dependency confirmation continuation, auto-compose continuation, and P2-8 complex fallback failure evidence. The live remote validation used the same acquisition public API and real provider/LLM/network path; no mock remote source was used for final remote-provider acceptance.
 
+## Closeout Revalidation: Documentation-Style CLI Placeholder
+
+The post-submit real reuse check exposed one P2-10 blocker: the installed `get-weather` skill used documentation-style bash `LOCATION` in `curl "wttr.in/LOCATION?format=j1"`. The first verification accepted it because the execution report echoed `city=San Diego`, even though the command output was not location-specific. The closeout fix now:
+
+- substitutes bounded CLI placeholders such as `LOCATION`, `CITY`, `DESTINATION`, `QUERY`, and `KEYWORD` from confirmed execution inputs before invoking command-backed skills;
+- treats unresolved uppercase CLI placeholders as verification failures when they cannot be substituted;
+- validates required location semantics against actual step output instead of report input echo.
+
+Revalidation with real network after the fix:
+
+- acquisition status: `remote_install`
+- installed skill: `weather_forecast_get-weather`
+- selected command: `curl "wttr.in/San+Diego?format=j1"`
+- execution verified: true
+- identity match: true
+- output: real wttr.in JSON with `nearest_area.areaName=San Diego`
+- direct subsequent invocation: completed successfully, `LOCATION` no longer appears in the execution report.
+
 ## Cleanup
 
 Removed validation-created user skills:
