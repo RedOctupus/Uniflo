@@ -28,6 +28,6 @@
 当前三层优先级的事实边界应理解为：
 
 - `P1` 已完成并已在 `docs/architecture/p1_closeout_and_acceptance.md` 中正式收口。
-- `P2` 已完成基础 skill 供给、二级 skill 最小组装/执行、个人空间最小资产化、二级 skill 自动编排创建保存、自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，P2-6B 的 LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，P2-6C 的执行后保存/调整闭环，以及 P2-6D 的自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示和结果渲染收尾。P2-6D closeout 已明确 renderer 产品化、完整 dialog policy、Market/provider governance 后置且不阻塞 P2-7；后续优先推进二级 skill 触发执行。
+- `P2` 已完成基础 skill 供给、二级 skill 最小组装/执行、个人空间最小资产化、二级 skill 自动编排创建保存、自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，P2-6B 的 LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，P2-6C 的执行后保存/调整闭环，P2-6D 的自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示和结果渲染收尾，以及 P2-7 的已保存二级 skill 最小定时触发执行闭环。后续进入 P3 memory / recommendation / learning 前，应继续保持 P2-7 不依赖 Market 或分布式 scheduler 平台。
 - `P3` 再处理 memory baseline、memory routing、recommendation、learning 和更广 checkpoint/recovery lifecycle。
 - `P4` 最后处理用户登录、身份、权限、Market 发布/安装/治理和远程分发。

@@ -12,6 +12,16 @@ from modules.skill_lifecycle.public_api import (
     route_natural_language_interaction,
 )
 from modules.personal_space.public_api import execute_second_level_skill_asset
+from modules.task_triggers.public_api import (
+    create_task_trigger,
+    disable_task_trigger,
+    fire_task_trigger,
+    get_task_trigger,
+    list_task_triggers,
+    pause_task_trigger,
+    resume_task_trigger,
+    run_due_task_triggers,
+)
 from modules.orchestration.runtime.tools.base import BaseTool, ToolResult
 
 
@@ -426,6 +436,145 @@ class NaturalLanguageInteractionRouteTool(BaseTool):
         return self.success_response(result.model_dump(mode="json"))
 
 
+class TaskTriggerCreateTool(BaseTool):
+    name: str = "task_trigger_create"
+    description: str = "Create a confirmed trigger for an active personal-space second-level skill asset."
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "user_id": {"type": "string", "default": "default_user"},
+            "asset_id": {"type": "string"},
+            "trigger_type": {"type": "string", "enum": ["one_shot", "daily", "weekly"]},
+            "schedule": {"type": "object"},
+            "timezone": {"type": "string", "default": "UTC"},
+            "input_values": {"type": "object"},
+        },
+        "required": ["user_id", "asset_id", "trigger_type", "schedule"],
+    }
+
+    async def execute(
+        self,
+        user_id: str,
+        asset_id: str,
+        trigger_type: str,
+        schedule: Dict[str, Any],
+        timezone: str = "UTC",
+        input_values: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = create_task_trigger(
+            {
+                "user_id": user_id or "default_user",
+                "asset_id": asset_id,
+                "trigger_type": trigger_type,
+                "schedule": schedule,
+                "timezone": timezone or "UTC",
+                "input_values": input_values or {},
+            }
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
+class TaskTriggerListTool(BaseTool):
+    name: str = "task_trigger_list"
+    description: str = "List task triggers owned by a user."
+    parameters: dict = {
+        "type": "object",
+        "properties": {"user_id": {"type": "string", "default": "default_user"}},
+        "required": ["user_id"],
+    }
+
+    async def execute(self, user_id: str = "default_user", **kwargs: Any) -> ToolResult:
+        result = list_task_triggers(user_id or "default_user")
+        return self.success_response(result.model_dump(mode="json"))
+
+
+class TaskTriggerGetTool(BaseTool):
+    name: str = "task_trigger_get"
+    description: str = "Get one task trigger by user and trigger id."
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "user_id": {"type": "string", "default": "default_user"},
+            "trigger_id": {"type": "string"},
+        },
+        "required": ["user_id", "trigger_id"],
+    }
+
+    async def execute(self, user_id: str, trigger_id: str, **kwargs: Any) -> ToolResult:
+        result = get_task_trigger(trigger_id, user_id or "default_user")
+        return self.success_response(result.model_dump(mode="json"))
+
+
+class TaskTriggerControlTool(BaseTool):
+    name: str = "task_trigger_control"
+    description: str = "Pause, resume, or disable a task trigger."
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "user_id": {"type": "string", "default": "default_user"},
+            "trigger_id": {"type": "string"},
+            "action": {"type": "string", "enum": ["pause", "resume", "disable"]},
+        },
+        "required": ["user_id", "trigger_id", "action"],
+    }
+
+    async def execute(
+        self, user_id: str, trigger_id: str, action: str, **kwargs: Any
+    ) -> ToolResult:
+        if action == "pause":
+            result = pause_task_trigger(trigger_id, user_id or "default_user")
+        elif action == "resume":
+            result = resume_task_trigger(trigger_id, user_id or "default_user")
+        elif action == "disable":
+            result = disable_task_trigger(trigger_id, user_id or "default_user")
+        else:
+            return self.fail_response(f"unsupported trigger action: {action}")
+        return self.success_response(result.model_dump(mode="json"))
+
+
+class TaskTriggerRunDueTool(BaseTool):
+    name: str = "task_trigger_run_due"
+    description: str = "Run active due task triggers through personal-space execution."
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "user_id": {"type": "string"},
+            "now": {"type": "string"},
+            "limit": {"type": "integer", "default": 50},
+        },
+    }
+
+    async def execute(
+        self,
+        user_id: str = "",
+        now: str = "",
+        limit: int = 50,
+        **kwargs: Any,
+    ) -> ToolResult:
+        result = await run_due_task_triggers(
+            {"user_id": user_id or None, "now": now or None, "limit": limit}
+        )
+        return self.success_response(result.model_dump(mode="json"))
+
+
+class TaskTriggerFireTool(BaseTool):
+    name: str = "task_trigger_fire"
+    description: str = "Manually fire one active task trigger through personal-space execution."
+    parameters: dict = {
+        "type": "object",
+        "properties": {
+            "user_id": {"type": "string", "default": "default_user"},
+            "trigger_id": {"type": "string"},
+        },
+        "required": ["user_id", "trigger_id"],
+    }
+
+    async def execute(self, user_id: str, trigger_id: str, **kwargs: Any) -> ToolResult:
+        result = await fire_task_trigger(trigger_id, user_id or "default_user")
+        return self.success_response(result.model_dump(mode="json"))
+
+
 __all__ = [
     "NaturalLanguageInteractionRouteTool",
     "SkillFactoryCreateTool",
@@ -435,4 +584,10 @@ __all__ = [
     "SecondLevelSkillAutoComposeCreateTool",
     "SecondLevelSkillExecuteTool",
     "PersonalSpaceSecondLevelSkillExecuteTool",
+    "TaskTriggerControlTool",
+    "TaskTriggerCreateTool",
+    "TaskTriggerFireTool",
+    "TaskTriggerGetTool",
+    "TaskTriggerListTool",
+    "TaskTriggerRunDueTool",
 ]

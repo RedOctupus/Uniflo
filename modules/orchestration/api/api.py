@@ -15,6 +15,7 @@ from modules.audit_trace.store import workflow_store
 from modules.audit_trace.store.run_store import RunStore
 from modules.personal_space import public_api as personal_space_api
 from modules.skill_lifecycle import public_api as skill_lifecycle_api
+from modules.task_triggers import public_api as task_triggers_api
 from modules.skill_lifecycle.skill_registry import skill_factory, skill_library
 from modules.orchestration.api.asset_models import (
     AssetResponse,
@@ -71,6 +72,7 @@ from shared.schemas.assets import (
 from shared.schemas.background_jobs import BackgroundJob
 from shared.schemas.market import MarketItem
 from shared.schemas.personal_space import PersonalAssetFailure
+from shared.schemas.task_triggers import TaskTriggerFailure
 from shared.schemas.run import CheckpointRecoveryRequest, PlanActionRequest, RunState
 from shared.schemas.natural_language_routing import (
     NaturalLanguageRouteFailure,
@@ -540,6 +542,13 @@ def _personal_response(result):
     return result.model_dump(mode="json")
 
 
+def _task_trigger_response(result):
+    if isinstance(result, TaskTriggerFailure):
+        status_code = 404 if result.stage.value == "trigger_not_found" else 400
+        raise HTTPException(status_code=status_code, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+
 def _auto_composition_response(result):
     if isinstance(result, SecondLevelAutoCompositionFailure):
         raise HTTPException(status_code=400, detail=result.model_dump(mode="json"))
@@ -619,6 +628,51 @@ async def execute_personal_second_level_skill(
     request: ExecutePersonalSecondLevelSkillRequest,
 ):
     return _personal_response(await personal_space_api.execute_second_level_skill_asset(request))
+
+
+@app.post("/task-triggers")
+async def create_task_trigger(request: dict):
+    return _task_trigger_response(task_triggers_api.create_task_trigger(request))
+
+
+@app.get("/task-triggers/{user_id}")
+async def list_task_triggers(user_id: str):
+    return _task_trigger_response(task_triggers_api.list_task_triggers(user_id))
+
+
+@app.get("/task-triggers/{user_id}/{trigger_id}")
+async def get_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.get_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/pause")
+async def pause_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.pause_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/resume")
+async def resume_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.resume_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/disable")
+async def disable_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.disable_task_trigger(trigger_id, user_id))
+
+
+@app.delete("/task-triggers/{user_id}/{trigger_id}")
+async def delete_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.delete_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/run-due")
+async def run_due_task_triggers(request: dict | None = None):
+    return _task_trigger_response(await task_triggers_api.run_due_task_triggers(request or {}))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/fire")
+async def fire_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(await task_triggers_api.fire_task_trigger(trigger_id, user_id))
 
 
 @app.post("/assets/workflow", response_model=AssetResponse)

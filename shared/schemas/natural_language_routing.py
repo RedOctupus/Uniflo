@@ -98,6 +98,7 @@ class NaturalLanguagePendingStateType(str, Enum):
     CLARIFICATION = "clarification"
     POST_EXECUTION_REVIEW = "post_execution_review"
     ADJUSTMENT_REQUEST = "adjustment_request"
+    TRIGGER_CONFIRMATION = "trigger_confirmation"
 
 
 class CapabilitySummary(BaseModel):

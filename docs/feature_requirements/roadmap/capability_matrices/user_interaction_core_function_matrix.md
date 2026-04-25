@@ -46,7 +46,7 @@
 | P2-6B | LLM/检索辅助分类 + 参数补全、确认、执行体验 | `P2-Core Interaction` | 用户通过自然语言/少量确认动作完成分类、候选确认、补参数、确认执行、修改或取消 | `已完成` | 执行后保存和不满意调整已由 P2-6C 补齐 |
 | P2-6C | 执行后保存 / 不满意后调整二级 skill | `P2-Core Interaction` | 执行后询问保存；用户不满意时可调整二级 skill 并重新验证 | `已完成` | 复杂版本管理、diff UI、自动学习不在本切片 |
 | P2-6D | 自然语言参数抽取 / Dialog Intent / 真实 Provider / 结果渲染收尾 | `P2-Core Interaction` | 用户不需要 `query:`，确认语不污染参数；候选和结果标注真实 provider、mock 风险和可读摘要 | `已完成` | Closeout 已确认正式 first-level renderer skill、完整 LLM dialog policy、Market/provider governance 后置且不阻塞 P2-7；memory、触发执行和 Market 不在本切片 |
-| P2-7 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时或按最小条件触发执行 | `未开始` | 缺 trigger contract、运行历史、启停删除控制 |
+| P2-7 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时触发执行 | `已完成` | 已提供 trigger contract、运行结果记录、启停删除控制、API/runtime tool 和最小 chat 确认接入；复杂条件引擎和推荐后置 |
 | P3 | Memory Baseline / Routing | `P3-Intelligence` | 对话内摘要、全局跨对话历史、记忆抽取/检索/注入和路由 | `未开始` | 依赖 P2 本地对象稳定，不作为 P2-6A 检索前置 |
 | P3 | Recommendation / Learning | `P3-Intelligence` | 推荐、反馈、排序调整、质量趋势 | `未开始` | 缺评估、治理和用户可控边界 |
 | P4 | Identity / Market | `P4-Distribution` | 登录、权限、发布、安装、治理、远程分发 | `未开始` | 没有 identity/permission 前不进入 Market 主线 |
@@ -62,6 +62,6 @@
 7. `P2-6B` 已补 LLM/检索辅助分类、参数确认执行和 first-level acquisition 接线。
 8. `P2-6C` 已补执行后保存/调整闭环。
 9. `P2-6D` 已补自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示和结果渲染收尾。
-10. `P2-7` 再做二级 skill 触发执行，让已保存对象可以按时间或条件运行。
-8. `P3` 才进入 memory、recommendation、learning 和更广恢复。
-9. `P4` 最后进入 identity 和 Market。
+10. `P2-7` 已完成二级 skill 触发执行，让已保存对象可以按最小时间触发运行。
+11. `P3` 才进入 memory、recommendation、learning 和更广恢复。
+12. `P4` 最后进入 identity 和 Market。

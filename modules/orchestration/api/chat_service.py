@@ -19,7 +19,18 @@ from modules.skill_lifecycle.public_api import (
     execute_second_level_skill,
     route_natural_language_interaction,
 )
-from modules.personal_space.public_api import save_second_level_skill_asset
+from modules.personal_space.public_api import (
+    list_second_level_skill_assets,
+    save_second_level_skill_asset,
+)
+from modules.task_triggers.public_api import (
+    create_task_trigger,
+    disable_task_trigger,
+    list_task_triggers,
+    pause_task_trigger,
+    resume_task_trigger,
+)
+from shared.schemas.personal_space import PersonalAssetStatus
 from shared.schemas.natural_language_routing import (
     CandidatePresentationSummary,
     DialogIntentDecision,
@@ -38,6 +49,7 @@ from shared.schemas.skill_acquisition import (
     SkillAcquisitionRemoteConfirmation,
     SkillAcquisitionStatus,
 )
+from shared.schemas.task_triggers import TaskTriggerFailure, TaskTriggerStatus
 
 
 def _utc_now() -> str:
@@ -474,6 +486,17 @@ class ChatAgentRuntime:
                 run_id=run_id,
                 pending=pending,
             )
+        trigger_result = await self._maybe_start_trigger_interaction(
+            prompt, session_id, run_id
+        )
+        if trigger_result is not None:
+            self._store.append_chat_message(
+                session_id,
+                role="user",
+                content=prompt,
+                status="completed",
+            )
+            return trigger_result
         route_result = await route_natural_language_interaction(
             {
                 "user_input": prompt,
@@ -780,6 +803,11 @@ class ChatAgentRuntime:
                 prompt, session_id, run_id, pending, dialog_intent=intent
             )
 
+        if state_type == NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION.value:
+            return await self._handle_trigger_confirmation(
+                prompt, session_id, run_id, pending
+            )
+
         self._clear_pending_state(session_id)
         content = "当前待处理状态无法继续，我已清除状态。请重新描述需求。"
         self._record_assistant_message(
@@ -791,6 +819,318 @@ class ChatAgentRuntime:
         )
         return self._chat_return(
             content, "failed", session_id, run_id, {"pending_state": state_type}
+        )
+
+    async def _maybe_start_trigger_interaction(
+        self, prompt: str, session_id: str, run_id: str
+    ) -> Optional[dict[str, Any]]:
+        normalized = (prompt or "").strip().lower()
+        if not self._looks_like_trigger_request(normalized):
+            return None
+        action = self._trigger_action(normalized)
+        user_id = "default_user"
+        if action in {"pause", "resume", "disable"}:
+            triggers = self._dump_model(list_task_triggers(user_id)).get("items") or []
+            candidates = [
+                item
+                for item in triggers
+                if item.get("status")
+                in {TaskTriggerStatus.ACTIVE.value, TaskTriggerStatus.PAUSED.value}
+            ]
+            target = self._match_trigger_from_prompt(prompt, candidates)
+            if target is None:
+                return self._trigger_waiting_return(
+                    session_id,
+                    run_id,
+                    "我需要确认要管理哪一个定时任务。请提供 trigger_id，或先查看你的定时任务列表。",
+                    {"pending_state": "trigger_clarification", "triggers": candidates[:5]},
+                )
+            pending = NaturalLanguagePendingState(
+                state_type=NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION,
+                original_user_input=prompt,
+                metadata={"trigger_action": action, "trigger": target},
+            )
+            self._save_pending_state(session_id, pending)
+            content = f"确认要{self._trigger_action_label(action)}定时任务 {target.get('trigger_id')} 吗？确认后才会修改。"
+            return self._trigger_waiting_return(
+                session_id,
+                run_id,
+                content,
+                {
+                    "pending_state": "trigger_confirmation",
+                    "trigger_action": action,
+                    "trigger": target,
+                },
+            )
+
+        proposal = self._build_trigger_create_proposal(prompt, user_id)
+        if proposal.get("missing"):
+            return self._trigger_waiting_return(
+                session_id,
+                run_id,
+                "创建定时任务还缺少信息：" + "、".join(proposal["missing"]) + "。请补充后我再确认。",
+                {"pending_state": "trigger_clarification", "missing": proposal["missing"]},
+            )
+        pending = NaturalLanguagePendingState(
+            state_type=NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION,
+            original_user_input=prompt,
+            metadata={"trigger_action": "create", "proposal": proposal["request"]},
+        )
+        self._save_pending_state(session_id, pending)
+        request = proposal["request"]
+        content = (
+            f"我会为个人空间能力 {request['asset_id']} 创建 {request['trigger_type']} 定时任务，"
+            f"输入为 {json.dumps(request.get('input_values') or {}, ensure_ascii=False)}。请确认后创建。"
+        )
+        return self._trigger_waiting_return(
+            session_id,
+            run_id,
+            content,
+            {
+                "pending_state": "trigger_confirmation",
+                "trigger_action": "create",
+                "proposed_trigger": request,
+            },
+        )
+
+    async def _handle_trigger_confirmation(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+    ) -> dict[str, Any]:
+        normalized = (prompt or "").strip().lower()
+        if self._is_rejection(normalized):
+            self._clear_pending_state(session_id)
+            return self._chat_return(
+                "已取消定时任务操作。",
+                "success",
+                session_id,
+                run_id,
+                {"pending_state": "trigger_confirmation_cancelled"},
+            )
+        if not self._is_confirmation(normalized):
+            return self._trigger_waiting_return(
+                session_id,
+                run_id,
+                "请明确回复“确认”继续，或回复“取消”。",
+                {"pending_state": "trigger_confirmation"},
+            )
+
+        metadata = pending.get("metadata") or {}
+        action = metadata.get("trigger_action")
+        if action == "create":
+            result = create_task_trigger(metadata.get("proposal") or {})
+        else:
+            trigger = metadata.get("trigger") or {}
+            trigger_id = trigger.get("trigger_id", "")
+            user_id = trigger.get("user_id", "default_user")
+            if action == "pause":
+                result = pause_task_trigger(trigger_id, user_id)
+            elif action == "resume":
+                result = resume_task_trigger(trigger_id, user_id)
+            elif action == "disable":
+                result = disable_task_trigger(trigger_id, user_id)
+            else:
+                result = TaskTriggerFailure(
+                    stage="contract_validation_failed",
+                    error_code="UNKNOWN_TRIGGER_ACTION",
+                    message="Unknown trigger action.",
+                    details={"action": action},
+                    recoverable=True,
+                )
+        payload = self._dump_model(result)
+        if payload.get("status") == "failed":
+            return self._chat_return(
+                "定时任务操作失败：" + payload.get("message", ""),
+                "failed",
+                session_id,
+                run_id,
+                {"trigger_failure": payload},
+            )
+        self._clear_pending_state(session_id)
+        content = "定时任务已创建。" if action == "create" else "定时任务已更新。"
+        return self._chat_return(
+            content,
+            "success",
+            session_id,
+            run_id,
+            {"trigger_result": payload, "trigger_action": action},
+        )
+
+    def _build_trigger_create_proposal(self, prompt: str, user_id: str) -> dict[str, Any]:
+        assets = self._dump_model(list_second_level_skill_assets(user_id)).get("items") or []
+        active_assets = [
+            item
+            for item in assets
+            if item.get("status") == PersonalAssetStatus.ACTIVE.value
+        ]
+        asset = self._match_asset_from_prompt(prompt, active_assets)
+        schedule = self._parse_trigger_schedule(prompt)
+        missing: list[str] = []
+        if asset is None:
+            missing.append("要运行的个人空间能力")
+        if schedule is None:
+            missing.append("时间或频率")
+        if missing:
+            return {"missing": missing}
+        assert asset is not None and schedule is not None
+        return {
+            "request": {
+                "user_id": user_id,
+                "asset_id": asset["asset_id"],
+                "trigger_type": schedule["trigger_type"],
+                "schedule": schedule["schedule"],
+                "timezone": "Asia/Shanghai",
+                "input_values": self._trigger_input_values(prompt, asset),
+            }
+        }
+
+    def _parse_trigger_schedule(self, prompt: str) -> Optional[dict[str, Any]]:
+        normalized = (prompt or "").lower()
+        hour = self._extract_hour(normalized) or 8
+        if "每天" in normalized or "daily" in normalized:
+            return {"trigger_type": "daily", "schedule": {"time_of_day": f"{hour:02d}:00"}}
+        if "每周" in normalized or "weekly" in normalized:
+            weekday = 0
+            for label, value in {
+                "周一": 0,
+                "星期一": 0,
+                "monday": 0,
+                "周二": 1,
+                "星期二": 1,
+                "周三": 2,
+                "星期三": 2,
+                "周四": 3,
+                "星期四": 3,
+                "周五": 4,
+                "星期五": 4,
+                "周六": 5,
+                "星期六": 5,
+                "周日": 6,
+                "周天": 6,
+                "星期日": 6,
+                "sunday": 6,
+            }.items():
+                if label in normalized:
+                    weekday = value
+                    break
+            return {
+                "trigger_type": "weekly",
+                "schedule": {"weekday": weekday, "time_of_day": f"{hour:02d}:00"},
+            }
+        if "明天" in normalized or "tomorrow" in normalized:
+            shanghai_tz = dt.timezone(dt.timedelta(hours=8))
+            target = (dt.datetime.now(dt.timezone.utc).astimezone(shanghai_tz) + dt.timedelta(days=1)).replace(
+                hour=hour, minute=0, second=0, microsecond=0
+            )
+            return {
+                "trigger_type": "one_shot",
+                "schedule": {"run_at": target.astimezone(dt.timezone.utc).isoformat()},
+            }
+        match = re.search(r"(20\d{2}-\d{2}-\d{2})[ t](\d{1,2}:\d{2})", normalized)
+        if match:
+            return {
+                "trigger_type": "one_shot",
+                "schedule": {"run_at": f"{match.group(1)}T{match.group(2)}:00+08:00"},
+            }
+        return None
+
+    @staticmethod
+    def _extract_hour(text: str) -> Optional[int]:
+        match = re.search(r"(\d{1,2})\s*(?:点|:00|am|pm)", text)
+        if not match:
+            return None
+        hour = int(match.group(1))
+        if ("下午" in text or "pm" in text) and hour < 12:
+            hour += 12
+        return hour if 0 <= hour <= 23 else None
+
+    @staticmethod
+    def _trigger_input_values(prompt: str, asset: dict[str, Any]) -> dict[str, Any]:
+        if "天气" in prompt:
+            return {"query": "上海天气" if "上海" in prompt or "shanghai" in prompt.lower() else "天气"}
+        return {"query": prompt.strip() or asset.get("display_name", "")}
+
+    @staticmethod
+    def _looks_like_trigger_request(text: str) -> bool:
+        if any(term in text for term in ["暂停", "继续", "恢复", "pause", "resume"]):
+            return any(term in text for term in ["定时", "任务", "trigger", "schedule"])
+        has_schedule = any(
+            term in text
+            for term in ["每天", "每周", "定时", "schedule", "trigger", "daily", "weekly"]
+        )
+        has_one_shot = any(term in text for term in ["明天", "tomorrow"]) and any(
+            term in text for term in ["运行", "执行", "run"]
+        )
+        has_action = any(term in text for term in ["运行", "执行", "run"])
+        return (has_schedule and has_action) or has_one_shot
+
+    @staticmethod
+    def _trigger_action(text: str) -> str:
+        if any(term in text for term in ["暂停", "pause"]):
+            return "pause"
+        if any(term in text for term in ["继续", "恢复", "resume"]):
+            return "resume"
+        if any(term in text for term in ["停用", "禁用", "disable"]):
+            return "disable"
+        return "create"
+
+    @staticmethod
+    def _trigger_action_label(action: str) -> str:
+        return {"pause": "暂停", "resume": "继续", "disable": "停用"}.get(action, action)
+
+    @staticmethod
+    def _match_asset_from_prompt(prompt: str, assets: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        if len(assets) == 1:
+            return assets[0]
+        lowered = prompt.lower()
+        matches = []
+        for asset in assets:
+            haystack = " ".join(
+                [
+                    str(asset.get("asset_id", "")),
+                    str(asset.get("display_name", "")),
+                    str(asset.get("description", "")),
+                    " ".join(asset.get("tags") or []),
+                ]
+            ).lower()
+            if str(asset.get("asset_id", "")).lower() in lowered:
+                matches.append(asset)
+            elif "天气" in lowered and "天气" in haystack:
+                matches.append(asset)
+        return matches[0] if len(matches) == 1 else None
+
+    @staticmethod
+    def _match_trigger_from_prompt(prompt: str, triggers: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        if len(triggers) == 1:
+            return triggers[0]
+        lowered = prompt.lower()
+        matches = [item for item in triggers if str(item.get("trigger_id", "")).lower() in lowered]
+        return matches[0] if len(matches) == 1 else None
+
+    def _trigger_waiting_return(
+        self,
+        session_id: str,
+        run_id: str,
+        content: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-7-trigger",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            metadata,
+            requires_input=True,
         )
 
     async def _collect_or_confirm_parameters(

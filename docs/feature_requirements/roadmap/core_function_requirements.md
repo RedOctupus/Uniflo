@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，以及 P2-6D 自然语言真实可用性收尾。P2-6D closeout 已将 renderer 产品化、完整 dialog policy、Market/provider governance 后置且判定不阻塞 P2-7；后续优先做触发执行。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，以及 P2-7 已保存二级 skill 最小定时触发执行闭环。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -60,7 +60,8 @@ P1 不包含：
 | Skill Supply | `P2` 已完成基础 | 一级 skill creation / acquisition / remote verification 已形成可复用供给链。 |
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
-| Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备。P2-6D closeout 剩余风险已落入 follow-up，触发执行是下一阶段核心能力。 |
+| Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备。P2-7 已补最小触发执行入口。 |
+| Triggering | `P2` 已完成最小定时触发执行 | 已保存 personal-space 二级 skill 可创建 one-shot/daily/weekly trigger，并通过 deterministic tick/manual fire 复用 personal-space/P2-3 执行路径。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
 
@@ -158,14 +159,23 @@ P1 不包含：
 - 不做自动学习权重调整。
 - 不做 memory 写回；`P3` 再处理历史沉淀。
 
-### 5. `P2-7` 二级 Skill 触发执行
+### 5. `P2-7` 二级 Skill 触发执行 - 已完成
 
-目标：让已保存的二级 skill 能被定时或特定条件触发执行。该能力服务于已有二级 skill 的自动运行，不是用户即时自然语言任务主链路的前置。
+目标：让已保存的二级 skill 能被定时触发执行。该能力服务于已有二级 skill 的自动运行，不是用户即时自然语言任务主链路的前置。
+
+`020` 已完成：
+
+- 为个人空间中的二级 skill 创建最小触发任务。
+- 支持 one-shot、daily、weekly 定时触发。
+- 支持 active、paused、disabled、delete 生命周期控制。
+- 触发后进入 personal-space/P2-3 execution path。
+- 记录最小运行结果、失败原因、run id 和 artifact refs。
+- 提供 API、runtime tool 和最小 chat 确认接入。
 
 必须包含：
 
 - 为个人空间中的二级 skill 创建最小触发任务。
-- 支持定时触发和最小条件触发。
+- 支持定时触发；条件触发仅保留 schema 边界，复杂条件引擎后置。
 - 支持启用、暂停、删除触发任务。
 - 触发后进入现有二级 skill execution path。
 - 记录最小运行历史、失败原因和关联 run / artifact。
@@ -282,8 +292,8 @@ P1 不包含：
 | Second-level Skill Minimum Assembly | `modules/skill_lifecycle` second-level service | 组装与执行交互面 | second-level assembly contracts | assembly/execution tests | `P2-3-complete` |
 | Personal Space Minimum | `modules/personal_space` save/list/detail/update/disable/delete/execute | 个人空间与最小保存复用面 | personal-space contracts | asset lifecycle tests | `P2-4-complete` |
 | Second-level Automatic Composition And Save | `modules/skill_lifecycle` 自动编排创建、验证、保存 service | 自动创建/保存交互面 | auto-composition + save contracts | auto-compose + save tests | `P2-5-complete` |
-| Natural-language Main Interaction Routing | chat/API/CLI routing + second-level retrieval + P2-5 fallback | 需求判断、候选确认 gate、参数追问、执行、执行后保存/调整已完成；触发执行后续 | main interaction / retrieval / confirmation / post-execution contracts | real natural-language mainline e2e | `P2-6A/B/C-complete; P2-7-next` |
-| Second-level Trigger Execution | trigger service / run bridge | 触发任务管理与历史 | trigger contracts | trigger execution e2e | `P2-7` |
+| Natural-language Main Interaction Routing | chat/API/CLI routing + second-level retrieval + P2-5 fallback + trigger confirmation | 需求判断、候选确认 gate、参数追问、执行、执行后保存/调整与最小触发创建/控制已完成 | main interaction / retrieval / confirmation / post-execution / trigger contracts | real natural-language mainline e2e | `P2-6A/B/C/D/P2-7-complete` |
+| Second-level Trigger Execution | `modules/task_triggers` + personal-space execution bridge | 触发任务管理、deterministic tick、manual fire、结果和失败记录 | trigger contracts | trigger execution e2e | `P2-7-complete` |
 | Memory Baseline / Routing | memory extraction/store/retrieval/injection | memory 管理与解释 | memory contracts | memory retrieval/injection tests | `P3-1/2` |
 | Recommendation / Learning | recommendation/feedback/quality services | 推荐与反馈交互 | feedback/recommendation contracts | recommendation/learning eval | `P3-3/4` |
 | Identity / Market | auth / market services | login / market UI | identity / market contracts | market governance tests | `P4` |
@@ -294,7 +304,7 @@ P1 不包含：
 
 - 不应再把未完成的 skill 平台化目标误算成 `P1` 未完成。
 - Market 已后置到 `P4`，因为它依赖用户登录、身份、权限和发布治理。
-- `P2` 后续应优先补 Uniflo 二级 skill 触发执行；自然语言主交互的参数补全、确认后执行、执行后保存/调整已完成最小闭环。
+- `P2` 已补 Uniflo 二级 skill 最小触发执行；自然语言主交互的参数补全、确认后执行、执行后保存/调整和触发任务确认均已完成最小闭环。
 - `P3` 才进入 memory、recommendation、learning 和更广恢复策略。
 - 本地二级 skill 检索应先基于 skill 自身 metadata，不应把 memory 作为前置依赖；Market 检索在 P4 前跳过。
 

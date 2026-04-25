@@ -21,9 +21,17 @@ from shared.schemas.natural_language_routing import (
 from shared.schemas.personal_space import (
     PersonalAssetFailure,
     PersonalAssetFailureStage,
+    PersonalAssetListResult,
     PersonalAssetResult,
     PersonalAssetStatus,
     PersonalSpaceSecondLevelSkillAsset,
+)
+from shared.schemas.task_triggers import (
+    TaskTrigger,
+    TaskTriggerListResult,
+    TaskTriggerResult,
+    TaskTriggerStatus,
+    TaskTriggerType,
 )
 from shared.schemas.runtime_messages import AgentState
 from shared.schemas.second_level_auto_composition import (
@@ -1025,3 +1033,123 @@ def test_clarification_continuation_reroutes_with_pending_context(tmp_path, monk
     assert first["status"] == "waiting_input"
     assert second["status"] == "waiting_input"
     assert requests[1]["pending_state_summary"]["state_type"] == "clarification"
+
+
+def test_chat_trigger_creation_requires_confirmation(tmp_path, monkeypatch):
+    create_calls = []
+    asset = _asset("psa_weather")
+
+    def fake_create(request):
+        create_calls.append(request)
+        return TaskTriggerResult(
+            trigger=TaskTrigger(
+                trigger_id="trg_weather",
+                user_id="default_user",
+                asset_id=request["asset_id"],
+                trigger_type=TaskTriggerType(request["trigger_type"]),
+                schedule=request["schedule"],
+                timezone=request["timezone"],
+                input_values=request["input_values"],
+            )
+        )
+
+    monkeypatch.setattr(
+        chat_module,
+        "list_second_level_skill_assets",
+        lambda user_id: PersonalAssetListResult(items=[asset]),
+    )
+    monkeypatch.setattr(chat_module, "create_task_trigger", fake_create)
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("每天早上 8 点帮我运行这个上海天气能力"))
+    assert first["status"] == "waiting_input"
+    assert first["metadata"]["pending_state"] == "trigger_confirmation"
+    assert create_calls == []
+
+    confirmed = asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+    assert confirmed["status"] == "success"
+    assert confirmed["metadata"]["trigger_result"]["trigger"]["trigger_id"] == "trg_weather"
+    assert create_calls[0]["trigger_type"] == "daily"
+    assert create_calls[0]["schedule"]["time_of_day"] == "08:00"
+    assert create_calls[0]["input_values"]["query"] == "上海天气"
+    assert runtime._pending_state(first["session_id"]) == {}
+
+
+def test_chat_trigger_creation_asks_when_asset_ambiguous(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        chat_module,
+        "list_second_level_skill_assets",
+        lambda user_id: PersonalAssetListResult(items=[_asset("psa_a"), _asset("psa_b")]),
+    )
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(runtime.run("明天早上 8 点执行这个能力"))
+
+    assert result["status"] == "waiting_input"
+    assert result["metadata"]["pending_state"] == "trigger_clarification"
+    assert "要运行的个人空间能力" in result["metadata"]["missing"]
+
+
+def test_chat_trigger_pause_resume_requires_confirmation(tmp_path, monkeypatch):
+    calls = []
+    trigger = TaskTrigger(
+        trigger_id="trg_weather",
+        user_id="default_user",
+        asset_id="psa_weather",
+        trigger_type=TaskTriggerType.DAILY,
+        schedule={"time_of_day": "08:00"},
+        status=TaskTriggerStatus.ACTIVE,
+    )
+
+    monkeypatch.setattr(
+        chat_module,
+        "list_task_triggers",
+        lambda user_id: TaskTriggerListResult(items=[trigger]),
+    )
+    monkeypatch.setattr(
+        chat_module,
+        "pause_task_trigger",
+        lambda trigger_id, user_id: calls.append(("pause", trigger_id, user_id))
+        or TaskTriggerResult(trigger=trigger.model_copy(update={"status": TaskTriggerStatus.PAUSED})),
+    )
+    runtime = _runtime(tmp_path)
+
+    first = asyncio.run(runtime.run("暂停这个定时任务"))
+    assert first["metadata"]["pending_state"] == "trigger_confirmation"
+    assert calls == []
+
+    confirmed = asyncio.run(runtime.run("确认", session_id=first["session_id"]))
+    assert confirmed["status"] == "success"
+    assert calls == [("pause", "trg_weather", "default_user")]
+
+
+def test_stream_trigger_confirmation_does_not_bypass_confirmation(tmp_path, monkeypatch):
+    create_calls = []
+    monkeypatch.setattr(
+        chat_module,
+        "list_second_level_skill_assets",
+        lambda user_id: PersonalAssetListResult(items=[_asset("psa_weather")]),
+    )
+    monkeypatch.setattr(
+        chat_module,
+        "create_task_trigger",
+        lambda request: create_calls.append(request)
+        or TaskTriggerResult(
+            trigger=TaskTrigger(
+                trigger_id="trg_weather",
+                user_id="default_user",
+                asset_id=request["asset_id"],
+                trigger_type=TaskTriggerType(request["trigger_type"]),
+                schedule=request["schedule"],
+            )
+        ),
+    )
+    runtime = _runtime(tmp_path)
+
+    events = _collect_stream_events(
+        asyncio.run(runtime.stream("每天早上 8 点帮我运行这个上海天气能力"))
+    )
+
+    assert events[-1]["type"] == "requires_input"
+    assert events[-1]["metadata"]["pending_state"] == "trigger_confirmation"
+    assert create_calls == []

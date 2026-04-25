@@ -32,6 +32,12 @@ __all__ = [
     "XhsMediaCrawlerTool",
     "LarkCliTool",
     "NaturalLanguageInteractionRouteTool",
+    "TaskTriggerControlTool",
+    "TaskTriggerCreateTool",
+    "TaskTriggerFireTool",
+    "TaskTriggerGetTool",
+    "TaskTriggerListTool",
+    "TaskTriggerRunDueTool",
 ]
 
 
@@ -130,6 +136,42 @@ def __getattr__(name: str):
         )
 
         return SecondLevelSkillAutoComposeCreateTool
+    if name == "TaskTriggerControlTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            TaskTriggerControlTool,
+        )
+
+        return TaskTriggerControlTool
+    if name == "TaskTriggerCreateTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            TaskTriggerCreateTool,
+        )
+
+        return TaskTriggerCreateTool
+    if name == "TaskTriggerFireTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            TaskTriggerFireTool,
+        )
+
+        return TaskTriggerFireTool
+    if name == "TaskTriggerGetTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            TaskTriggerGetTool,
+        )
+
+        return TaskTriggerGetTool
+    if name == "TaskTriggerListTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            TaskTriggerListTool,
+        )
+
+        return TaskTriggerListTool
+    if name == "TaskTriggerRunDueTool":
+        from modules.orchestration.runtime.tools.skill_registry import (
+            TaskTriggerRunDueTool,
+        )
+
+        return TaskTriggerRunDueTool
     if name == "SkillHubSearchTool":
         from modules.orchestration.runtime.tools.skillhub import SkillHubSearchTool
 
