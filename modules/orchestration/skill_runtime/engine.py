@@ -22,6 +22,11 @@ def substitute_inputs(obj: Any, inputs: Dict[str, Any]) -> Any:
     if not inputs:
         return obj
     if isinstance(obj, str):
+        exact = re.fullmatch(r"\{\{([A-Za-z0-9_]+)\}\}", obj.strip())
+        if exact:
+            key = exact.group(1)
+            if key in inputs:
+                return inputs[key]
         out = obj
         for key, value in inputs.items():
             out = out.replace("{{" + key + "}}", str(value))

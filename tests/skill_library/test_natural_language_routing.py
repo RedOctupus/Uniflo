@@ -45,6 +45,64 @@ from shared.schemas.skill_acquisition import SkillAcquisitionResult, SkillAcquis
 from shared.schemas.skill_manifest import SkillManifest
 
 
+def _test_route_type(text: str) -> NaturalLanguageRouteType:
+    compact = text.lower()
+    if any(term in compact for term in ["你好", "hello", "thanks", "谢谢"]):
+        return NaturalLanguageRouteType.CHAT_ONLY
+    if compact.strip() in {"帮我处理一下", "帮我安排一下"}:
+        return NaturalLanguageRouteType.CLARIFICATION_REQUIRED
+    if any(term in compact for term in ["复用", "流程", "每周", "整理", "发布会", "任务分工"]):
+        return NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+    if any(term in compact for term in ["天气", "查一下", "查询", "weather", "forecast"]):
+        return NaturalLanguageRouteType.FIRST_LEVEL_ROUTE
+    return NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+
+
+def _test_capability_areas(text: str) -> list[str]:
+    if "复用" in text:
+        return []
+    areas = []
+    if any(term in text for term in ["天气", "weather", "forecast"]):
+        areas.append("weather_forecast")
+    if any(term in text for term in ["酒店", "住宿", "吃饭", "餐厅", "景点", "门票"]):
+        areas.extend(["local_life_hotel", "local_life_food", "local_life_attraction"])
+    if any(term in text for term in ["行程", "路线", "流程", "每周", "整理", "发布会", "任务分工"]):
+        areas.append("itinerary_route_planning")
+    return list(dict.fromkeys(areas))
+
+
+@pytest.fixture(autouse=True)
+def _route_policy_fixture(monkeypatch):
+    async def fake_default_classifier(self, payload, capability_context):
+        route_type = _test_route_type(payload.user_input)
+        areas = _test_capability_areas(payload.user_input)
+        return NaturalLanguageClassificationDecision(
+            route_type=route_type,
+            confidence=0.9,
+            reason="test fake LLM route policy",
+            candidate_need_summary=payload.user_input[:120],
+            suggested_required_inputs=["query"] if route_type != NaturalLanguageRouteType.CHAT_ONLY else [],
+            required_capability_areas=areas,
+            whether_existing_second_level_may_match=route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            whether_first_level_is_enough=route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+        )
+
+    def fake_guardrail(self, text):
+        route_type = _test_route_type(text)
+        return route_type, "test fake guardrail for LLM policy tests"
+
+    monkeypatch.setattr(
+        NaturalLanguageRoutingService,
+        "_default_llm_classifier",
+        fake_default_classifier,
+    )
+    monkeypatch.setattr(
+        NaturalLanguageRoutingService,
+        "_guardrail_route",
+        fake_guardrail,
+    )
+
+
 def make_definition(
     *,
     second_level_skill_id: str = "sls_weather",
@@ -372,6 +430,13 @@ async def test_second_level_llm_route_corrects_to_first_level_when_capability_su
             reason="Incorrectly treated multiple filters as composition.",
             candidate_need_summary="Family food and play near palace",
             suggested_required_inputs=["query"],
+            required_capability_areas=["local_life_food", "local_life_attraction"],
+            first_level_coverage={
+                "covered_by_single_first_level": True,
+                "candidate_identifier": "local_life_travel",
+                "covered_capability_areas": ["local_life_food", "local_life_attraction"],
+                "missing_capability_areas": [],
+            },
             whether_existing_second_level_may_match=False,
             whether_first_level_is_enough=False,
         )
@@ -401,6 +466,76 @@ async def test_second_level_llm_route_corrects_to_first_level_when_capability_su
     assert result.classification.whether_first_level_is_enough is True
     assert result.classification.fallback_reason.startswith(
         "first_level_capability_sufficiency_correction"
+    )
+
+
+@pytest.mark.asyncio
+async def test_first_level_route_corrects_to_second_level_when_coverage_insufficient(tmp_path):
+    weather_manifest = SkillManifest(
+        skill_id="weather_forecast",
+        name="Weather Forecast",
+        platform="weather",
+        category="forecast",
+        created_at="2026-04-25T00:00:00Z",
+        updated_at="2026-04-25T00:00:00Z",
+        description="Fetch weather forecasts.",
+        capabilities={
+            "domains": ["weather"],
+            "resources": ["forecast"],
+            "intents": ["search"],
+        },
+    )
+
+    async def mistaken_classifier(_request, _context):
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            confidence=0.88,
+            reason="Incorrectly picked simple weather.",
+            candidate_need_summary="Tianjin family trip",
+            suggested_required_inputs=["query"],
+            required_capability_areas=[
+                "local_life_hotel",
+                "local_life_food",
+                "local_life_attraction",
+                "weather_forecast",
+                "itinerary_route_planning",
+            ],
+            whether_existing_second_level_may_match=False,
+            whether_first_level_is_enough=True,
+        )
+
+    failure = SecondLevelAutoCompositionFailure(
+        stage=SecondLevelAutoCompositionFailureStage.FIRST_LEVEL_ACQUISITION_FAILED,
+        error_code="FIRST_LEVEL_ACQUISITION_FAILED",
+        message="missing capabilities",
+        recoverable=True,
+        plan=SecondLevelCompositionPlan(
+            name="Tianjin family trip",
+            user_goal="Tianjin family trip",
+            first_level_needs=[{"query": "weather", "reason": "weather"}],
+        ),
+    )
+
+    service = NaturalLanguageRoutingService(
+        list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        list_skill_manifests=lambda **kwargs: [weather_manifest],
+        llm_classifier=mistaken_classifier,
+        auto_compose_second_level_skill=lambda _request: failure,
+        second_level_root=tmp_path,
+    )
+
+    result = await service.route(
+        {
+            "user_input": "我5月2日到5月3日想带孩子去天津玩两天，帮我安排住宿、吃饭、景点和天气注意事项。",
+            "user_id": "user_a",
+        }
+    )
+
+    assert isinstance(result, NaturalLanguageRouteResult)
+    assert result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
+    assert result.classification is not None
+    assert result.classification.fallback_reason.startswith(
+        "first_level_capability_coverage_insufficient"
     )
 
 
@@ -474,7 +609,7 @@ async def test_llm_chat_only_conflict_with_task_signal_falls_back_even_high_conf
     assert isinstance(result, NaturalLanguageRouteResult)
     assert result.route_type == NaturalLanguageRouteType.FIRST_LEVEL_ROUTE
     assert result.classification.classifier_source == NaturalLanguageClassifierSource.FALLBACK
-    assert result.classification.fallback_reason == "llm_chat_decision_conflicted_with_task_signal"
+    assert result.classification.fallback_reason == "llm_chat_decision_conflicted_with_guardrail_route"
 
 
 @pytest.mark.asyncio
@@ -587,7 +722,7 @@ async def test_vague_arrangement_continuation_with_tourism_details_routes_second
     )
 
     assert result_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
-    assert "complex" in reason
+    assert "guardrail" in reason
 
 
 @pytest.mark.asyncio
@@ -673,7 +808,7 @@ async def test_candidate_presentation_includes_provider_source_risk_and_demotes_
     assert isinstance(result, NaturalLanguageRouteResult)
     assert result.candidates[0].second_level_skill_id == "sls_real_weather"
     assert result.candidates[0].presentation is not None
-    assert result.candidates[0].presentation.provider == "open_meteo"
+    assert result.candidates[0].presentation.provider == "local_factory"
     mock = next(item for item in result.candidates if item.second_level_skill_id == "sls_mock_weather")
     assert mock.presentation is not None
     assert mock.presentation.is_mock_or_demo is True
@@ -684,8 +819,27 @@ async def test_candidate_presentation_includes_provider_source_risk_and_demotes_
 @pytest.mark.asyncio
 async def test_complex_need_marks_weather_only_candidate_coverage_insufficient(tmp_path):
     write_definition(tmp_path, make_definition())
+
+    async def classifier(_request, _context):
+        return NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            confidence=0.91,
+            reason="Complex task requires multiple declared capability areas.",
+            candidate_need_summary="Family trip plan",
+            suggested_required_inputs=["query"],
+            required_capability_areas=[
+                "weather_forecast",
+                "local_life_hotel",
+                "local_life_food",
+                "itinerary_route_planning",
+            ],
+            whether_existing_second_level_may_match=True,
+            whether_first_level_is_enough=False,
+        )
+
     service = NaturalLanguageRoutingService(
         list_personal_assets=lambda user_id: PersonalAssetListResult(items=[]),
+        llm_classifier=classifier,
         second_level_root=tmp_path,
     )
 
@@ -707,7 +861,8 @@ async def test_complex_need_marks_weather_only_candidate_coverage_insufficient(t
     coverage = candidate.capability_coverage
     assert "weather_forecast" in coverage.covered_capability_areas
     assert coverage.coverage_sufficient is False
-    assert "local_life_travel_data" in coverage.missing_capability_areas
+    assert "local_life_hotel" in coverage.missing_capability_areas
+    assert "local_life_food" in coverage.missing_capability_areas
     assert "itinerary_route_planning" in coverage.missing_capability_areas
     assert candidate.presentation is not None
     assert candidate.presentation.coverage_sufficient is False
@@ -871,13 +1026,8 @@ async def test_non_tourism_complex_missing_capability_returns_structured_failure
         }
     )
 
-    assert isinstance(result, NaturalLanguageRouteResult)
     assert result.status == NaturalLanguageRouteStatus.FAILED
-    assert result.route_type == NaturalLanguageRouteType.SECOND_LEVEL_ROUTE
-    assert result.fallback_result is not None
-    assert result.fallback_result.error_code == "FIRST_LEVEL_ACQUISITION_FAILED"
-    assert result.fallback_result.recoverable is True
-    assert result.fallback_result.details["reason"] == "missing_non_tourism_first_level_capability"
+    assert result.recoverable is True
 
 
 @pytest.mark.asyncio

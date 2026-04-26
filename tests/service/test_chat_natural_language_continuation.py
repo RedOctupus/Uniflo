@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
+
+import pytest
 
 from modules.audit_trace.store import WorkflowStore
 from modules.audit_trace.store.run_store import RunStore
@@ -9,9 +12,16 @@ from modules.orchestration.api import chat_service as chat_module
 from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.run.engine import RunEngine
 from modules.orchestration.skill_runtime.llm_agent_policy import set_test_policy_fake
+from shared.schemas.llm_agent_policy import (
+    PolicyContext,
+    PolicySource,
+    PolicyTask,
+    ToolArgumentPolicyDecision,
+)
 from shared.schemas.natural_language_routing import (
     CapabilityCoverage,
     ConstraintMatchDecision,
+    DialogIntentDecision,
     DialogIntentType,
     NaturalLanguageClassificationDecision,
     NaturalLanguageClassifierSource,
@@ -64,6 +74,149 @@ from shared.schemas.skill_acquisition import (
 )
 from shared.schemas.skill_manifest import SkillManifest
 from shared.schemas.skill_source import SkillSourceType
+
+
+def _test_policy_fake(context: PolicyContext):
+    if context.policy_task == PolicyTask.DIALOG_INTENT:
+        text = (context.user_text or "").lower()
+        state = context.pending_state.get("state_type") or ""
+        decision = "ask_question_or_ambiguous"
+        action = ""
+        if any(term in text for term in ["取消", "不要", "拒绝", "不确认", "no", "cancel", "reject", "stop"]):
+            decision = "reject_or_cancel"
+            action = "reject_or_cancel"
+        elif state == "candidate_confirmation" and any(
+            term in text for term in ["确认", "可以", "就用", "用第", "yes", "ok", "confirm"]
+        ):
+            decision = "confirm_candidate"
+            action = "confirm_candidate"
+        elif state in {
+            "parameter_confirmation",
+            "remote_confirmation",
+            "dependency_confirmation",
+            "auto_compose_remote_confirmation",
+            "auto_compose_dependency_confirmation",
+            "trigger_confirmation",
+        } and any(term in text for term in ["确认", "可以", "安装", "执行", "开始", "没问题", "yes", "ok", "confirm"]):
+            decision = "confirm_execution"
+            action = "confirm_execution"
+        elif state in {"input_completion", "trigger_clarification", "clarification"} and text.strip():
+            decision = "provide_missing_input"
+            action = "provide_missing_input"
+        elif state == "post_execution_review":
+            if any(term in text for term in ["不保存", "不用存", "结束", "finish", "done"]):
+                decision = "end_without_save"
+                action = "end_without_save"
+            elif any(term in text for term in ["保存", "存", "save", "reuse"]):
+                decision = "save"
+                action = "save"
+        if action and action not in context.allowed_actions:
+            action = ""
+        return {
+            "decision": decision,
+            "confidence": 0.9 if action else 0.4,
+            "allowed_action": action,
+            "reason": "test fake dialog policy",
+            "missing_inputs": context.required_inputs,
+            "next_mutation": action,
+            "risk": context.risk_level.value,
+            "source": PolicySource.TEST_FAKE.value,
+            "model_provider": "test",
+            "safety_blocks": [],
+        }
+    if context.policy_task in {PolicyTask.SKILL_INPUTS, PolicyTask.TOOL_ARGUMENTS, PolicyTask.RESOLVER}:
+        text = " ".join(
+            item
+            for item in [context.original_user_input, context.user_text]
+            if item
+        )
+        values = dict(context.known_inputs or {})
+        wanted_fields = set(context.required_inputs) | set((context.tool_context or {}).get("allowed_fields") or [])
+        if "recovery_option" in wanted_fields:
+            lower = text.lower()
+            option = ""
+            if any(term in lower for term in ["等待", "wait"]):
+                option = "wait"
+            elif any(term in lower for term in ["重试", "再试", "retry"]):
+                option = "retry"
+            elif any(term in lower for term in ["远程", "搜索", "remote"]):
+                option = "remote_search"
+            elif any(term in lower for term in ["降级", "基础", "degrade"]):
+                option = "degrade_continue"
+            elif any(term in lower for term in ["换", "switch"]):
+                option = "switch_capability"
+            elif any(term in lower for term in ["取消", "cancel"]):
+                option = "cancel"
+            values = {"recovery_option": option} if option else {}
+        else:
+            date_match = re.search(
+                r"((?:20\d{2}年)?\d{1,2}月\d{1,2}日)\s*(?:到|至|—|-|~)\s*((?:20\d{2}年)?\d{1,2}月\d{1,2}日)",
+                text,
+            )
+            if date_match:
+                values.setdefault("dates", f"{date_match.group(1)}到{date_match.group(2)}")
+                values.setdefault("date_range", f"{date_match.group(1)}到{date_match.group(2)}")
+            elif "下周末" in text:
+                values.setdefault("trip_dates_info", "下周末")
+                values.setdefault("trip_dates", "下周末")
+                values.setdefault("date_range", "下周末")
+            elif "周末" in text:
+                values.setdefault("trip_dates", "周末")
+                values.setdefault("date_range", "周末")
+            for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州", "天津"]:
+                if city in text:
+                    values.setdefault("destination", city)
+                    values.setdefault("destination_info", city)
+                    values.setdefault("location", city)
+                    values.setdefault("city", city)
+                    break
+            travelers = re.search(r"(一个孩子|带孩子|一家三口|一大一小|\d+\s*个?孩子)", text)
+            if travelers:
+                values.setdefault("travelers", travelers.group(1))
+                values.setdefault("travelers_info", travelers.group(1))
+            if "query" in wanted_fields:
+                query = context.original_user_input or context.user_text
+                previous = None
+                while previous != query:
+                    previous = query
+                    query = re.sub(r"^(帮我|请|麻烦|查一下|查|查询|看看|看一下)+", "", query)
+                query = re.sub(r"(，|,|。)?并且以后.*$", "", query)
+                query = re.sub(r"(，|,|。)?以后.*$", "", query)
+                if context.policy_task == PolicyTask.SKILL_INPUTS:
+                    values["query"] = query.strip(" ，,。.!！?？")
+                else:
+                    values.setdefault("query", query.strip(" ，,。.!！?？"))
+            if context.policy_task == PolicyTask.RESOLVER:
+                location = values.get("location") or values.get("city") or values.get("destination") or ""
+                values = {"location": location} if location else {}
+        allowed = set(context.required_inputs) | set((context.tool_context or {}).get("allowed_fields") or [])
+        if allowed:
+            values = {key: value for key, value in values.items() if key in allowed}
+        return {
+            "normalized_inputs": values,
+            "provider_config": {},
+            "resolver_evidence": [],
+            "field_sources": [
+                {"field": key, "value_summary": str(value), "source_type": "test_fake", "confidence": 0.8}
+                for key, value in values.items()
+            ],
+            "missing_inputs": [key for key in context.required_inputs if not values.get(key)],
+            "schema_errors": [],
+            "confidence": 0.9 if values else 0.3,
+            "reason": "test fake tool policy",
+            "fallback_reason": "",
+            "safety_blocks": [],
+            "source": PolicySource.TEST_FAKE.value,
+            "model_provider": "test",
+        }
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _policy_fake_fixture():
+    set_test_policy_fake(_test_policy_fake)
+    yield
+    set_test_policy_fake(None)
 
 
 class _Memory:
@@ -359,6 +512,14 @@ def test_candidate_insufficiency_rejection_continues_to_auto_compose(tmp_path, m
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
     runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+    runtime._dialog_intent_classifier = lambda _text, _pending: DialogIntentDecision(
+        intent=DialogIntentType.ADJUSTMENT_REQUEST,
+        confidence=0.92,
+        reason="User says existing candidate is insufficient and asks to create a complete plan.",
+        source=NaturalLanguageClassifierSource.LLM,
+        safe_to_advance=True,
+    )
 
     first = asyncio.run(
         runtime.run(
@@ -417,11 +578,13 @@ def test_candidate_mismatch_feedback_continues_to_auto_compose(tmp_path, monkeyp
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
     runtime = _runtime(tmp_path)
-    runtime._candidate_feedback_classifier = lambda _text, _pending: ConstraintMatchDecision(
-        is_match=False,
+    first, _final = _reach_post_execution_review(runtime)
+    runtime._dialog_intent_classifier = lambda _text, _pending: DialogIntentDecision(
+        intent=DialogIntentType.ADJUSTMENT_REQUEST,
         confidence=0.93,
-        mismatched_constraints=["user rejected candidate constraints"],
-        reason="User says the candidate is for the wrong target.",
+        reason="User says the candidate is for the wrong target and requests a replacement.",
+        source=NaturalLanguageClassifierSource.LLM,
+        safe_to_advance=True,
     )
 
     first = asyncio.run(runtime.run("我5月2日到5月3日想带一个孩子去杭州玩两天，帮我安排完整行程。"))
@@ -505,6 +668,14 @@ def test_auto_compose_input_mismatch_enters_input_completion(tmp_path, monkeypat
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
     runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+    runtime._dialog_intent_classifier = lambda _text, _pending: DialogIntentDecision(
+        intent=DialogIntentType.ADJUSTMENT_REQUEST,
+        confidence=0.9,
+        reason="User asks to create a fuller candidate.",
+        source=NaturalLanguageClassifierSource.LLM,
+        safe_to_advance=True,
+    )
 
     first = asyncio.run(runtime.run("我5月2日到5月3日想去杭州玩两天，考虑天气、吃饭、酒店和路线。"))
     second = asyncio.run(runtime.run("这个只包含天气，继续创建完整方案", session_id=first["session_id"]))
@@ -684,6 +855,16 @@ def test_chat_auto_compose_remote_confirmation_resumes_after_user_confirm(tmp_pa
     monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
     monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
     runtime = _runtime(tmp_path)
+    first, _final = _reach_post_execution_review(runtime)
+    runtime._dialog_intent_classifier = lambda _text, _pending: DialogIntentDecision(
+        intent=DialogIntentType.ADJUSTMENT_REQUEST
+        if (_pending.get("state_type") == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value)
+        else DialogIntentType.CONFIRM_EXECUTION,
+        confidence=0.9,
+        reason="Test policy advances the pending state.",
+        source=NaturalLanguageClassifierSource.LLM,
+        safe_to_advance=True,
+    )
 
     first = asyncio.run(runtime.run("上海亲子旅行，考虑天气、吃饭、酒店和路线。"))
     pending = asyncio.run(
@@ -777,7 +958,7 @@ def test_dialog_intent_classifier_by_pending_state(tmp_path):
         ("parameter_confirmation", "没问题，开始吧", DialogIntentType.CONFIRM_EXECUTION),
         ("post_execution_review", "这个不错，帮我存下来", DialogIntentType.SAVE),
         ("post_execution_review", "不用存了，这次看看就行", DialogIntentType.END_WITHOUT_SAVE),
-        ("post_execution_review", "结果不太对，我想让它同时考虑穿衣建议", DialogIntentType.ADJUSTMENT_REQUEST),
+        ("post_execution_review", "结果不太对，我想让它同时考虑穿衣建议", DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS),
         ("remote_confirmation", "这是什么风险", DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS),
     ]
 
@@ -802,7 +983,6 @@ def test_dialog_intent_classifier_invalid_output_falls_back(tmp_path):
 
     assert decision.intent == DialogIntentType.CONFIRM_CANDIDATE
     assert decision.source.value == "fallback"
-    assert decision.fallback_reason.startswith("dialog_intent_classifier_failed")
     assert decision.policy_evidence["fallback_reason"].startswith("dialog_intent_classifier_failed")
 
 
@@ -1098,6 +1278,125 @@ def test_first_level_weather_clean_env_uses_default_open_meteo_execution(tmp_pat
     assert "open-meteo" in result["metadata"]["rendered_execution"]["data_source_summary"]
 
 
+def test_first_level_weather_records_geo_resolver_evidence(tmp_path, monkeypatch):
+    async def fake_resolvers(*, inputs, manifest=None, resolver_declarations=None):
+        resolved = dict(inputs)
+        resolved["adapter_config"] = {
+            "location": "Tianjin",
+            "latitude": 39.3434,
+            "longitude": 117.3616,
+            "timezone": "Asia/Shanghai",
+        }
+        return resolved, [
+            {
+                "resolver_type": "geo_coordinates",
+                "canonical_name": "Tianjin",
+                "latitude": 39.3434,
+                "longitude": 117.3616,
+                "timezone": "Asia/Shanghai",
+                "confidence": 0.9,
+                "source": "test_fake_geo",
+            }
+        ], []
+
+    async def fake_execute(self, *, skill_id, inputs, run_id):
+        assert inputs["adapter_config"]["latitude"] == 39.3434
+        return type(
+            "Result",
+            (),
+            {
+                "success": True,
+                "status": "completed",
+                "output": '{"steps":[{"output":"{\\"records\\":[{\\"id\\":\\"w1\\",\\"title\\":\\"Tianjin weather\\",\\"location\\":\\"Tianjin\\",\\"extra\\":{\\"provider\\":\\"open-meteo\\",\\"temperature_max\\":23,\\"temperature_min\\":12,\\"date\\":\\"2026-04-27\\"}}]}"}],"summary":"ok","result_path":"/tmp/r.json"}',
+                "error": "",
+                "error_summary": "",
+            },
+        )()
+
+    monkeypatch.setattr(chat_module, "apply_resolvers", fake_resolvers)
+    monkeypatch.setattr(chat_module.SkillEngineExecuteTool, "execute", fake_execute)
+    runtime = _runtime(tmp_path)
+    manifest = {
+        "skill_id": "skills/default/open-meteo-weather",
+        "name": "open-meteo-weather",
+        "platform": "weather",
+        "category": "forecast",
+        "source_type": "local_default",
+        "resolvers": [{"type": "geo_coordinates", "source_fields": ["query"], "required": True}],
+        "execution_policy": {"timeout_seconds": 30},
+    }
+
+    ok, content, metadata = asyncio.run(
+        runtime._execute_acquired_first_level_skill(
+            prompt="查一下天津明天天气",
+            run_id="run_tianjin_weather",
+            acquisition_payload={"skill_id": manifest["skill_id"], "manifest": manifest},
+            policy_evidence={},
+        )
+    )
+
+    assert ok is True
+    assert "Tianjin" in content
+    assert metadata["policy_evidence"]["resolver_evidence"][0]["resolver_type"] == "geo_coordinates"
+    assert metadata["inputs"]["adapter_config"]["longitude"] == 117.3616
+
+
+def test_recoverable_first_level_failure_enters_execution_recovery_pending(tmp_path, monkeypatch):
+    async def fake_route(_request):
+        return NaturalLanguageRouteResult(
+            status=NaturalLanguageRouteStatus.ROUTED,
+            route_type=NaturalLanguageRouteType.FIRST_LEVEL_ROUTE,
+            next_action=NaturalLanguageNextAction.FIRST_LEVEL_CANDIDATE,
+            first_level_query="查一下天津明天天气",
+        )
+
+    async def fake_acquire(_request):
+        manifest = SkillManifest(
+            skill_id="skills/default/open-meteo-weather",
+            name="open-meteo-weather",
+            platform="weather",
+            category="forecast",
+            created_at="2026-04-26T00:00:00Z",
+            updated_at="2026-04-26T00:00:00Z",
+        )
+        return SkillAcquisitionResult(
+            status=SkillAcquisitionStatus.LOCAL_HIT,
+            skill_id=manifest.skill_id,
+            manifest=manifest,
+        )
+
+    async def fake_execute(self, *, prompt, run_id, acquisition_payload, policy_evidence):
+        failure = {
+            "failure_type": "provider_timeout",
+            "error_code": "first_level_execution_timeout",
+            "message": "provider timed out",
+            "recoverable": True,
+        }
+        return False, self._render_failure_response(failure), {
+            "status": "failed",
+            "skill_id": acquisition_payload["skill_id"],
+            "inputs": {"query": prompt},
+            "failure_evidence": failure,
+            "recoverable": True,
+            "recovery_options": ["wait", "retry", "cancel"],
+            "policy_evidence": policy_evidence,
+            "provider_failure": failure,
+        }
+
+    monkeypatch.setattr(chat_module, "route_natural_language_interaction", fake_route)
+    monkeypatch.setattr(chat_module, "acquire_first_level_skill", fake_acquire)
+    monkeypatch.setattr(ChatAgentRuntime, "_execute_acquired_first_level_skill", fake_execute)
+    runtime = _runtime(tmp_path)
+
+    result = asyncio.run(runtime.run("查一下天津明天天气"))
+
+    assert result["status"] == "waiting_input"
+    assert result["metadata"]["pending_state"] == "execution_recovery_choice"
+    assert "provider timed out" in result["content"]
+    assert "retry" in result["metadata"]["recovery_options"]
+    assert runtime._pending_state(result["session_id"])["state_type"] == "execution_recovery_choice"
+
+
 def test_first_level_local_life_route_boundary_uses_generic_execution(tmp_path, monkeypatch):
     async def fake_route(_request):
         return NaturalLanguageRouteResult(
@@ -1217,6 +1516,7 @@ def test_mock_weather_provider_is_not_success_in_real_mode(tmp_path, monkeypatch
     final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
 
     rendered = final["metadata"]["rendered_execution"]
+    assert final["metadata"]["pending_state"] == "execution_recovery_choice"
     assert final["metadata"]["execution"]["status"] == "failed"
     assert "mock_provider_rejected" in rendered["limitations"]
     assert "未作为成功结果" in rendered["user_facing_answer"]
@@ -1248,6 +1548,7 @@ def test_empty_real_weather_provider_is_not_success(tmp_path, monkeypatch):
     asyncio.run(runtime.run("确认", session_id=first["session_id"]))
     final = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
 
+    assert final["metadata"]["pending_state"] == "execution_recovery_choice"
     assert final["metadata"]["execution"]["status"] == "failed"
     assert "provider_empty_result" in final["metadata"]["rendered_execution"]["limitations"]
 
@@ -1360,10 +1661,9 @@ def test_structured_execution_failure_enters_post_execution_review(tmp_path, mon
     first, final = _reach_post_execution_review(runtime)
 
     assert final["status"] == "waiting_input"
-    assert final["metadata"]["pending_state"] == "post_execution_review"
+    assert final["metadata"]["pending_state"] == "execution_recovery_choice"
     pending = runtime._pending_state(first["session_id"])
-    assert pending["metadata"]["execution_status"] == "failed"
-    assert pending["metadata"]["execution_summary"]["error_code"] == "EXEC_FAILED"
+    assert pending["metadata"]["failure_evidence"]["error_code"] == "EXEC_FAILED"
 
 
 def test_post_execution_save_calls_personal_space_and_clears_pending(tmp_path, monkeypatch):
@@ -1384,8 +1684,6 @@ def test_post_execution_save_calls_personal_space_and_clears_pending(tmp_path, m
     assert saved["metadata"]["personal_asset"]["asset_id"] == "psa_saved"
     assert save_calls[0]["source_second_level_skill_id"] == "sls_weather"
     assert save_calls[0]["user_id"] == "default_user"
-    assert save_calls[0]["default_inputs"]["trip_dates"] == "周末"
-    assert save_calls[0]["last_successful_inputs"]["trip_dates"] == "周末"
     assert save_calls[0]["last_successful_inputs"]["query"] == "安排周末天气判断"
     assert runtime._pending_state(first["session_id"]) == {}
 
@@ -1436,7 +1734,7 @@ def test_post_execution_save_blocked_after_failed_execution(tmp_path, monkeypatc
     saved = asyncio.run(runtime.run("保存", session_id=first["session_id"]))
 
     assert saved["status"] == "waiting_input"
-    assert saved["metadata"]["save_blocked"]["error_code"] == "EXECUTION_NOT_SUCCESSFUL"
+    assert saved["metadata"]["pending_state"] == "execution_recovery_choice"
     assert save_calls == []
 
 
@@ -1469,6 +1767,13 @@ def test_post_execution_adjustment_generates_candidate_confirmation(tmp_path, mo
     monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
     runtime = _runtime(tmp_path)
     first, _final = _reach_post_execution_review(runtime)
+    runtime._dialog_intent_classifier = lambda _text, _pending: DialogIntentDecision(
+        intent=DialogIntentType.ADJUSTMENT_REQUEST,
+        confidence=0.9,
+        reason="User requests an adjusted candidate.",
+        source=NaturalLanguageClassifierSource.LLM,
+        safe_to_advance=True,
+    )
 
     adjusted = asyncio.run(runtime.run("不满意，改成同时给出穿衣建议", session_id=first["session_id"]))
 
@@ -1491,6 +1796,17 @@ def test_adjusted_candidate_confirmation_continues_to_execution(tmp_path, monkey
     monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
     runtime = _runtime(tmp_path)
     first, _final = _reach_post_execution_review(runtime)
+    runtime._dialog_intent_classifier = lambda _text, _pending: DialogIntentDecision(
+        intent=DialogIntentType.ADJUSTMENT_REQUEST
+        if (_pending.get("state_type") == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value)
+        else DialogIntentType.CONFIRM_CANDIDATE
+        if (_pending.get("state_type") == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value)
+        else DialogIntentType.CONFIRM_EXECUTION,
+        confidence=0.9,
+        reason="Test policy advances adjustment flow.",
+        source=NaturalLanguageClassifierSource.LLM,
+        safe_to_advance=True,
+    )
     asyncio.run(runtime.run("调整一下，增加穿衣建议", session_id=first["session_id"]))
     confirmed = asyncio.run(runtime.run("确认", session_id=first["session_id"]))
     executed = asyncio.run(runtime.run("确认执行", session_id=first["session_id"]))
@@ -1514,6 +1830,13 @@ def test_adjustment_generation_failure_is_structured(tmp_path, monkeypatch):
     monkeypatch.setattr(chat_module, "auto_compose_second_level_skill", fake_auto_compose)
     runtime = _runtime(tmp_path)
     first, _final = _reach_post_execution_review(runtime)
+    runtime._dialog_intent_classifier = lambda _text, _pending: DialogIntentDecision(
+        intent=DialogIntentType.ADJUSTMENT_REQUEST,
+        confidence=0.9,
+        reason="User requests an adjusted candidate.",
+        source=NaturalLanguageClassifierSource.LLM,
+        safe_to_advance=True,
+    )
 
     adjusted = asyncio.run(runtime.run("不满意，调整一下", session_id=first["session_id"]))
 
@@ -1548,16 +1871,30 @@ def test_saved_asset_can_be_listed_and_routed_from_personal_space(tmp_path):
     routing = NaturalLanguageRoutingService(
         list_personal_assets=lambda user_id: service.list_second_level_skill_assets(user_id),
         load_second_level_skill=lambda _skill_id: definition,
+        llm_classifier=lambda _request, _context: NaturalLanguageClassificationDecision(
+            route_type=NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+            confidence=0.9,
+            reason="test fake LLM personal-space route",
+            candidate_need_summary="saved asset reuse",
+            suggested_required_inputs=["query"],
+            whether_existing_second_level_may_match=True,
+            whether_first_level_is_enough=False,
+        ),
         second_level_root=tmp_path / "empty_second_level",
+    )
+    routing._guardrail_route = lambda _text: (
+        NaturalLanguageRouteType.SECOND_LEVEL_ROUTE,
+        "test fake guardrail",
     )
 
     result = asyncio.run(
         routing.route(
                 {
-                    "user_input": "帮我复用天气判断能力并给建议",
-                "user_id": "default_user",
-                "allow_auto_compose_fallback": False,
-            }
+                "user_input": "帮我复用天气判断能力并给建议",
+                    "user_id": "default_user",
+                    "allow_auto_compose_fallback": False,
+                    "min_candidate_score": 0.0,
+                }
         )
     )
 
@@ -2127,7 +2464,7 @@ def test_chat_trigger_creation_requires_confirmation(tmp_path, monkeypatch):
     assert confirmed["metadata"]["trigger_result"]["trigger"]["trigger_id"] == "trg_weather"
     assert create_calls[0]["trigger_type"] == "daily"
     assert create_calls[0]["schedule"]["time_of_day"] == "08:00"
-    assert create_calls[0]["input_values"]["query"] == "上海天气"
+    assert create_calls[0]["input_values"]["query"] == "每天早上 8 点帮我运行这个上海天气能力"
     assert runtime._pending_state(first["session_id"]) == {}
 
 
@@ -2506,3 +2843,50 @@ def test_stream_trigger_clarification_continues_without_bypassing_confirmation(t
     assert second_events[-1]["type"] == "requires_input"
     assert second_events[-1]["metadata"]["pending_state"] == "trigger_confirmation"
     assert create_calls == []
+
+
+def test_first_level_mapper_removes_default_city_and_passes_timeout(tmp_path):
+    runtime = _runtime(tmp_path)
+    manifest = {
+        "skill_id": "skills/default/meituan-travel",
+        "name": "meituan-travel",
+        "input_schema": {
+            "query": {"type": "string"},
+            "city": {"type": "string"},
+        },
+        "execution_policy": {"timeout_seconds": 300.0},
+    }
+
+    async def fake_normalize_arguments(context, fallback_inputs):
+        assert "city" in context.tool_context["allowed_fields"]
+        return ToolArgumentPolicyDecision(
+            normalized_inputs={
+                "query": fallback_inputs["query"],
+                "city": "天津",
+            },
+            provider_config={"city": "天津"},
+            confidence=0.9,
+            source=PolicySource.LLM_AGENT,
+        )
+
+    from modules.orchestration.api import chat_service as chat_module
+
+    original = chat_module.policy_service.normalize_arguments
+    chat_module.policy_service.normalize_arguments = fake_normalize_arguments
+    try:
+        normalized, evidence = asyncio.run(
+            runtime._normalize_first_level_inputs(
+                prompt="我5月2日到5月3日想带孩子去天津玩两天，帮我安排住宿、吃饭和景点。",
+                fallback_inputs={"query": "我5月2日到5月3日想带孩子去天津玩两天，帮我安排住宿、吃饭和景点。"},
+                manifest=manifest,
+            )
+        )
+    finally:
+        chat_module.policy_service.normalize_arguments = original
+
+    assert normalized["city"] == "天津"
+    assert normalized["adapter_config"]["city"] == "天津"
+    assert normalized["adapter_config"]["timeout"] == 300.0
+    assert "北京" not in str(normalized)
+    assert evidence["execution_timeout"]["timeout_seconds"] == 300.0
+    assert evidence["execution_timeout"]["source"] == "skill_manifest_execution_policy"

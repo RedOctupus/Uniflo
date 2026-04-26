@@ -31,6 +31,131 @@ def _cache_key(platform: Platform, category: Category, query: str, adapter: str)
     return f"{platform.value}:{category.value}:{adapter}:{query.strip().lower()}"
 
 
+_TEMPLATE_PATTERN = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
+
+
+def _render_contract_object(spec: Any, context: Dict[str, Any]) -> Any:
+    if isinstance(spec, dict):
+        rendered: Dict[str, Any] = {}
+        for key, value in spec.items():
+            item = _render_contract_object(value, context)
+            if item not in (None, ""):
+                rendered[key] = item
+        return rendered
+    if isinstance(spec, list):
+        return [_render_contract_object(item, context) for item in spec]
+    return _render_contract_value(spec, context)
+
+
+def _render_contract_value(spec: Any, context: Dict[str, Any], *, item: Any = None, index: int | None = None) -> Any:
+    if isinstance(spec, dict):
+        path = spec.get("path")
+        if path:
+            return _contract_path(context=context, path=str(path), item=item, index=index)
+        template = spec.get("template")
+        if template is not None:
+            return _render_contract_value(template, context, item=item, index=index)
+        return _render_contract_object(spec, context)
+    if not isinstance(spec, str):
+        return spec
+    matches = list(_TEMPLATE_PATTERN.finditer(spec))
+    if not matches:
+        return spec
+    if len(matches) == 1 and matches[0].span() == (0, len(spec)):
+        return _contract_path(context=context, path=matches[0].group(1), item=item, index=index)
+    rendered = spec
+    for match in matches:
+        value = _contract_path(context=context, path=match.group(1), item=item, index=index)
+        rendered = rendered.replace(match.group(0), "" if value is None else str(value))
+    return rendered
+
+
+def _contract_path(
+    *,
+    context: Dict[str, Any],
+    path: str,
+    item: Any = None,
+    index: int | None = None,
+) -> Any:
+    if path == "item":
+        return item
+    if path.startswith("item."):
+        return _path_get(item, path[len("item.") :])
+    if path.endswith("[]"):
+        value = _path_get(context, path[:-2])
+        if isinstance(value, list) and index is not None and index < len(value):
+            return value[index]
+        return None
+    return _path_get(context, path)
+
+
+def _path_get(container: Any, path: str) -> Any:
+    current = container
+    for part in str(path or "").split("."):
+        if part == "":
+            continue
+        if isinstance(current, dict):
+            current = current.get(part)
+        elif isinstance(current, list):
+            try:
+                current = current[int(part)]
+            except (ValueError, IndexError):
+                return None
+        else:
+            return None
+    return current
+
+
+def _records_from_contract(
+    *,
+    payload: Dict[str, Any],
+    adapter_config: Dict[str, Any],
+    query: str,
+    records_contract: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    array = _path_get(payload, str(records_contract.get("array_path") or ""))
+    if not isinstance(array, list):
+        return []
+    fields = records_contract.get("fields")
+    if not isinstance(fields, dict):
+        return []
+    records: List[Dict[str, Any]] = []
+    context = {"payload": payload, "adapter_config": adapter_config, "query": query}
+    for index, item in enumerate(array):
+        raw_record = _render_record_fields(
+            fields,
+            context=context,
+            item=item,
+            index=index,
+        )
+        if isinstance(raw_record, dict):
+            records.append(raw_record)
+    return records
+
+
+def _render_record_fields(
+    fields: Dict[str, Any],
+    *,
+    context: Dict[str, Any],
+    item: Any,
+    index: int,
+) -> Dict[str, Any]:
+    rendered: Dict[str, Any] = {}
+    for key, spec in fields.items():
+        if isinstance(spec, dict) and "path" not in spec and "template" not in spec:
+            value = _render_record_fields(spec, context=context, item=item, index=index)
+        elif isinstance(spec, list):
+            value = [
+                _render_contract_value(entry, context, item=item, index=index)
+                for entry in spec
+            ]
+        else:
+            value = _render_contract_value(spec, context, item=item, index=index)
+        if value not in (None, ""):
+            rendered[key] = value
+    return rendered
+
+
 class BaseConnector(ABC):
     platform: Platform
     category: Category
@@ -58,11 +183,23 @@ class BaseConnector(ABC):
         records: List[Record] = []
         for attempt in range(context.max_retries + 1):
             try:
-                raw_records, errors = await self._fetch_adapter(
-                    query=query,
-                    adapter_name=context.adapter_name,
-                    adapter_config=context.adapter_config,
+                execution_contract = (
+                    context.adapter_config.get("_provider_execution_contract")
+                    if isinstance(context.adapter_config, dict)
+                    else None
                 )
+                if isinstance(execution_contract, dict):
+                    raw_records, errors = await self._fetch_contract_adapter(
+                        query=query,
+                        adapter_config=context.adapter_config,
+                        execution_contract=execution_contract,
+                    )
+                else:
+                    raw_records, errors = await self._fetch_adapter(
+                        query=query,
+                        adapter_name=context.adapter_name,
+                        adapter_config=context.adapter_config,
+                    )
                 records = [self._coerce_record(item) for item in raw_records]
                 break
             except Exception as exc:  # pragma: no cover - defensive
@@ -103,6 +240,49 @@ class BaseConnector(ABC):
         adapter_config: Dict[str, Any],
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
         raise NotImplementedError
+
+    async def _fetch_contract_adapter(
+        self,
+        *,
+        query: str,
+        adapter_config: Dict[str, Any],
+        execution_contract: Dict[str, Any],
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        if str(execution_contract.get("type") or "").lower() != "http":
+            return [], ["provider execution contract type is unsupported"]
+        timeout = _float_or_none(adapter_config.get("timeout"))
+        if timeout is None:
+            timeout = _float_or_none(execution_contract.get("timeout_seconds")) or 20.0
+        context = {
+            "query": query,
+            "adapter_config": adapter_config,
+        }
+        method = str(execution_contract.get("method") or "GET").upper()
+        url = _render_contract_value(execution_contract.get("url"), context)
+        if not url:
+            return [], ["provider execution contract missing url"]
+        params = _render_contract_object(execution_contract.get("params") or {}, context)
+        headers = _render_contract_object(execution_contract.get("headers") or {}, context)
+        body = _render_contract_object(execution_contract.get("body") or {}, context)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.request(
+                method,
+                url,
+                params=params or None,
+                headers=headers or None,
+                json=body or None,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        records_contract = execution_contract.get("records")
+        if not isinstance(records_contract, dict):
+            return [], ["provider execution contract missing records mapping"]
+        return _records_from_contract(
+            payload=payload,
+            adapter_config=adapter_config,
+            query=query,
+            records_contract=records_contract,
+        ), []
 
 
 def _filter_records(records: Iterable[Dict[str, Any]], query: str) -> List[Dict[str, Any]]:
@@ -335,12 +515,16 @@ class MeituanConnector(BaseConnector):
             run_meituan_skill,
         )
 
-        city = _resolve_location_constraint(
-            query=query,
-            adapter_config=adapter_config,
-            default="北京",
-            default_is_weak=True,
-        )
+        city = str(
+            adapter_config.get("city")
+            or adapter_config.get("location")
+            or adapter_config.get("to_city")
+            or adapter_config.get("destination")
+            or adapter_config.get("from_city")
+            or ""
+        ).strip()
+        if not city:
+            return [], ["provider_config missing required location for meituan connector"]
         timeout = float(adapter_config.get("timeout", 120.0))
 
         try:
@@ -427,120 +611,6 @@ class XiaohongshuConnector(MockAdapterConnector):
             return [], [f"Failed to parse MediaCrawler output: {e}"]
 
 
-def _extract_weather_location(query: str) -> str:
-    text = (query or "").strip()
-    if not text:
-        return "Shanghai"
-
-    english_for_location = re.search(
-        r"(?:weather|forecast).*?\b(?:for|in)\s+([A-Za-z][A-Za-z .'-]{1,60}?)"
-        r"(?:\s+(?:today|tomorrow|tonight|this\s+week|next\s+week|明天|今天|后天)|\s*(?:天气|预报)|$)",
-        text,
-        flags=re.IGNORECASE,
-    )
-    if english_for_location:
-        return english_for_location.group(1).strip()
-
-    mixed_english_location = re.search(
-        r"(?:帮我)?(?:查一下|查询一下|看一下|看看|查|查询|问问)?\s*"
-        r"([A-Za-z][A-Za-z .'-]{1,60}?)"
-        r"(?:\s+(?:today|tomorrow|tonight|this\s+week|next\s+week|明天|今天|后天)|\s*(?:天气|预报)|$)",
-        text,
-        flags=re.IGNORECASE,
-    )
-    if mixed_english_location:
-        return mixed_english_location.group(1).strip()
-
-    travel_city = re.search(
-        r"(?:去|到|在)([\u4e00-\u9fff]{2,10}?)(?:市)?"
-        r"(?:玩|旅游|旅行|出差|行程|酒店|餐厅|景点|门票|天气)",
-        text,
-    )
-    if travel_city:
-        return travel_city.group(1)
-
-    direct_city = re.search(
-        r"(?:帮我)?(?:查一下|查询一下|看一下|看看|查|查询|问问)?\s*([\u4e00-\u9fff]{2,10}?)(?:市)?"
-        r"(?:未来\d+天|未来几天|今天|明天|后天|这周|本周|周末|天气|预报|气温|温度|降雨|风力)",
-        text,
-    )
-    if direct_city:
-        return direct_city.group(1)
-
-    lookup_city = re.search(
-        r"(?:帮我)?(?:查一下|查询一下|看一下|看看|查|查询|问问)\s*([\u4e00-\u9fff]{2,10}?)(?:市)?",
-        text,
-    )
-    if lookup_city:
-        return lookup_city.group(1)
-
-    patterns = [
-        r"未来\d+天",
-        r"未来几天",
-        r"今天",
-        r"明天",
-        r"后天",
-        r"这周",
-        r"本周",
-        r"周末",
-        r"天气",
-        r"预报",
-        r"气温",
-        r"温度",
-        r"降雨",
-        r"风力",
-        r"查询",
-        r"帮我",
-        r"请",
-        r"forecast",
-        r"weather",
-    ]
-    cleaned = text
-    for pattern in patterns:
-        cleaned = re.sub(pattern, " ", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"[，。,.!?！？；;、\s]+", " ", cleaned).strip()
-    return cleaned or text
-
-
-def _resolve_location_constraint(
-    *,
-    query: str,
-    adapter_config: Dict[str, Any],
-    default: str,
-    default_is_weak: bool = False,
-) -> str:
-    configured = str(
-        adapter_config.get("city")
-        or adapter_config.get("location")
-        or adapter_config.get("to_city")
-        or adapter_config.get("destination")
-        or adapter_config.get("from_city")
-        or ""
-    ).strip()
-    extracted = _extract_city_from_text(query)
-    if configured and not (default_is_weak and configured == default and extracted):
-        return configured
-    return extracted or configured or default
-
-
-def _extract_city_from_text(text: str) -> str:
-    value = str(text or "")
-    match = re.search(
-        r"(?:去|到|在|查一下|查询一下|看一下|查|查询|看看)([\u4e00-\u9fa5]{2,8}?)(?:市)?"
-        r"(?:玩|旅游|旅行|酒店|餐厅|景点|门票|天气|路线|行程)",
-        value,
-    )
-    if match:
-        return match.group(1)
-    match = re.search(
-        r"([\u4e00-\u9fa5]{2,8}?)(?:市)?(?:两天|三天|周末|亲子)?(?:游|旅行|旅游|行程|路线|天气)",
-        value,
-    )
-    if match:
-        return match.group(1)
-    return ""
-
-
 class WeatherConnector(BaseConnector):
     platform = Platform.WEATHER
     category = Category.FORECAST
@@ -552,7 +622,7 @@ class WeatherConnector(BaseConnector):
         adapter_config: Dict[str, Any],
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
         if adapter_name == "mock":
-            place_name = str(adapter_config.get("location") or _extract_weather_location(query))
+            place_name = str(adapter_config.get("location") or adapter_config.get("canonical_name") or "mock-location")
             records: List[Dict[str, Any]] = []
             for index, date in enumerate(["2026-04-24", "2026-04-25", "2026-04-26"]):
                 records.append(
@@ -575,35 +645,54 @@ class WeatherConnector(BaseConnector):
                 )
             return records, []
 
-        errors: List[str] = []
         if adapter_name not in {"open_meteo", "http_open_meteo", "mock"}:
-            errors.append(
-                f"adapter '{adapter_name}' is not configured for weather; falling back to open_meteo"
-            )
+            return [], [f"adapter '{adapter_name}' is not configured for weather"]
 
-        raw_location_query = str(adapter_config.get("location") or _extract_weather_location(query))
+        raw_location_query = str(
+            adapter_config.get("location")
+            or adapter_config.get("canonical_name")
+            or ""
+        ).strip()
         location_query = raw_location_query
-        forecast_days = max(1, min(int(adapter_config.get("forecast_days", 3)), 7))
+        forecast_day_index = _int_or_none(adapter_config.get("forecast_day_index"))
+        requested_days = _int_or_none(adapter_config.get("forecast_days")) or 3
+        if forecast_day_index is not None:
+            requested_days = max(requested_days, forecast_day_index + 1)
+        forecast_days = max(1, min(requested_days, 7))
+        start_date = str(adapter_config.get("start_date") or "").strip()
+        end_date = str(adapter_config.get("end_date") or "").strip()
         timezone = str(adapter_config.get("timezone") or "Asia/Shanghai")
+        resolved_latitude = _float_or_none(adapter_config.get("latitude"))
+        resolved_longitude = _float_or_none(adapter_config.get("longitude"))
 
-        async with httpx.AsyncClient(timeout=20.0, trust_env=False) as client:
-            results = await _open_meteo_geocode(client, location_query)
-            if not results:
-                raise ValueError(f"no weather location matched query='{location_query}'")
-
-            location = _select_open_meteo_location(location_query, results)
-            if not location:
-                raise ValueError(
-                    f"weather location match for query='{location_query}' was ambiguous or low confidence"
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            if resolved_latitude is not None and resolved_longitude is not None:
+                latitude = resolved_latitude
+                longitude = resolved_longitude
+                place_name = str(
+                    adapter_config.get("canonical_name")
+                    or adapter_config.get("location")
+                    or location_query
                 )
-            latitude = location["latitude"]
-            longitude = location["longitude"]
-            place_name = location.get("name") or location_query
-            country = location.get("country", "")
+                country = str(adapter_config.get("country") or "")
+            else:
+                if not location_query:
+                    return [], ["provider_config missing required geo resolver output for weather connector"]
+                results = await _open_meteo_geocode(client, location_query)
+                if not results:
+                    raise ValueError(f"no weather location matched query='{location_query}'")
 
-            forecast_response = await client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
+                location = _select_open_meteo_location(location_query, results)
+                if not location:
+                    raise ValueError(
+                        f"weather location match for query='{location_query}' was ambiguous or low confidence"
+                    )
+                latitude = location["latitude"]
+                longitude = location["longitude"]
+                place_name = location.get("name") or location_query
+                country = location.get("country", "")
+
+            forecast_params = {
                     "latitude": latitude,
                     "longitude": longitude,
                     "daily": ",".join(
@@ -615,9 +704,16 @@ class WeatherConnector(BaseConnector):
                             "wind_speed_10m_max",
                         ]
                     ),
-                    "forecast_days": forecast_days,
                     "timezone": timezone,
-                },
+                }
+            if start_date and end_date:
+                forecast_params["start_date"] = start_date
+                forecast_params["end_date"] = end_date
+            else:
+                forecast_params["forecast_days"] = forecast_days
+            forecast_response = await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params=forecast_params,
             )
             forecast_response.raise_for_status()
             payload = forecast_response.json()
@@ -658,7 +754,7 @@ class WeatherConnector(BaseConnector):
                 }
             )
 
-        return records, errors
+        return records, []
 
 
 async def _open_meteo_geocode(
@@ -740,3 +836,17 @@ def _is_low_confidence_open_meteo_location(location: dict[str, Any]) -> bool:
     if population > 0:
         return False
     return feature_code in {"PPL", "PPLX"} or not feature_code
+
+
+def _float_or_none(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None

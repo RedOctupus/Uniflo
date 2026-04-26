@@ -75,8 +75,9 @@ Inputs:
 - user text and original request
 - known confirmed inputs and defaults
 - target tool name and schema
-- Skill manifest/input schema or second-level definition
-- provider contract and command placeholder list when applicable
+- Skill manifest/SKILL.md/input schema or second-level definition
+- provider contract, including schema fields, nested fields, required groups, oneOf/anyOf alternatives, provider mappings, output verification, and command placeholder list when applicable
+- resolver declarations such as `geo_coordinates`, including source fields, target fields, minimum confidence, timeout, and ambiguity behavior
 
 Output:
 
@@ -101,6 +102,25 @@ Output:
   "reason": "Mapped natural-language weather request to business data route.",
   "fallback_reason": "",
   "safety_blocks": [],
+  "provider_config": {
+    "location": "Shanghai",
+    "latitude": 31.2304,
+    "longitude": 121.4737,
+    "timezone": "Asia/Shanghai"
+  },
+  "resolver_evidence": [
+    {
+      "resolver_type": "geo_coordinates",
+      "source_field": "location",
+      "input_value": "Shanghai",
+      "canonical_name": "Shanghai",
+      "latitude": 31.2304,
+      "longitude": 121.4737,
+      "timezone": "Asia/Shanghai",
+      "confidence": 0.86,
+      "source": "generic_geo_resolver"
+    }
+  ],
   "source": "llm_agent",
   "model_provider": "configured-default"
 }
@@ -110,8 +130,109 @@ Rules:
 
 - Required unresolved fields stay in `missing_inputs`.
 - Fields outside the target schema are discarded or moved only into explicitly supported provider config.
+- Accepted fields and provider config fields are derived from the active contract. The mapper must not use a fixed list of business field names.
+- Nested object paths, arrays, enums, required groups, and oneOf/anyOf alternatives are contract-defined. Missing required alternatives block execution and request clarification/recovery.
 - Provider/tool contract errors block success.
 - Fallback does not claim LLM understanding success.
+
+## Provider Execution Contract
+
+Provider-backed Skills may declare technical execution mapping in their provider contract:
+
+```json
+{
+  "execution": {
+    "type": "http",
+    "method": "GET",
+    "url": "https://provider.example/v1/search",
+    "timeout_seconds": 30,
+    "params": {
+      "q": "{{adapter_config.search_text}}"
+    },
+    "records": {
+      "array_path": "items",
+      "fields": {
+        "id": "{{item.id}}",
+        "title": "{{item.title}}",
+        "source_url": "{{item.url}}",
+        "extra": {
+          "published_at": "{{item.published_at}}"
+        }
+      }
+    }
+  }
+}
+```
+
+Rules:
+
+- The execution contract is technical protocol mapping only. It must not encode user intent, business routing, fixed validation prompts, or default business parameters.
+- The runtime reads request and response mapping from the active contract. It must not branch on concrete Skill ids, providers, cities, or business scenarios.
+- Timeout source and resolved provider config must be recorded in evidence.
+
+## Provider Output Verification Contract
+
+Provider-backed Skills may declare output checks:
+
+```json
+{
+  "output_verification": {
+    "coverage": [
+      {
+        "input": {"path": "adapter_config.required_value"},
+        "record": {"paths": ["extra.value", "value"]}
+      }
+    ]
+  }
+}
+```
+
+Rules:
+
+- Coverage checks compare contract-declared normalized/provider inputs against contract-declared output record paths.
+- Specialized expansion such as a date range is allowed only when the active contract declares the expansion operation and source paths.
+- Missing coverage returns `failed`, `partial`, `unsupported`, or `requires_clarification`; it must not be reported as success.
+
+## Resolver Contract
+
+Skills and tools may declare generic resolvers. Example:
+
+```json
+{
+  "resolvers": [
+    {
+      "type": "geo_coordinates",
+      "source_fields": ["location", "city", "destination", "query"],
+      "target_fields": ["location", "latitude", "longitude", "timezone"],
+      "required": true,
+      "min_confidence": 0.55,
+      "on_ambiguous": "ask_user"
+    }
+  ]
+}
+```
+
+Rules:
+
+- Runtime recognizes resolver contract fields, not concrete providers or cities.
+- Resolver output must include canonical place, latitude, longitude, timezone or provider-equivalent fields, confidence, and evidence.
+- Ambiguous, missing, low-confidence, or schema-invalid resolver output creates recoverable pending state.
+- Provider-specific code may consume resolved coordinates when present, but must not contain city/provider validation prompt branches.
+
+## Recoverable Failure Contract
+
+Recoverable failures store pending state with:
+
+```json
+{
+  "pending_state": "execution_recovery_choice",
+  "failure_type": "provider_timeout",
+  "failure_evidence": {},
+  "recovery_options": ["wait", "retry", "switch_capability", "remote_search", "degrade_continue", "cancel"]
+}
+```
+
+User-facing responses summarize reason, impact, options, and next step; they must not expose internal JSON as the only answer or describe failure as success.
 
 ## Caller Requirements
 

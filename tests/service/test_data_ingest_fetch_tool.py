@@ -316,3 +316,125 @@ async def test_data_ingest_fetch_business_mode_routes_local_life_food_to_meituan
     assert result.success is True
     assert result.metadata["resolved_platform"] == "meituan"
     assert result.metadata["resolved_category"] == "food"
+
+
+@pytest.mark.asyncio
+async def test_data_ingest_fetch_blocks_provider_date_coverage_mismatch(monkeypatch):
+    tool = DataIngestFetchTool()
+
+    class _FakeResult:
+        def model_dump(self, mode: str = "json"):
+            return {
+                "platform": "weather",
+                "category": "forecast",
+                "query": "天津天气",
+                "records": [
+                    {
+                        "id": "weather_tianjin_2026_05_01",
+                        "title": "天津 2026-05-01",
+                        "extra": {"date": "2026-05-01", "provider": "open-meteo"},
+                    }
+                ],
+                "total": 1,
+                "batch_id": "b-date",
+                "fetched_at": "2026-01-01T00:00:00Z",
+                "ttl_seconds": 1800,
+                "is_cached": False,
+                "errors": [],
+            }
+
+    async def _fake_fetch(**kwargs):
+        assert kwargs["context"]["adapter_config"]["target_date"] == "2026-05-02"
+        return _FakeResult()
+
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
+        _fake_fetch,
+    )
+
+    result = await tool.execute(
+        platform="weather",
+        category="forecast",
+        query="天津天气",
+        adapter_name="open_meteo",
+        adapter_config={"location": "天津", "target_date": "2026-05-02"},
+        provider_config_schema={
+            "output_verification": {
+                "coverage": [
+                    {
+                        "input": {"path": "adapter_config.target_date"},
+                        "record": {"paths": ["extra.date", "date"]},
+                    }
+                ]
+            }
+        },
+    )
+
+    assert result.success is False
+    assert result.status == "failed"
+    assert "coverage mismatch" in result.error
+
+
+@pytest.mark.asyncio
+async def test_data_ingest_fetch_uses_contract_declared_output_range_verification(monkeypatch):
+    tool = DataIngestFetchTool()
+
+    class _FakeResult:
+        def model_dump(self, mode: str = "json"):
+            return {
+                "platform": "weather",
+                "category": "forecast",
+                "query": "天津天气",
+                "records": [
+                    {"id": "r1", "title": "天津 2026-05-02", "extra": {"date": "2026-05-02"}}
+                ],
+                "total": 1,
+                "batch_id": "b-range",
+                "fetched_at": "2026-01-01T00:00:00Z",
+                "ttl_seconds": 1800,
+                "is_cached": False,
+                "errors": [],
+            }
+
+    async def _fake_fetch(**kwargs):
+        assert kwargs["context"]["adapter_config"]["start_date"] == "2026-05-02"
+        assert kwargs["context"]["adapter_config"]["end_date"] == "2026-05-03"
+        return _FakeResult()
+
+    monkeypatch.setattr(
+        "modules.orchestration.runtime.tools.data_ingest_fetch.fetch",
+        _fake_fetch,
+    )
+
+    result = await tool.execute(
+        platform="weather",
+        category="forecast",
+        query="天津天气",
+        adapter_name="open_meteo",
+        adapter_config={
+            "location": "天津",
+            "date_range": {"start": "2026-05-02", "end": "2026-05-03"},
+            "start_date": "2026-05-02",
+            "end_date": "2026-05-03",
+        },
+        provider_config_schema={
+            "output_verification": {
+                "coverage": [
+                    {
+                        "input": {
+                            "range": {
+                                "start_path": "adapter_config.start_date",
+                                "end_path": "adapter_config.end_date",
+                                "expand": "date",
+                            }
+                        },
+                        "record": {"paths": ["extra.date"]},
+                    }
+                ]
+            }
+        },
+    )
+
+    assert result.success is False
+    assert result.status == "failed"
+    assert "2026-05-03" in result.error

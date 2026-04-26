@@ -17,6 +17,13 @@ from modules.orchestration.runtime.tools.data_ingest_fetch import DataIngestFetc
 from modules.orchestration.runtime.tools.tool_collection import ToolCollection
 from modules.orchestration.run.engine import RunEngine
 from modules.orchestration.skill_runtime.llm_agent_policy import policy_service
+from modules.orchestration.skill_runtime.contract_schema import (
+    apply_provider_mappings,
+    required_path_groups,
+    required_paths,
+    schema_field_names,
+)
+from modules.orchestration.skill_runtime.resolvers import apply_resolvers
 from modules.orchestration.skill_runtime.tools import SkillEngineExecuteTool
 from modules.skill_lifecycle.public_api import (
     acquire_first_level_skill,
@@ -891,8 +898,12 @@ class ChatAgentRuntime:
             return await self._handle_auto_compose_capability_choice(
                 prompt, session_id, run_id, pending, dialog_intent=intent
             )
+        if state_type == NaturalLanguagePendingStateType.EXECUTION_RECOVERY_CHOICE.value:
+            return await self._handle_execution_recovery_choice(
+                prompt, session_id, run_id, pending, dialog_intent=intent
+            )
         if state_type == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value:
-            if self._is_insufficiency_rejection(prompt, pending) or await self._is_candidate_mismatch_rejection(prompt, pending):
+            if self._should_recompose_candidate(intent):
                 return await self._start_candidate_rejection_auto_compose(
                     prompt, session_id, run_id, pending, dialog_intent=intent
                 )
@@ -1513,21 +1524,7 @@ class ChatAgentRuntime:
                 skill_context={"asset": asset},
                 tool_context={
                     "tool_name": "task_trigger_create",
-                    "allowed_fields": list(
-                        dict.fromkeys(
-                            [
-                                "query",
-                                "city",
-                                "destination",
-                                "location",
-                                "trip_dates",
-                                "travel_dates",
-                                "date_range",
-                                "dates",
-                                *input_values.keys(),
-                            ]
-                        )
-                    ),
+                    "allowed_fields": list(dict.fromkeys([*input_values.keys()])),
                 },
                 risk_level=PolicyRisk.HIGH,
             ),
@@ -1619,32 +1616,15 @@ class ChatAgentRuntime:
                     }
                 )
 
-        known_keys = {
-            "query",
-            "city",
-            "destination",
-            "location",
-            "trip_dates",
-            "travel_dates",
-            "date_range",
-            "dates",
-        }
+        known_keys = {"query"}
         required = list(dict.fromkeys([*values.keys(), *known_keys]))
         explicit = ChatAgentRuntime._extract_explicit_inputs(prompt, required)
-        for key in required:
-            if key == "query" or explicit.get(key):
-                continue
-            natural = ChatAgentRuntime._extract_natural_input(prompt, key)
-            if natural:
-                explicit[key] = natural
 
         if explicit:
             values.update(explicit)
 
         if not values.get("query"):
-            if "天气" in prompt:
-                values["query"] = "上海天气" if "上海" in prompt or "shanghai" in prompt.lower() else "天气"
-            elif not values:
+            if not values:
                 values["query"] = prompt.strip() or asset.get("display_name", "")
             elif asset.get("display_name"):
                 values["query"] = asset.get("display_name", "")
@@ -1849,14 +1829,48 @@ class ChatAgentRuntime:
             pending.get("original_user_input") or "",
             pending.get("collected_inputs") or {},
         )
-        result = await execute_second_level_skill(
-            {
-                "second_level_skill_id": candidate.get("second_level_skill_id"),
-                "inputs": inputs,
-                "user_id": "default_user",
-                "source_run_id": run_id,
+        timeout_seconds, timeout_source = self._second_level_execution_timeout_policy(candidate)
+        try:
+            result = await asyncio.wait_for(
+                execute_second_level_skill(
+                    {
+                        "second_level_skill_id": candidate.get("second_level_skill_id"),
+                        "inputs": inputs,
+                        "user_id": "default_user",
+                        "source_run_id": run_id,
+                    }
+                ),
+                timeout=timeout_seconds,
+            )
+        except asyncio.TimeoutError:
+            failure = {
+                "failure_type": "provider_timeout",
+                "error_code": "second_level_execution_timeout",
+                "message": f"二级能力执行超过 {timeout_seconds:.0f} 秒仍未完成。",
+                "recoverable": True,
+                "timeout_seconds": timeout_seconds,
+                "timeout_source": timeout_source,
             }
-        )
+            return self._execution_recovery_pending_return(
+                session_id=session_id,
+                run_id=run_id,
+                content=self._render_failure_response(failure),
+                original_user_input=pending.get("original_user_input") or "",
+                failure_evidence=failure,
+                confirmed_inputs=inputs,
+                metadata={
+                    **(pending.get("metadata") or {}),
+                    "second_level_skill_id": candidate.get("second_level_skill_id"),
+                    "execution_timeout": {
+                        "timeout_seconds": timeout_seconds,
+                        "source": timeout_source,
+                    },
+                    "dialog_intent": dialog_intent.model_dump(mode="json")
+                    if dialog_intent
+                    else {},
+                },
+                candidate=candidate,
+            )
         payload = self._dump_model(result)
         success = payload.get("status") != "failed"
         execution_summary = payload.get("output_summary") or {
@@ -1898,6 +1912,38 @@ class ChatAgentRuntime:
                 "message": rendered.user_facing_answer,
             }
             success = False
+        if not success:
+            failure = {
+                "failure_type": "provider_failure",
+                "error_code": payload.get("error_code") or "second_level_execution_failed",
+                "message": (
+                    payload.get("message")
+                    or execution_summary.get("message")
+                    or rendered.user_facing_answer
+                    or "二级能力执行失败。"
+                ),
+                "recoverable": True,
+                "execution": payload,
+                "rendered_execution": rendered.model_dump(mode="json"),
+            }
+            return self._execution_recovery_pending_return(
+                session_id=session_id,
+                run_id=run_id,
+                content=self._render_failure_response(failure),
+                original_user_input=pending.get("original_user_input") or "",
+                failure_evidence=failure,
+                confirmed_inputs=inputs,
+                metadata={
+                    **(pending.get("metadata") or {}),
+                    "second_level_skill_id": candidate.get("second_level_skill_id"),
+                    "execution": payload,
+                    "rendered_execution": rendered.model_dump(mode="json"),
+                    "dialog_intent": dialog_intent.model_dump(mode="json")
+                    if dialog_intent
+                    else {},
+                },
+                candidate=candidate,
+            )
         review_metadata = {
             **(pending.get("metadata") or {}),
             "pending_state": NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value,
@@ -2332,13 +2378,12 @@ class ChatAgentRuntime:
                 pending_request["remote_confirmation"] = SkillAcquisitionRemoteConfirmation.CONFIRM.value
                 pending_result = continuation.get("pending_acquisition_result") or {}
                 pending_candidate = pending_result.get("pending_remote_candidate") or {}
-                if pending_candidate:
-                    pending_request.setdefault(
-                        "confirmed_source_type", pending_candidate.get("source_type")
-                    )
-                    pending_request.setdefault(
-                        "confirmed_source_ref", pending_candidate.get("source_ref")
-                    )
+                source_type = pending_candidate.get("source_type") or pending_result.get("source_type")
+                source_ref = pending_candidate.get("source_ref") or pending_result.get("source_ref")
+                if source_type:
+                    pending_request["confirmed_source_type"] = source_type
+                if source_ref:
+                    pending_request["confirmed_source_ref"] = source_ref
             else:
                 pending_request["dependency_confirmation"] = SkillAcquisitionDependencyConfirmation.CONFIRM.value
                 pending_result = continuation.get("pending_acquisition_result") or {}
@@ -2378,7 +2423,6 @@ class ChatAgentRuntime:
         *,
         dialog_intent: DialogIntentDecision | None = None,
     ) -> dict[str, Any]:
-        normalized = (prompt or "").strip().lower()
         metadata = pending.get("metadata") or {}
         gap = metadata.get("recoverable_capability_gap") or {}
         if dialog_intent and dialog_intent.intent == DialogIntentType.REJECT_OR_CANCEL and dialog_intent.safe_to_advance:
@@ -2402,7 +2446,35 @@ class ChatAgentRuntime:
                     "dialog_intent": dialog_intent.model_dump(mode="json"),
                 },
             )
-        if any(term in normalized for term in ["降级", "基础", "已有", "covered", "degraded"]):
+        choice = await self._map_recovery_option(
+            prompt=prompt,
+            pending=pending,
+            allowed_options=["remote_search", "degrade_continue", "cancel"],
+            failure_evidence=gap,
+        )
+        selected = str(choice.get("recovery_option") or "")
+        if selected == "cancel":
+            self._clear_pending_state(session_id)
+            content = "已取消继续创建完整方案。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="completed",
+                step_count=1,
+                agent_name="P2-8-auto-compose",
+            )
+            return self._chat_return(
+                content,
+                "success",
+                session_id,
+                run_id,
+                {
+                    "pending_state": "cancelled",
+                    "recoverable_capability_gap": gap,
+                    "recovery_policy_evidence": choice.get("policy_evidence") or {},
+                },
+            )
+        if selected == "degrade_continue":
             self._clear_pending_state(session_id)
             content = "已选择先用已覆盖能力生成基础方案；缺失能力未被 mock 或不匹配能力替代。"
             self._record_assistant_message(
@@ -2421,33 +2493,38 @@ class ChatAgentRuntime:
                     "degraded": True,
                     "recoverable_capability_gap": gap,
                     "policy_evidence": gap.get("policy_evidence") or {},
+                    "recovery_policy_evidence": choice.get("policy_evidence") or {},
                     "dialog_intent": dialog_intent.model_dump(mode="json")
                     if dialog_intent
                     else {},
                 },
             )
-        if any(term in normalized for term in ["远程", "继续", "查找", "remote", "continue"]):
-            content = "我会继续保留缺失能力的远程查找选择；实际安装或依赖操作仍需要后续明确确认。"
-            self._save_pending_state(session_id, pending)
-            self._record_assistant_message(
-                session_id,
-                content=content,
-                status="waiting_input",
-                step_count=1,
-                agent_name="P2-8-auto-compose",
-            )
-            return self._chat_return(
-                content,
-                "waiting_input",
+        if selected == "remote_search":
+            original = pending.get("original_user_input") or prompt
+            request = {
+                "user_need": original,
+                "user_id": "default_user",
+                "validation_inputs": self._adjustment_validation_inputs(original, "", {}),
+                "auto_save": False,
+                "allow_local_search": True,
+                "allow_remote_search": True,
+                "allow_create_fallback": True,
+                "max_first_level_skills": self._max_first_level_skills_for_need(original),
+                "source_run_id": run_id,
+            }
+            result = await auto_compose_second_level_skill(request)
+            return await self._handle_auto_compose_chat_result(
                 session_id,
                 run_id,
-                {
-                    "pending_state": NaturalLanguagePendingStateType.AUTO_COMPOSE_CAPABILITY_CHOICE.value,
+                result,
+                original_user_input=original,
+                fallback_reason="remote_search_requested_for_missing_capability",
+                dialog_intent=dialog_intent,
+                extra_metadata={
                     "recoverable_capability_gap": gap,
                     "remote_search_requested": True,
-                    "policy_evidence": gap.get("policy_evidence") or {},
+                    "recovery_policy_evidence": choice.get("policy_evidence") or {},
                 },
-                requires_input=True,
             )
         self._save_pending_state(session_id, pending)
         content = "请选择：继续远程查找缺失能力、先用已有能力生成基础方案，或取消。"
@@ -2469,6 +2546,190 @@ class ChatAgentRuntime:
                 "policy_evidence": gap.get("policy_evidence") or {},
             },
             requires_input=True,
+        )
+
+    def _execution_recovery_pending_return(
+        self,
+        *,
+        session_id: str,
+        run_id: str,
+        content: str,
+        original_user_input: str,
+        failure_evidence: dict[str, Any],
+        confirmed_inputs: dict[str, Any],
+        metadata: dict[str, Any],
+        skill_id: str = "",
+        candidate: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        options = self._execution_recovery_options(
+            str(failure_evidence.get("failure_type") or failure_evidence.get("error_code") or "")
+        )
+        pending = NaturalLanguagePendingState(
+            state_type=NaturalLanguagePendingStateType.EXECUTION_RECOVERY_CHOICE,
+            original_user_input=original_user_input,
+            candidate=candidate or {},
+            collected_inputs=confirmed_inputs,
+            metadata={
+                **metadata,
+                "pending_state": NaturalLanguagePendingStateType.EXECUTION_RECOVERY_CHOICE.value,
+                "skill_id": skill_id,
+                "failure_evidence": failure_evidence,
+                "recovery_options": options,
+            },
+        )
+        self._save_pending_state(session_id, pending)
+        readable = content or self._render_failure_response(failure_evidence)
+        self._record_assistant_message(
+            session_id,
+            content=readable,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-11-recovery",
+        )
+        return self._chat_return(
+            readable,
+            "waiting_input",
+            session_id,
+            run_id,
+            {
+                **metadata,
+                "pending_state": NaturalLanguagePendingStateType.EXECUTION_RECOVERY_CHOICE.value,
+                "failure_evidence": failure_evidence,
+                "recovery_options": options,
+            },
+            requires_input=True,
+        )
+
+    async def _handle_execution_recovery_choice(
+        self,
+        prompt: str,
+        session_id: str,
+        run_id: str,
+        pending: dict[str, Any],
+        *,
+        dialog_intent: DialogIntentDecision | None = None,
+    ) -> dict[str, Any]:
+        if dialog_intent and dialog_intent.intent == DialogIntentType.REJECT_OR_CANCEL and dialog_intent.safe_to_advance:
+            self._clear_pending_state(session_id)
+            content = "已取消本次恢复操作。"
+            self._record_assistant_message(
+                session_id,
+                content=content,
+                status="completed",
+                step_count=1,
+                agent_name="P2-11-recovery",
+            )
+            return self._chat_return(
+                content,
+                "success",
+                session_id,
+                run_id,
+                {"pending_state": "cancelled", "dialog_intent": dialog_intent.model_dump(mode="json")},
+            )
+        metadata = pending.get("metadata") or {}
+        failure_evidence = dict(metadata.get("failure_evidence") or {})
+        allowed_options = list(metadata.get("recovery_options") or [])
+        choice = await self._map_recovery_option(
+            prompt=prompt,
+            pending=pending,
+            allowed_options=allowed_options,
+            failure_evidence=failure_evidence,
+        )
+        selected = str(choice.get("recovery_option") or "")
+        next_pending = dict(pending)
+        next_pending["metadata"] = {
+            **(pending.get("metadata") or {}),
+            "selected_recovery_option": selected,
+            "recovery_policy_evidence": choice.get("policy_evidence") or {},
+            "dialog_intent": dialog_intent.model_dump(mode="json") if dialog_intent else {},
+        }
+        self._save_pending_state(session_id, next_pending)
+        content = (
+            f"已记录恢复选择：{selected}。"
+            if selected
+            else "请说明要继续等待、重试、换能力、远程搜索、降级继续，还是取消。"
+        )
+        self._record_assistant_message(
+            session_id,
+            content=content,
+            status="waiting_input",
+            step_count=1,
+            agent_name="P2-11-recovery",
+        )
+        return self._chat_return(
+            content,
+            "waiting_input",
+            session_id,
+            run_id,
+            {
+                "pending_state": NaturalLanguagePendingStateType.EXECUTION_RECOVERY_CHOICE.value,
+                "selected_recovery_option": selected,
+                "dialog_intent": dialog_intent.model_dump(mode="json") if dialog_intent else {},
+            },
+            requires_input=True,
+        )
+
+    @staticmethod
+    def _execution_recovery_options(failure_type: str) -> list[str]:
+        base = ["retry", "cancel"]
+        if "timeout" in failure_type:
+            return ["wait", "retry", "switch_capability", "remote_search", "degrade_continue", "cancel"]
+        if "capability" in failure_type or "dependency" in failure_type:
+            return ["remote_search", "degrade_continue", "cancel"]
+        return [*base, "switch_capability", "remote_search", "degrade_continue"]
+
+    async def _map_recovery_option(
+        self,
+        *,
+        prompt: str,
+        pending: dict[str, Any],
+        allowed_options: list[str],
+        failure_evidence: dict[str, Any],
+    ) -> dict[str, Any]:
+        allowed = [item for item in allowed_options if item]
+        decision = await policy_service.normalize_arguments(
+            PolicyContext(
+                policy_task=PolicyTask.TOOL_ARGUMENTS,
+                user_text=prompt,
+                original_user_input=pending.get("original_user_input") or "",
+                pending_state=pending,
+                known_inputs={},
+                required_inputs=["recovery_option"],
+                tool_context={
+                    "allowed_fields": ["recovery_option"],
+                    "allowed_values": {"recovery_option": allowed},
+                    "failure_evidence": failure_evidence,
+                    "instruction": (
+                        "Map the user's recovery reply to exactly one allowed recovery_option. "
+                        "Return empty normalized_inputs when the reply is ambiguous."
+                    ),
+                },
+                risk_level=PolicyRisk.MEDIUM,
+            ),
+            fallback_inputs={},
+        )
+        option = str(decision.normalized_inputs.get("recovery_option") or "")
+        if option not in allowed:
+            option = ""
+        return {
+            "recovery_option": option,
+            "policy_evidence": policy_service.evidence(decision),
+        }
+
+    @staticmethod
+    def _render_failure_response(failure: dict[str, Any]) -> str:
+        reason = (
+            failure.get("message")
+            or failure.get("summary")
+            or failure.get("error")
+            or failure.get("error_code")
+            or "执行没有返回可用结果"
+        )
+        failure_type = failure.get("failure_type") or failure.get("error_code") or "execution_failed"
+        options = "、".join(ChatAgentRuntime._execution_recovery_options(str(failure_type)))
+        return (
+            f"执行没有完成：{reason}。影响：当前结果未作为成功保存或触发。"
+            f"你可以选择：{options}。"
         )
 
     async def _auto_compose_missing_input_pending(
@@ -2565,7 +2826,9 @@ class ChatAgentRuntime:
         original_user_input: str,
         fallback_reason: str,
         dialog_intent: DialogIntentDecision | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        extra_metadata = dict(extra_metadata or {})
         payload = self._dump_model(result)
         if payload.get("status") == "failed":
             recoverable_inputs = await self._auto_compose_missing_input_pending(
@@ -2597,6 +2860,7 @@ class ChatAgentRuntime:
                         "auto_compose_continuation": continuation,
                         "auto_compose_failure": payload,
                         "fallback_reason": fallback_reason,
+                        **extra_metadata,
                     },
                 )
                 self._save_pending_state(session_id, pending)
@@ -2629,6 +2893,7 @@ class ChatAgentRuntime:
                     {
                         "pending_state": pending_type.value,
                         "auto_compose_continuation": continuation,
+                        **extra_metadata,
                         "dialog_intent": dialog_intent.model_dump(mode="json")
                         if dialog_intent
                         else {},
@@ -2645,6 +2910,30 @@ class ChatAgentRuntime:
             )
             if recoverable_gap is not None:
                 return recoverable_gap
+            if payload.get("recoverable"):
+                failure = {
+                    "failure_type": str(payload.get("stage") or "auto_compose_failure"),
+                    "error_code": str(payload.get("error_code") or "AUTO_COMPOSE_FAILED"),
+                    "message": str(
+                        payload.get("message")
+                        or "自动创建候选时遇到可恢复失败。"
+                    ),
+                    "recoverable": True,
+                    "details": payload.get("details") or {},
+                }
+                return self._execution_recovery_pending_return(
+                    session_id=session_id,
+                    run_id=run_id,
+                    content=self._render_failure_response(failure),
+                    original_user_input=original_user_input,
+                    failure_evidence=failure,
+                    confirmed_inputs={},
+                    metadata={
+                        "auto_compose_failure": payload,
+                        "fallback_reason": fallback_reason,
+                        **extra_metadata,
+                    },
+                )
             content = "自动创建完整候选失败：" + json.dumps(payload, ensure_ascii=False)
             self._record_assistant_message(
                 session_id,
@@ -2819,23 +3108,43 @@ class ChatAgentRuntime:
         manifest: dict[str, Any],
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         input_schema = manifest.get("input_schema") if isinstance(manifest, dict) else {}
-        required = list(input_schema.keys()) if isinstance(input_schema, dict) and input_schema else ["query"]
+        explicit_required = manifest.get("required_inputs") if isinstance(manifest, dict) else None
+        if isinstance(explicit_required, list) and explicit_required:
+            required = [str(item) for item in explicit_required if str(item or "").strip()]
+        elif isinstance(input_schema, dict) and isinstance(input_schema.get("required"), list):
+            required = [
+                str(item)
+                for item in input_schema.get("required") or []
+                if str(item or "").strip()
+            ]
+        elif isinstance(input_schema, dict) and "query" in input_schema:
+            required = ["query"]
+        else:
+            required = list(input_schema.keys()) if isinstance(input_schema, dict) and input_schema else ["query"]
+        provider_schema = manifest.get("provider_config_schema") if isinstance(manifest, dict) else {}
+        resolver_targets = {
+            str(field)
+            for resolver in (manifest.get("resolvers") or [])
+            if isinstance(resolver, dict)
+            for field in (resolver.get("target_fields") or [])
+            if str(field or "").strip()
+        }
+        if isinstance(provider_schema, dict):
+            provider_required = [
+                item for item in required_paths(provider_schema) if item not in resolver_targets
+            ]
+            required = list(dict.fromkeys([*required, *provider_required]))
+        contract_fields = self._provider_passthrough_fields(
+            manifest=manifest,
+            allowed_fields=[],
+        )
         allowed = list(
             dict.fromkeys(
                 [
                     *required,
                     *fallback_inputs.keys(),
+                    *contract_fields,
                     "query",
-                    "city",
-                    "location",
-                    "destination",
-                    "to_city",
-                    "from_city",
-                    "date",
-                    "date_range",
-                    "travelers",
-                    "keyword",
-                    "search_query",
                 ]
             )
         )
@@ -2854,7 +3163,14 @@ class ChatAgentRuntime:
                     "platform": manifest.get("platform", ""),
                     "category": manifest.get("category", ""),
                 },
-                tool_context={"allowed_fields": allowed},
+                tool_context={
+                    "allowed_fields": allowed,
+                    "schema_contract": {
+                        "input_schema": input_schema or {},
+                        "provider_config_schema": provider_schema or {},
+                        "resolver_target_fields": sorted(resolver_targets),
+                    },
+                },
                 risk_level=PolicyRisk.MEDIUM,
             ),
             fallback_inputs=fallback_inputs,
@@ -2863,7 +3179,63 @@ class ChatAgentRuntime:
         for key, value in (decision.normalized_inputs or {}).items():
             if key in allowed and value not in (None, ""):
                 normalized[key] = value
-        return normalized, policy_service.evidence(decision)
+        provider_config = {
+            key: value
+            for key, value in (decision.provider_config or {}).items()
+            if value not in (None, "")
+        }
+        if provider_config:
+            normalized["adapter_config"] = {
+                **dict(normalized.get("adapter_config") or {}),
+                **provider_config,
+            }
+        normalized = apply_provider_mappings(normalized, provider_schema or {})
+        timeout_seconds, timeout_source = self._execution_timeout_policy(manifest)
+        adapter_config = dict(normalized.get("adapter_config") or {})
+        for key in self._provider_passthrough_fields(manifest=manifest, allowed_fields=allowed):
+            if normalized.get(key) not in (None, "") and adapter_config.get(key) in (None, ""):
+                adapter_config[key] = normalized[key]
+        if adapter_config.get("timeout") in (None, ""):
+            adapter_config["timeout"] = timeout_seconds
+        normalized["adapter_config"] = adapter_config
+        resolver_evidence: list[dict[str, Any]] = []
+        resolver_errors: list[dict[str, Any]] = []
+        resolvers = manifest.get("resolvers") if isinstance(manifest, dict) else []
+        if isinstance(resolvers, list) and resolvers:
+            normalized, resolver_evidence, resolver_errors = await apply_resolvers(
+                inputs=normalized,
+                manifest=manifest,
+            )
+            normalized = apply_provider_mappings(normalized, provider_schema or {})
+        evidence = policy_service.evidence(decision)
+        if resolver_evidence:
+            evidence["resolver_evidence"] = resolver_evidence
+            evidence["provider_config"] = dict(normalized.get("adapter_config") or {})
+        else:
+            evidence["provider_config"] = dict(normalized.get("adapter_config") or {})
+        evidence["execution_timeout"] = {
+            "timeout_seconds": timeout_seconds,
+            "source": timeout_source,
+            "priority": [
+                "per_step_execution_policy",
+                "skill_manifest_execution_policy",
+                "provider_adapter_default",
+                "global_default",
+            ],
+        }
+        if resolver_errors:
+            evidence["safety_blocks"] = [
+                *(evidence.get("safety_blocks") or []),
+                *[
+                    {
+                        "code": item.get("error_code") or "resolver_failed",
+                        "message": item.get("message") or "Resolver failed.",
+                        "recoverable": True,
+                    }
+                    for item in resolver_errors
+                ],
+            ]
+        return normalized, evidence
 
     async def _execute_acquired_first_level_skill(
         self,
@@ -2886,24 +3258,114 @@ class ChatAgentRuntime:
             fallback_inputs={"query": prompt},
             manifest=manifest,
         )
+        resolver_blocks = [
+            item
+            for item in (execution_policy_evidence.get("safety_blocks") or [])
+            if str(item.get("code") or "").startswith("geo_")
+            or str(item.get("code") or "").startswith("resolver")
+        ]
+        if resolver_blocks:
+            failure = {
+                "failure_type": "resolver_ambiguous",
+                "error_code": resolver_blocks[0].get("code") or "resolver_failed",
+                "message": resolver_blocks[0].get("message") or "地点解析不确定。",
+                "recoverable": True,
+                "resolver_evidence": execution_policy_evidence.get("resolver_evidence") or [],
+            }
+            return False, self._render_failure_response(failure), {
+                "status": "failed",
+                "skill_id": skill_id,
+                "inputs": inputs,
+                "policy_evidence": execution_policy_evidence or policy_evidence,
+                "error_code": failure["error_code"],
+                "failure_evidence": failure,
+                "recoverable": True,
+                "recovery_options": self._execution_recovery_options(failure["failure_type"]),
+                "rendered_execution": {},
+                "provider_failure": failure,
+            }
+        missing_required_blocks = [
+            item
+            for item in (execution_policy_evidence.get("safety_blocks") or [])
+            if item.get("code") == "missing_required_input"
+        ]
+        if missing_required_blocks:
+            failure = {
+                "failure_type": "missing_required_input",
+                "error_code": "first_level_missing_required_input",
+                "message": missing_required_blocks[0].get("message")
+                or "能力执行缺少 contract 要求的输入。",
+                "recoverable": True,
+                "missing_inputs": [
+                    item.get("field")
+                    for item in missing_required_blocks
+                    if item.get("field")
+                ],
+            }
+            return False, self._render_failure_response(failure), {
+                "status": "failed",
+                "skill_id": skill_id,
+                "inputs": inputs,
+                "policy_evidence": execution_policy_evidence or policy_evidence,
+                "error_code": failure["error_code"],
+                "failure_evidence": failure,
+                "recoverable": True,
+                "recovery_options": self._execution_recovery_options(failure["failure_type"]),
+                "rendered_execution": {},
+                "provider_failure": failure,
+            }
         skill_engine = SkillEngineExecuteTool()
         skill_engine.bind_tool_collection(ToolCollection(DataIngestFetchTool(), CommandExecute()))
+        timeout_seconds, timeout_source = self._execution_timeout_policy(manifest)
         try:
-            tool_result = await skill_engine.execute(
-                skill_id=skill_id,
-                inputs=inputs,
-                run_id=f"{run_id}_first_level",
+            tool_result = await asyncio.wait_for(
+                skill_engine.execute(
+                    skill_id=skill_id,
+                    inputs=inputs,
+                    run_id=f"{run_id}_first_level",
+                ),
+                timeout=timeout_seconds,
             )
+        except asyncio.TimeoutError:
+            failure = {
+                "failure_type": "provider_timeout",
+                "error_code": "first_level_execution_timeout",
+                "message": f"一级能力执行超过 {timeout_seconds:.0f} 秒仍未完成。",
+                "recoverable": True,
+                "timeout_seconds": timeout_seconds,
+                "timeout_source": timeout_source,
+            }
+            return False, self._render_failure_response(failure), {
+                "status": "failed",
+                "skill_id": skill_id,
+                "inputs": inputs,
+                "policy_evidence": execution_policy_evidence or policy_evidence,
+                "error_code": failure["error_code"],
+                "failure_evidence": failure,
+                "recoverable": True,
+                "recovery_options": self._execution_recovery_options(failure["failure_type"]),
+                "rendered_execution": {},
+                "provider_failure": failure,
+            }
         except Exception as exc:
+            failure = {
+                "failure_type": "provider_failure",
+                "error_code": "first_level_execution_exception",
+                "message": str(exc),
+                "recoverable": True,
+            }
             return False, f"一级能力执行失败：{exc}", {
                 "status": "failed",
                 "skill_id": skill_id,
                 "inputs": inputs,
                 "policy_evidence": execution_policy_evidence or policy_evidence,
-                "error_code": "first_level_execution_exception",
+                "error_code": failure["error_code"],
                 "error": str(exc),
+                "failure_evidence": failure,
+                "recoverable": True,
+                "recovery_options": self._execution_recovery_options(failure["failure_type"]),
                 "rendered_execution": {},
-                "provider_failure": {},
+                "provider_failure": failure,
             }
         report = self._json_dict(getattr(tool_result, "output", None))
         if not report and getattr(tool_result, "error", None):
@@ -2960,10 +3422,95 @@ class ChatAgentRuntime:
             "provider_failure": provider_failure,
         }
         if not tool_result.success:
-            return False, getattr(tool_result, "error_summary", None) or "First-level Skill execution failed.", metadata
+            failure = {
+                "failure_type": "provider_failure",
+                "error_code": getattr(tool_result, "error_code", "") or "first_level_execution_failed",
+                "message": getattr(tool_result, "error_summary", None)
+                or getattr(tool_result, "error", None)
+                or "First-level Skill execution failed.",
+                "recoverable": True,
+                "tool_result_status": getattr(tool_result, "status", ""),
+            }
+            metadata.update(
+                {
+                    "failure_evidence": failure,
+                    "recoverable": True,
+                    "recovery_options": self._execution_recovery_options(failure["failure_type"]),
+                    "provider_failure": failure,
+                }
+            )
+            return False, self._render_failure_response(failure), metadata
         if provider_failure:
+            metadata.update(
+                {
+                    "failure_evidence": provider_failure,
+                    "recoverable": True,
+                    "recovery_options": self._execution_recovery_options("provider_failure"),
+                }
+            )
             return False, rendered.user_facing_answer, metadata
         return True, rendered.user_facing_answer, metadata
+
+    @staticmethod
+    def _execution_timeout_seconds(manifest: dict[str, Any]) -> float:
+        return ChatAgentRuntime._execution_timeout_policy(manifest)[0]
+
+    @staticmethod
+    def _provider_passthrough_fields(
+        *,
+        manifest: dict[str, Any],
+        allowed_fields: list[str],
+    ) -> list[str]:
+        fields: list[str] = []
+
+        def add(value: Any) -> None:
+            text = str(value or "").strip()
+            if text and text not in fields:
+                fields.append(text)
+
+        provider_schema = manifest.get("provider_config_schema") if isinstance(manifest, dict) else {}
+        input_schema = manifest.get("input_schema") if isinstance(manifest, dict) else {}
+        for key in schema_field_names(
+            input_schema if isinstance(input_schema, dict) else {},
+            provider_schema if isinstance(provider_schema, dict) else {},
+        ):
+            add(key)
+        for resolver in manifest.get("resolvers") or []:
+            if not isinstance(resolver, dict):
+                continue
+            for group_name in ("target_fields", "provider_fields"):
+                values = resolver.get(group_name) or []
+                if isinstance(values, dict):
+                    values = values.keys()
+                for key in values if isinstance(values, list) else []:
+                    add(key)
+        for key in allowed_fields:
+            add(key)
+        return fields
+
+    @staticmethod
+    def _execution_timeout_policy(manifest: dict[str, Any]) -> tuple[float, str]:
+        policy = manifest.get("execution_policy") if isinstance(manifest, dict) else {}
+        value = policy.get("timeout_seconds") if isinstance(policy, dict) else None
+        try:
+            if value not in (None, ""):
+                return max(5.0, min(float(value), 3600.0)), "skill_manifest_execution_policy"
+        except (TypeError, ValueError):
+            pass
+        return 60.0, "global_default"
+
+    @staticmethod
+    def _second_level_execution_timeout_policy(candidate: dict[str, Any]) -> tuple[float, str]:
+        policy = candidate.get("execution_policy") if isinstance(candidate, dict) else {}
+        if not isinstance(policy, dict):
+            policy = {}
+        value = policy.get("timeout_seconds")
+        try:
+            if value not in (None, ""):
+                return max(5.0, min(float(value), 3600.0)), "candidate_execution_policy"
+        except (TypeError, ValueError):
+            pass
+        return 300.0, "global_default"
 
     @staticmethod
     def _first_level_execution_summary(report: dict[str, Any], tool_result: Any) -> dict[str, Any]:
@@ -3172,6 +3719,24 @@ class ChatAgentRuntime:
             self._mark_session_active(
                 session_id, agent_name="P2-6B-first-level", step_count=1
             )
+            if not execution_ok and execution_metadata.get("recoverable"):
+                return self._execution_recovery_pending_return(
+                    session_id=session_id,
+                    run_id=run_id,
+                    content=execution_content,
+                    original_user_input=prompt,
+                    failure_evidence=execution_metadata.get("failure_evidence")
+                    or execution_metadata.get("provider_failure")
+                    or {},
+                    confirmed_inputs=execution_metadata.get("inputs") or {},
+                    metadata={
+                        **metadata,
+                        "route_type": "first_level_route",
+                        "acquisition": payload,
+                        "execution": execution_metadata,
+                    },
+                    skill_id=execution_metadata.get("skill_id") or payload.get("skill_id", ""),
+                )
             return self._chat_return(
                 execution_content,
                 "success" if execution_ok else "failed",
@@ -3256,13 +3821,12 @@ class ChatAgentRuntime:
         if reply and not ignored_reply:
             extraction_texts.append(reply)
         source_text = " ".join(extraction_texts)
-        normalized = self._normalize_natural_inputs(source_text)
         for text in extraction_texts:
             values.update(self._extract_explicit_inputs(text, required))
 
         if "query" in required and not values.get("query"):
             query_source = original or ("" if ignored_reply else reply)
-            values["query"] = self._natural_query_from_text(query_source)
+            values["query"] = query_source.strip()
 
         for key in required:
             if key in {"query"}:
@@ -3273,14 +3837,6 @@ class ChatAgentRuntime:
             if explicit.get(key):
                 values[key] = explicit[key]
                 continue
-            normalized_value = self._normalized_value_for_key(normalized, key)
-            if normalized_value:
-                values[key] = normalized_value
-                continue
-            natural = self._extract_natural_input(source_text, key)
-            if natural:
-                values[key] = natural
-
         if self._parameter_extraction_classifier is not None:
             missing_after_rules = [key for key in required if not values.get(key)]
             if missing_after_rules:
@@ -3305,7 +3861,7 @@ class ChatAgentRuntime:
                 original_user_input=original,
                 pending_state=pending,
                 known_inputs=values,
-                required_inputs=required,
+                required_inputs=[],
                 skill_context={
                     "candidate": pending.get("candidate") or {},
                     "route_result": pending.get("route_result") or {},
@@ -3352,56 +3908,7 @@ class ChatAgentRuntime:
 
     @staticmethod
     def _normalize_natural_inputs(text: str) -> dict[str, Any]:
-        value = text or ""
-        normalized: dict[str, Any] = {}
-        date_match = re.search(
-            r"((?:20\d{2}年)?\d{1,2}月\d{1,2}日)\s*(?:到|至|—|-|~)\s*((?:20\d{2}年)?\d{1,2}月\d{1,2}日)",
-            value,
-        )
-        if date_match:
-            normalized["date_range"] = f"{date_match.group(1)}到{date_match.group(2)}"
-        else:
-            iso_match = re.search(
-                r"(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s*(?:到|至|-|~)\s*20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})?)",
-                value,
-            )
-            if iso_match:
-                normalized["date_range"] = iso_match.group(1).strip()
-            elif "下周末" in value:
-                normalized["date_range"] = "下周末"
-            elif "周末" in value:
-                normalized["date_range"] = "周末"
-            elif "后天" in value:
-                normalized["date_range"] = "后天"
-            elif "明天" in value:
-                normalized["date_range"] = "明天"
-            elif any(term in value for term in ["两天", "2天", "二天"]):
-                normalized["date_range"] = "两天"
-        travelers_patterns = [
-            r"两个大人一个孩子",
-            r"两个大人.*?一个孩子",
-            r"一大一小",
-            r"一家三口",
-            r"一个孩子",
-            r"带孩子",
-            r"\d+\s*个?大人\s*\d+\s*个?孩子",
-            r"\d+\s*个?孩子",
-        ]
-        for pattern in travelers_patterns:
-            match = re.search(pattern, value)
-            if match:
-                normalized["travelers"] = match.group(0)
-                break
-        city_match = re.search(
-            r"(?:去|到|在)([\u4e00-\u9fff]{2,8})(?:玩|旅游|旅行|出差|行程|会议|活动|门票|酒店|天气)",
-            value,
-        ) or re.search(
-            r"(?:安排|更新这个)([\u4e00-\u9fff]{2,8})(?:行程|会议|活动|门票|酒店|天气)",
-            value,
-        )
-        if city_match:
-            normalized["location"] = city_match.group(1)
-        return normalized
+        return {}
 
     @staticmethod
     def _normalized_value_for_key(values: dict[str, Any], key: str) -> Any:
@@ -3469,90 +3976,11 @@ class ChatAgentRuntime:
 
     @staticmethod
     def _extract_natural_input(text: str, key: str) -> str:
-        normalized = ChatAgentRuntime._normalize_natural_inputs(text)
-        value = ChatAgentRuntime._normalized_value_for_key(normalized, key)
-        if value:
-            return str(value)
-        lowered_key = key.lower()
-        if lowered_key in {
-            "trip_dates",
-            "travel_dates",
-            "date_range",
-            "dates",
-            "trip_date",
-            "travel_date",
-            "date_info",
-            "travel_date_info",
-            "trip_dates_info",
-        }:
-            date_match = re.search(
-                r"(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s*(?:到|至|-|~)\s*20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})?)",
-                text,
-            )
-            if date_match:
-                return date_match.group(1).strip()
-            if "下周末" in text:
-                return "下周末"
-            if "周末" in text:
-                return "周末"
-            if any(term in text for term in ["两天", "2天", "二天"]):
-                return "两天"
-            if "明天" in text:
-                return "明天"
-        if lowered_key in {
-            "city",
-            "destination",
-            "location",
-            "place",
-            "target_city",
-            "destination_city",
-            "travel_destination",
-            "destination_info",
-            "location_info",
-        }:
-            for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州", "天津"]:
-                if city in text:
-                    return city
-        if lowered_key in {
-            "travelers",
-            "travellers",
-            "traveler",
-            "traveller",
-            "people",
-            "party",
-            "travelers_info",
-            "travellers_info",
-            "traveler_info",
-            "traveller_info",
-            "people_info",
-            "party_info",
-        }:
-            normalized_value = ChatAgentRuntime._normalized_value_for_key(normalized, "travelers")
-            if normalized_value:
-                return str(normalized_value)
         return ""
 
     @staticmethod
     def _natural_query_from_text(text: str) -> str:
-        cleaned = (text or "").strip()
-        if not cleaned:
-            return ""
-        cleaned = re.sub(r"^(请|麻烦|帮我|帮忙|可以|能不能|请帮我)+", "", cleaned)
-        trailing_patterns = [
-            r"(，|,|。)?并且以后.*$",
-            r"(，|,|。)?以后可以.*$",
-            r"(，|,|。)?以后.*复用.*$",
-            r"(，|,|。)?下次.*$",
-            r"(，|,|。)?保存.*$",
-        ]
-        for pattern in trailing_patterns:
-            cleaned = re.sub(pattern, "", cleaned)
-        cleaned = re.sub(r"(查一下|查询|查|看看|看一下|获取|预报)", "", cleaned)
-        cleaned = re.sub(r"(明天|后天|今天|未来\d+天|未来一周|一周)的天气", r"\1天气", cleaned)
-        cleaned = re.sub(r"\s+", "", cleaned)
-        if "天气" in text and "天气" not in cleaned:
-            cleaned += "天气"
-        return cleaned.strip(" ，,。.!！?？") or (text or "").strip()
+        return (text or "").strip()
 
     async def _classify_dialog_intent(
         self, text: str, pending: dict[str, Any]
@@ -3583,6 +4011,14 @@ class ChatAgentRuntime:
                     else DialogIntentDecision.model_validate(raw)
                 )
                 if decision.confidence >= 0.45:
+                    if decision.intent == DialogIntentType.ADJUSTMENT_REQUEST and decision.safe_to_advance:
+                        evidence = dict(decision.policy_evidence or {})
+                        evidence.setdefault("allowed_action", "adjustment_request")
+                        evidence.setdefault(
+                            "next_mutation",
+                            "auto_compose_adjusted_second_level_skill",
+                        )
+                        decision = decision.model_copy(update={"policy_evidence": evidence})
                     policy_evidence = policy_service.evidence(
                         self._dialog_policy_from_intent(
                             decision,
@@ -3590,6 +4026,7 @@ class ChatAgentRuntime:
                             pending=pending,
                         )
                     )
+                    policy_evidence.update(decision.policy_evidence or {})
                     return decision.model_copy(update={"policy_evidence": policy_evidence})
             except Exception as exc:
                 deterministic = deterministic.model_copy(
@@ -3607,12 +4044,23 @@ class ChatAgentRuntime:
             context,
             fallback_decision=fallback_policy,
         )
+        if fallback_policy.fallback_reason and not policy_decision.fallback_reason:
+            policy_decision = policy_decision.model_copy(
+                update={"fallback_reason": fallback_policy.fallback_reason}
+            )
         mapped_intent = self._intent_from_policy_decision(policy_decision.decision)
+        action_intent = self._intent_from_policy_decision(policy_decision.allowed_action)
+        if (
+            mapped_intent == DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS
+            and policy_decision.allowed_action in allowed_actions
+            and action_intent != DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS
+        ):
+            mapped_intent = action_intent
         source = (
             NaturalLanguageClassifierSource.LLM
             if policy_decision.source == PolicySource.LLM_AGENT
             else NaturalLanguageClassifierSource.FALLBACK
-            if policy_decision.source == PolicySource.FALLBACK
+            if policy_decision.source in {PolicySource.FALLBACK, PolicySource.TEST_FAKE}
             else NaturalLanguageClassifierSource.DETERMINISTIC
         )
         safe = bool(
@@ -3719,6 +4167,11 @@ class ChatAgentRuntime:
                 "provide_missing_input",
                 "reject_or_cancel",
             ],
+            NaturalLanguagePendingStateType.EXECUTION_RECOVERY_CHOICE.value: [
+                "provide_missing_input",
+                "confirm_execution",
+                "reject_or_cancel",
+            ],
             NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value: [
                 "save",
                 "end_without_save",
@@ -3794,74 +4247,12 @@ class ChatAgentRuntime:
     def _deterministic_dialog_intent(
         self, text: str, pending: dict[str, Any]
     ) -> DialogIntentDecision:
-        normalized = (text or "").strip().lower()
-        state_type = pending.get("state_type") or ""
-        asks_question = any(term in normalized for term in ["?", "？", "为什么", "风险", "是什么", "说明", "怎么"])
-        reject = self._is_rejection(normalized)
-        confirm = self._is_confirmation(normalized)
-
-        intent = DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS
-        safe = False
-        reason = "Reply is ambiguous or asks a question."
-
-        if reject:
-            intent = DialogIntentType.REJECT_OR_CANCEL
-            safe = True
-            reason = "Reply explicitly rejects or cancels."
-        elif state_type == NaturalLanguagePendingStateType.CANDIDATE_CONFIRMATION.value:
-            if confirm and not asks_question:
-                intent = DialogIntentType.CONFIRM_CANDIDATE
-                safe = True
-                reason = "Reply confirms the selected candidate in candidate-confirmation state."
-        elif state_type == NaturalLanguagePendingStateType.PARAMETER_CONFIRMATION.value:
-            if confirm and not asks_question:
-                intent = DialogIntentType.CONFIRM_EXECUTION
-                safe = True
-                reason = "Reply confirms execution in parameter-confirmation state."
-            elif normalized:
-                intent = DialogIntentType.PROVIDE_MISSING_INPUT
-                reason = "Reply may be a parameter correction."
-        elif state_type == NaturalLanguagePendingStateType.INPUT_COMPLETION.value:
-            if normalized and not asks_question:
-                intent = DialogIntentType.PROVIDE_MISSING_INPUT
-                safe = True
-                reason = "Reply provides missing input."
-        elif state_type in {
-            NaturalLanguagePendingStateType.REMOTE_CONFIRMATION.value,
-            NaturalLanguagePendingStateType.DEPENDENCY_CONFIRMATION.value,
-            NaturalLanguagePendingStateType.AUTO_COMPOSE_REMOTE_CONFIRMATION.value,
-            NaturalLanguagePendingStateType.AUTO_COMPOSE_DEPENDENCY_CONFIRMATION.value,
-            NaturalLanguagePendingStateType.TRIGGER_CONFIRMATION.value,
-        }:
-            if confirm and not asks_question:
-                intent = DialogIntentType.CONFIRM_EXECUTION
-                safe = True
-                reason = "Reply explicitly confirms a high-risk acquisition continuation."
-        elif state_type == NaturalLanguagePendingStateType.TRIGGER_CLARIFICATION.value:
-            if normalized and not asks_question:
-                intent = DialogIntentType.PROVIDE_MISSING_INPUT
-                safe = True
-                reason = "Reply provides missing trigger information."
-        elif state_type == NaturalLanguagePendingStateType.POST_EXECUTION_REVIEW.value:
-            if self._is_adjustment_intent(normalized):
-                intent = DialogIntentType.ADJUSTMENT_REQUEST
-                safe = True
-                reason = "Reply asks to adjust the executed capability."
-            elif self._is_end_review_intent(normalized) or reject:
-                intent = DialogIntentType.END_WITHOUT_SAVE
-                safe = True
-                reason = "Reply explicitly ends review without saving."
-            elif self._is_save_intent(normalized):
-                intent = DialogIntentType.SAVE
-                safe = True
-                reason = "Reply explicitly asks to save for reuse."
-
         return DialogIntentDecision(
-            intent=intent,
-            confidence=0.9 if safe else 0.45,
-            reason=reason,
+            intent=DialogIntentType.ASK_QUESTION_OR_AMBIGUOUS,
+            confidence=0.0,
+            reason="LLM-agent dialog policy is required for pending continuation.",
             source=NaturalLanguageClassifierSource.DETERMINISTIC,
-            safe_to_advance=safe,
+            safe_to_advance=False,
         )
 
     def _render_execution_result(
@@ -3917,9 +4308,7 @@ class ChatAgentRuntime:
         if complex_preview and self._has_multiple_first_level_results(execution_summary):
             weather = ""
             if records and self._looks_like_weather(candidate, inputs, records):
-                first = self._select_weather_record(
-                    records, str(inputs.get("query") or original_user_request)
-                )
+                first = self._select_weather_record(records, inputs)
                 extra = first.get("extra") or {}
                 location = first.get("location") or self._weather_location_from_query(
                     inputs.get("query") or original_user_request
@@ -3937,26 +4326,29 @@ class ChatAgentRuntime:
             )
 
         if records and self._looks_like_weather(candidate, inputs, records):
-            first = self._select_weather_record(
-                records, str(inputs.get("query") or original_user_request)
-            )
+            selected_records = self._select_weather_records(records, inputs)
+            first = selected_records[0] if selected_records else self._select_weather_record(records, inputs)
             extra = first.get("extra") or {}
             provider = provider or extra.get("provider") or "unknown"
-            location = first.get("location") or self._weather_location_from_query(
-                inputs.get("query") or original_user_request
-            )
-            date = extra.get("date") or "目标日期"
-            temp_min = extra.get("temperature_min")
-            temp_max = extra.get("temperature_max")
-            rain = extra.get("precipitation_probability_max")
-            wind = extra.get("wind_speed_10m_max")
-            parts = [f"{location} {date} 天气"]
-            if temp_min is not None or temp_max is not None:
-                parts.append(f"气温 {temp_min}~{temp_max}°C")
-            if rain is not None:
-                parts.append(f"降雨概率 {rain}%")
-            if wind is not None:
-                parts.append(f"最大风速 {wind} km/h")
+            rendered_days: list[str] = []
+            for record in selected_records or [first]:
+                rec_extra = record.get("extra") or {}
+                location = record.get("location") or self._weather_location_from_query(
+                    inputs.get("query") or original_user_request
+                )
+                date = rec_extra.get("date") or "目标日期"
+                day_parts = [f"{location} {date} 天气"]
+                temp_min = rec_extra.get("temperature_min")
+                temp_max = rec_extra.get("temperature_max")
+                rain = rec_extra.get("precipitation_probability_max")
+                wind = rec_extra.get("wind_speed_10m_max")
+                if temp_min is not None or temp_max is not None:
+                    day_parts.append(f"气温 {temp_min}~{temp_max}°C")
+                if rain is not None:
+                    day_parts.append(f"降雨概率 {rain}%")
+                if wind is not None:
+                    day_parts.append(f"最大风速 {wind} km/h")
+                rendered_days.append("；".join(day_parts))
             source_text = (
                 "这是 mock 数据，不是真实天气"
                 if "mock" in str(provider).lower()
@@ -3964,7 +4356,7 @@ class ChatAgentRuntime:
             )
             if "mock" in str(provider).lower():
                 limitations.append("mock data")
-            answer = "；".join(parts) + f"。{source_text}。"
+            answer = "\n".join(rendered_days) + f"。{source_text}。"
             return RenderedExecutionResult(
                 user_facing_answer=answer,
                 data_source_summary=source_text,
@@ -4018,11 +4410,7 @@ class ChatAgentRuntime:
         )
         provider_text = str(provider or provider_from_refs or "").lower()
         serialized = json.dumps(execution_summary, ensure_ascii=False).lower()
-        explicit_mock = any(
-            term in str(original_user_request or "").lower()
-            for term in ["mock", "demo", "调试", "开发测试"]
-        )
-        if not explicit_mock and (
+        if (
             "mock" in provider_text
             or "demo" in provider_text
             or "mock-weather" in serialized
@@ -4043,15 +4431,70 @@ class ChatAgentRuntime:
         if (
             provider_backed
             and execution_summary.get("first_level_results")
-            and self._looks_like_weather(candidate, inputs, records)
             and not records
         ):
             return {
                 "error_code": "provider_empty_result",
-                "message": "真实 provider 没有返回可用天气记录，未作为成功结果。",
+                "message": "真实 provider 没有返回可用记录，未作为成功结果。",
                 "provider": provider or provider_from_refs or "unknown",
             }
+        requested_dates = self._requested_dates_from_inputs(inputs)
+        if provider_backed and requested_dates:
+            returned_dates = {
+                str((record.get("extra") or {}).get("date") or record.get("date") or "").strip()
+                for record in records
+                if isinstance(record, dict)
+            }
+            returned_dates.discard("")
+            missing_dates = [item for item in requested_dates if item not in returned_dates]
+            if missing_dates:
+                return {
+                    "error_code": "provider_date_coverage_mismatch",
+                    "message": (
+                        "真实 provider 返回日期未覆盖请求日期，未作为完整成功结果："
+                        + "，".join(missing_dates)
+                    ),
+                    "provider": provider or provider_from_refs or "unknown",
+                }
         return {}
+
+    @staticmethod
+    def _requested_dates_from_inputs(inputs: dict[str, Any]) -> list[str]:
+        raw_values: list[Any] = [
+            inputs.get("target_date"),
+            inputs.get("date"),
+        ]
+        adapter_config = inputs.get("adapter_config") if isinstance(inputs.get("adapter_config"), dict) else {}
+        raw_values.extend([adapter_config.get("target_date"), adapter_config.get("date")])
+        for container in (inputs, adapter_config):
+            date_range = container.get("date_range") if isinstance(container, dict) else None
+            if isinstance(date_range, dict):
+                start = str(date_range.get("start") or date_range.get("from") or "").strip()
+                end = str(date_range.get("end") or date_range.get("to") or "").strip()
+                if start and end:
+                    try:
+                        start_date = dt.date.fromisoformat(start)
+                        end_date = dt.date.fromisoformat(end)
+                    except ValueError:
+                        start_date = end_date = None
+                    if start_date and end_date and start_date <= end_date:
+                        return [
+                            (start_date + dt.timedelta(days=offset)).isoformat()
+                            for offset in range((end_date - start_date).days + 1)
+                        ]
+                raw_values.extend([start, end])
+            elif isinstance(date_range, list):
+                raw_values.extend(date_range)
+            elif date_range not in (None, ""):
+                raw_values.append(date_range)
+        dates: list[str] = []
+        for value in raw_values:
+            if value in (None, ""):
+                continue
+            for match in re.findall(r"20\d{2}-\d{2}-\d{2}", str(value)):
+                if match not in dates:
+                    dates.append(match)
+        return dates
 
     @staticmethod
     def _has_multiple_first_level_results(execution_summary: dict[str, Any]) -> bool:
@@ -4157,132 +4600,71 @@ class ChatAgentRuntime:
         return (str(exc) or exc.__class__.__name__).splitlines()[0][:300]
 
     @staticmethod
+    def _int_or_none(value: Any) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
     def _looks_like_weather(
         candidate: dict[str, Any], inputs: dict[str, Any], records: list[dict[str, Any]]
     ) -> bool:
-        text = json.dumps(candidate, ensure_ascii=False).lower() + json.dumps(
-            inputs, ensure_ascii=False
-        ).lower()
-        if any(term in text for term in ["weather", "forecast", "天气", "预报"]):
-            return True
-        return any("temperature" in json.dumps(record).lower() for record in records)
+        temperature_fields = {
+            "temperature_max",
+            "temperature_min",
+            "temperature_2m_max",
+            "temperature_2m_min",
+            "precipitation_probability_max",
+            "wind_speed_10m_max",
+        }
+        for record in records:
+            extra = record.get("extra") if isinstance(record.get("extra"), dict) else {}
+            if temperature_fields & set(extra.keys()):
+                return True
+        return False
 
     @staticmethod
     def _weather_location_from_query(query: str) -> str:
-        for city in ["上海", "北京", "广州", "深圳", "杭州", "成都", "南京", "苏州"]:
-            if city in str(query):
-                return city
         return str(query or "目标地点")
 
     @staticmethod
-    def _select_weather_record(records: list[dict[str, Any]], query: str) -> dict[str, Any]:
+    def _select_weather_record(records: list[dict[str, Any]], inputs: dict[str, Any]) -> dict[str, Any]:
         if not records:
             return {}
-        if "后天" in query and len(records) > 2:
-            return records[2]
-        if "明天" in query and len(records) > 1:
-            return records[1]
+        adapter_config = inputs.get("adapter_config") if isinstance(inputs.get("adapter_config"), dict) else {}
+        target_date = str(
+            inputs.get("target_date")
+            or inputs.get("date")
+            or adapter_config.get("target_date")
+            or adapter_config.get("date")
+            or ""
+        ).strip()
+        if target_date:
+            for record in records:
+                extra = record.get("extra") if isinstance(record.get("extra"), dict) else {}
+                if str(extra.get("date") or record.get("date") or "").strip() == target_date:
+                    return record
+        index = ChatAgentRuntime._int_or_none(
+            inputs.get("forecast_day_index")
+            or adapter_config.get("forecast_day_index")
+        )
+        if index is not None and 0 <= index < len(records):
+            return records[index]
         return records[0]
 
     @staticmethod
-    def _is_confirmation(text: str) -> bool:
-        normalized = text.strip().lower()
-        return any(
-            term in normalized
-            for term in [
-                "确认",
-                "可以",
-                "就用",
-                "用第",
-                "执行",
-                "开始",
-                "没问题",
-                "yes",
-                "ok",
-                "confirm",
-                "go ahead",
-                "use it",
-            ]
-        )
-
-    @staticmethod
-    def _is_rejection(text: str) -> bool:
-        normalized = text.strip().lower()
-        return any(
-            term in normalized
-            for term in ["取消", "不要", "拒绝", "不确认", "no", "cancel", "reject", "stop"]
-        )
-
-    @staticmethod
-    def _is_save_intent(text: str) -> bool:
-        normalized = text.strip().lower()
-        if any(term in normalized for term in ["不保存", "不用存", "别保存", "don't save", "do not save"]):
-            return False
-        return any(
-            term in normalized
-            for term in [
-                "保存",
-                "存下来",
-                "存下",
-                "存起来",
-                "帮我存",
-                "加入我的空间",
-                "加到我的空间",
-                "以后复用",
-                "以后用",
-                "save it",
-                "save",
-                "reuse",
-            ]
-        )
-
-    @staticmethod
-    def _is_end_review_intent(text: str) -> bool:
-        normalized = text.strip().lower()
-        return any(
-            term in normalized
-            for term in [
-                "不保存",
-                "不用保存",
-                "不用存",
-                "别保存",
-                "结束",
-                "不用了",
-                "就这样",
-                "no save",
-                "don't save",
-                "do not save",
-                "finish",
-                "done",
-            ]
-        )
-
-    @staticmethod
-    def _is_adjustment_intent(text: str) -> bool:
-        normalized = text.strip().lower()
-        return any(
-            term in normalized
-            for term in [
-                "不满意",
-                "调整",
-                "改成",
-                "修改",
-                "重试",
-                "再试",
-                "结果不对",
-                "需要增加",
-                "加上",
-                "同时考虑",
-                "考虑",
-                "不对",
-                "adjust",
-                "change",
-                "revise",
-                "retry",
-                "not satisfied",
-                "wrong",
-            ]
-        )
+    def _select_weather_records(records: list[dict[str, Any]], inputs: dict[str, Any]) -> list[dict[str, Any]]:
+        requested = ChatAgentRuntime._requested_dates_from_inputs(inputs)
+        if not requested:
+            return []
+        by_date: dict[str, dict[str, Any]] = {}
+        for record in records:
+            extra = record.get("extra") if isinstance(record.get("extra"), dict) else {}
+            date = str(extra.get("date") or record.get("date") or "").strip()
+            if date:
+                by_date[date] = record
+        return [by_date[item] for item in requested if item in by_date]
 
     @staticmethod
     def _candidate_display_name(candidate: dict[str, Any]) -> str:
@@ -4333,99 +4715,15 @@ class ChatAgentRuntime:
         text = f"{original} {adjustment}".strip()
         values = dict(inputs)
         values.setdefault("query", text or original or adjustment)
-        normalized = ChatAgentRuntime._normalize_natural_inputs(text)
-        location = ChatAgentRuntime._normalized_value_for_key(normalized, "location")
-        if location:
-            values.setdefault("city", location)
-            values.setdefault("destination", location)
-            values.setdefault("location", location)
-        date_range = ChatAgentRuntime._normalized_value_for_key(normalized, "date_range")
-        if date_range:
-            values.setdefault("trip_dates", date_range)
-            values.setdefault("travel_dates", date_range)
-            values.setdefault("date_range", date_range)
-            values.setdefault("dates", date_range)
-        travelers = ChatAgentRuntime._normalized_value_for_key(normalized, "travelers")
-        if travelers:
-            values.setdefault("travelers", travelers)
-            values.setdefault("people", travelers)
-            values.setdefault("party", travelers)
         return values
 
     @staticmethod
     def _max_first_level_skills_for_need(text: str) -> int:
-        lowered = (text or "").lower()
-        areas = 0
-        if any(term in lowered for term in ["酒店", "住宿", "餐厅", "吃饭", "景点", "门票", "local", "travel", "hotel"]):
-            areas += 1
-        if any(term in lowered for term in ["天气", "weather", "forecast"]):
-            areas += 1
-        if any(term in lowered for term in ["行程", "路线", "安排", "itinerary", "route"]):
-            areas += 1
-        return 3 if areas >= 2 else 1
+        return 3
 
     @staticmethod
-    def _is_insufficiency_rejection(text: str, pending: dict[str, Any]) -> bool:
-        normalized = (text or "").lower()
-        if any(
-            term in normalized
-            for term in [
-                "不满足", "不完整", "只包含", "只有天气", "继续创建", "完整方案",
-                "不够", "缺少", "insufficient", "not enough", "continue",
-            ]
-        ):
-            return True
-        candidate = pending.get("candidate") or {}
-        coverage = candidate.get("capability_coverage") or {}
-        return bool(
-            coverage.get("required_capability_areas")
-            and not coverage.get("coverage_sufficient", True)
-            and any(term in normalized for term in ["继续", "创建", "完整", "方案"])
-        )
-
-    async def _is_candidate_mismatch_rejection(self, text: str, pending: dict[str, Any]) -> bool:
-        candidate = pending.get("candidate") or {}
-        coverage = candidate.get("capability_coverage") or {}
-        constraint_match = coverage.get("constraint_match") or candidate.get("constraint_match") or {}
-        normalized = (text or "").lower()
-        explicit_reject = any(
-            term in normalized
-            for term in [
-                "不对",
-                "不是这个",
-                "错了",
-                "对象错",
-                "城市错",
-                "不要用这个",
-                "重新",
-                "继续",
-                "not this",
-                "wrong",
-            ]
-        )
-        if (
-            explicit_reject
-            and constraint_match.get("is_match") is False
-            and float(constraint_match.get("confidence") or 0.0) >= 0.45
-        ):
-            return True
-        if self._candidate_feedback_classifier is None:
-            return explicit_reject and any(term in normalized for term in ["继续", "重新", "我要的是", "不是"])
-        try:
-            raw = self._candidate_feedback_classifier(text, pending)
-            decision_raw = await raw if inspect.isawaitable(raw) else raw
-            decision = (
-                decision_raw
-                if isinstance(decision_raw, ConstraintMatchDecision)
-                else ConstraintMatchDecision.model_validate(decision_raw)
-            )
-        except Exception:
-            return explicit_reject and any(term in normalized for term in ["继续", "重新", "我要的是", "不是"])
-        return bool(
-            not decision.is_match
-            and decision.confidence >= 0.45
-            and (explicit_reject or decision.mismatched_constraints)
-        )
+    def _should_recompose_candidate(intent: DialogIntentDecision) -> bool:
+        return bool(intent.intent == DialogIntentType.ADJUSTMENT_REQUEST and intent.safe_to_advance)
 
     @staticmethod
     def _candidate_prompt(route_result: NaturalLanguageRouteResult) -> str:
@@ -4518,17 +4816,10 @@ class ChatAgentRuntime:
     @staticmethod
     def _provider_from_refs(refs: list[dict[str, Any]]) -> str:
         for ref in refs:
-            skill_id = str(ref.get("skill_id") or "").lower()
-            name = str(ref.get("name") or "").lower()
-            source = str(ref.get("source_type") or "").lower()
-            if "open_meteo" in skill_id or "open-meteo" in name:
-                return "open_meteo"
-            if "mock" in skill_id or "mock" in name or "mock" in source:
-                return "mock"
-            if ref.get("platform") == "weather" and ref.get("category") == "forecast":
-                return "open_meteo"
-            if source:
-                return source
+            for key in ("provider", "source_type", "platform", "category"):
+                value = str(ref.get(key) or "").strip()
+                if value:
+                    return value
         return ""
 
     @staticmethod

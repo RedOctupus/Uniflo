@@ -37,6 +37,15 @@ Minimum automated scenarios:
 - Remote command placeholder tests cover non-San Diego locations and multiple placeholder syntaxes without manual `verification_inputs`.
 - One-shot first-level retrieval with multiple filters remains `first_level_route` when one first-level capability is sufficient; route correction metadata records `route_correction_reason` and `first_level_sufficient=true`.
 - Real missing-capability auto-compose failure is validated as `auto_compose_capability_choice`, not only covered by automated tests.
+- Contract-declared `geo_coordinates` resolver produces canonical location, latitude, longitude, timezone, confidence, field sources, and resolver evidence before provider execution.
+- Contract mapper accepts arbitrary contract-declared fields, nested objects, arrays, enums, required groups, and oneOf/anyOf alternatives without adding those field names to code.
+- Contract-declared provider mappings populate provider config from normalized inputs without business-field passthrough lists.
+- Contract-declared provider output verification blocks success when returned records do not cover requested normalized inputs.
+- Tianjin weather succeeds through first-level acquisition/execution with resolver evidence and real provider output.
+- Complex Tianjin travel requests do not route to a single weather Skill when required capability coverage includes lodging, food, attractions, itinerary, and weather.
+- Pending continuation confirmation/control text does not overwrite business query or confirmed Skill inputs.
+- Recoverable provider timeout/failure creates `execution_recovery_choice` pending with readable recovery options.
+- Non-tourism complex tasks return recoverable capability choice or structured failure, not chat-only or fake success.
 
 ## Real Validation
 
@@ -62,9 +71,12 @@ PYTHONPATH=. .venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
 
 - chat-only request;
 - first-level weather request through unified acquisition/execution;
+- Tianjin first-level weather request with resolver/provider evidence;
 - first-level local-life/travel request through unified acquisition/execution;
 - remote-only SkillsMP acquisition with local search and create fallback disabled;
 - second-level route or P2-5 fallback for a complex task;
+- complex Tianjin family travel request through candidate confirmation, parameter confirmation, execution or recoverable pending;
+- non-tourism complex request that must not recommend travel/weather candidates and must not fall back to chat-only;
 - missing-capability recovery pending and one continuation choice;
 - candidate confirmation;
 - input completion;
@@ -77,6 +89,7 @@ PYTHONPATH=. .venv/bin/python apps/api/main.py --host 127.0.0.1 --port 8001
 Acceptance checks:
 
 - Open-Meteo appears only as provider-backed Skill/source evidence, not as a chat-service branch.
+- Resolver evidence records canonical location and coordinates or provider-equivalent fields for weather execution.
 - In clean env, weather acquisition reports stable local/default/provider-backed Skill evidence and does not enter `remote_confirmation`.
 - `skills/default/meituan-travel` may be selected only through registry/acquisition data, not chat-service hardcoding.
 - Remote SkillsMP candidates must not be disguised as local/default Skills; selected command before/after placeholder mapping and policy evidence must be recorded.
@@ -85,6 +98,8 @@ Acceptance checks:
 - `帮我找北京故宫附近适合带孩子吃饭和玩的地方` must route as `first_level_route`, execute `skills/default/meituan-travel`, avoid `candidate_confirmation`, and avoid generating a second-level Skill.
 - Complex second-level either reaches candidate/parameter/execution when all required first-level capabilities are available, or missing capability returns a pending choice to continue remote search, continue degraded with covered capabilities, or cancel.
 - `status=failed` with `pending_state=null` is not acceptable for `FIRST_LEVEL_ACQUISITION_FAILED`.
+- Provider timeout, provider failure, resolver ambiguity, dependency required, parameter missing, and missing capability must preserve recoverable pending state when the user can continue.
+- User-facing failure text must explain reason, impact, available choices, and next step; raw internal JSON or `Finished 1 step(s), success=False` alone is not acceptable.
 
 5. If remote install or dependency confirmation is triggered, verify P2-10 semantics:
 
@@ -109,6 +124,9 @@ Acceptance checks:
 - final blocker evidence showing whether prior fallback mapping was replaced by LLM-agent mapping, including non-San Diego candidate output and the real final failure/success reason.
 - route-boundary correction evidence for first-level-sufficient requests.
 - real missing-capability pending evidence and continuation result.
+- resolver evidence and provider config evidence for Tianjin weather.
+- continuation hygiene evidence showing confirmation text was not merged into business query.
+- execution recovery evidence for timeout/failure choices.
 
 ## Cleanup
 

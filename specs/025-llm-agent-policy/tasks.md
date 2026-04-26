@@ -177,6 +177,7 @@
 - Phase 9 tests T061 through T064 can be prepared in parallel before implementation.
 - Phase 10 tests T074 through T078 can be prepared in parallel before implementation.
 - Phase 11 tests T089 through T092 can be prepared in parallel before implementation.
+- Phase 12 tests T103 through T110 can be prepared in parallel before implementation.
 
 ## Implementation Strategy
 
@@ -190,6 +191,7 @@
 8. Closeout continuation: add stable default Open-Meteo Skill, preserve auto-compose failure payload through routing, rerun required validations and real clean-env checks, clean artifacts, and commit using `speckit-git-commit`.
 9. Closeout continuation: add remote command placeholder policy mapping, generic first-level sufficiency route correction, real missing-capability recovery validation, cleanup, and commit using `speckit-git-commit`.
 10. Final closeout: remove prompt-specific command placeholder examples, harden LLM-agent policy payload parsing, prove non-San Diego real SkillsMP placeholder mapping returns `llm_agent` evidence, cleanup, and commit using `speckit-git-commit`.
+11. Mainline blocker closeout: add contract-driven resolver/provider config mapping, capability-coverage route guard, continuation hygiene, timeout recovery pending, readable failure policy, full A-F real validation, cleanup, and commit using `speckit-git-commit`.
 
 ---
 
@@ -283,3 +285,42 @@
 - [X] T100 Run real regressions for Open-Meteo weather, Meituan first-level route boundary, missing-capability recoverable pending, chat-only, and trigger clarification
 - [X] T101 Clean validation-created remote/user Skills, second-level Skills, personal assets, triggers, logs, skill_runs, and runtime artifacts
 - [X] T102 Run git diff --check and final staged-scope review
+
+---
+
+## Phase 12: P2-11 Closeout Mainline Blockers - Contract-Driven Runtime
+
+**Goal**: Make the real `/api/chat` natural-language mainline work for P2-11 by using schema contracts, resolver declarations, provider execution contracts, capability coverage, pending state, and failure evidence rather than concrete Skill/provider/city/business-field branches.
+
+**Independent Test**: Real and automated chat flows cover first-level weather, complex travel, confirmation continuation, timeout recovery, non-tourism complex fallback, save/trigger, remote SkillsMP honesty, and cleanup.
+
+### Tests for Mainline Blockers
+
+- [ ] T103 [P] Add Tianjin weather contract/resolver evidence tests in tests/service/test_chat_natural_language_continuation.py and tests/service/test_data_ingest_fetch_tool.py
+- [ ] T104 [P] Add complex Tianjin travel route coverage tests in tests/skill_library/test_natural_language_routing.py and tests/service/test_chat_natural_language_continuation.py
+- [ ] T105 [P] Add pending continuation no-query-pollution tests in tests/service/test_chat_natural_language_continuation.py
+- [ ] T106 [P] Add generic execution timeout recovery pending tests in tests/service/test_chat_natural_language_continuation.py
+- [ ] T107 [P] Add readable failure response policy tests in tests/service/test_chat_natural_language_continuation.py
+- [ ] T108 [P] Add non-tourism complex recoverable pending tests in tests/skill_library/test_natural_language_routing.py
+- [X] T109 [P] Add schema-driven mapper tests for arbitrary fields, nested objects, arrays, required groups, and resolver normalization in tests/service/test_skill_runtime_input_normalization.py
+- [ ] T110 [P] Add remote SkillsMP failure honesty regression in tests/skill_library/test_skill_acquisition.py
+
+### Implementation for Mainline Blockers
+
+- [X] T111 Add schema contract helper support for arbitrary fields, nested paths, required groups, provider mappings, and verifier requirements in shared/schemas/llm_agent_policy.py and modules/orchestration/skill_runtime/
+- [ ] T112 Add generic resolver and resolver evidence helpers in modules/orchestration/skill_runtime/
+- [X] T113 Apply schema-driven resolver/provider config mapping before first-level Skill execution in modules/orchestration/api/chat_service.py and modules/orchestration/skill_runtime/input_normalization.py
+- [X] T114 Declare resolver, provider mapping, provider execution, and output verification contracts in skills/default/open-meteo-weather/manifest.json and skill.json
+- [X] T115 Allow connector runtime to execute contract-declared HTTP provider mappings and consume resolved provider config in modules/data_ingest/core/connectors.py
+- [ ] T116 Tighten capability-coverage route guard in modules/skill_lifecycle/skill_registry/natural_language_routing_service.py
+- [ ] T117 Keep dialog intent separate from business supplements in modules/orchestration/api/chat_service.py
+- [ ] T118 Add generic execution timeout and recoverable pending handling in modules/orchestration/api/chat_service.py
+- [ ] T119 Add user-facing failure response rendering from structured evidence in modules/orchestration/api/chat_service.py
+- [X] T120 Update specs/025-llm-agent-policy/quickstart.md and validation-report.md with automated and real A-F validation evidence, including schema-driven mapper and provider output verifier evidence
+
+### Validation for Mainline Blockers
+
+- [ ] T121 Run all requested automated acceptance commands and git diff --check
+- [ ] T122 Run real `.env` `/api/chat` validation for scenarios A-F using real LLM/provider/network
+- [ ] T123 Clean validation-created user Skills, second-level Skills, personal assets, triggers, logs, skill_runs, and runtime artifacts
+- [ ] T124 Run final staged-scope review and commit through speckit-git-commit

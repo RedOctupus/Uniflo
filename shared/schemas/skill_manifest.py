@@ -31,6 +31,9 @@ class SkillManifest(BaseModel):
     entrypoint: str = "skill.json"
     output_schema: str = "DataResult@v1"
     input_schema: Dict[str, Any] = Field(default_factory=dict)
+    provider_config_schema: Dict[str, Any] = Field(default_factory=dict)
+    resolvers: List[Dict[str, Any]] = Field(default_factory=list)
+    execution_policy: Dict[str, Any] = Field(default_factory=dict)
     workflow_compatible: bool = True
     description: str = ""
     adapter_name: str = "mock"

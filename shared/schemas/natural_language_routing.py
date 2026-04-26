@@ -103,6 +103,7 @@ class NaturalLanguagePendingStateType(str, Enum):
     AUTO_COMPOSE_REMOTE_CONFIRMATION = "auto_compose_remote_confirmation"
     AUTO_COMPOSE_DEPENDENCY_CONFIRMATION = "auto_compose_dependency_confirmation"
     AUTO_COMPOSE_CAPABILITY_CHOICE = "auto_compose_capability_choice"
+    EXECUTION_RECOVERY_CHOICE = "execution_recovery_choice"
 
 
 class CapabilitySummary(BaseModel):
@@ -130,6 +131,8 @@ class NaturalLanguageClassificationDecision(BaseModel):
     reason: str = ""
     candidate_need_summary: str = ""
     suggested_required_inputs: List[str] = Field(default_factory=list)
+    required_capability_areas: List[str] = Field(default_factory=list)
+    first_level_coverage: Dict[str, Any] = Field(default_factory=dict)
     whether_existing_second_level_may_match: bool = False
     whether_first_level_is_enough: bool = False
     classifier_source: NaturalLanguageClassifierSource = NaturalLanguageClassifierSource.DETERMINISTIC

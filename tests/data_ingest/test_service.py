@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 from modules.data_ingest.core import data_ingest_service
 from modules.data_ingest.core.connectors import (
-    _extract_weather_location,
     _select_open_meteo_location,
 )
 from modules.data_ingest.core.models import FetchContext
@@ -94,7 +93,7 @@ def test_meituan_fetch_uses_skill(monkeypatch):
     asyncio.run(_run_meituan_fetch_uses_skill(monkeypatch))
 
 
-async def _run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
+async def _run_meituan_fetch_uses_contract_location(monkeypatch):
     seen = {}
 
     async def fake_run_meituan_skill(
@@ -130,7 +129,7 @@ async def _run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
             ttl_seconds=0,
             force_refresh=True,
             adapter_name="skill",
-            adapter_config={"city": "北京"},
+            adapter_config={"city": "上海"},
         ),
     )
 
@@ -139,8 +138,8 @@ async def _run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
     assert result.records[0].extra["command"][1] == "上海"
 
 
-def test_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch):
-    asyncio.run(_run_meituan_fetch_prefers_query_city_over_weak_default(monkeypatch))
+def test_meituan_fetch_uses_contract_location(monkeypatch):
+    asyncio.run(_run_meituan_fetch_uses_contract_location(monkeypatch))
 
 
 async def _run_weather_location_extracts_tianjin_from_complex_query():
@@ -152,6 +151,7 @@ async def _run_weather_location_extracts_tianjin_from_complex_query():
             ttl_seconds=0,
             force_refresh=True,
             adapter_name="mock",
+            adapter_config={"location": "天津"},
         ),
     )
 
@@ -259,13 +259,6 @@ def test_skill_input_normalizer_merges_constraints_into_provider_config(monkeypa
     asyncio.run(_run_skill_input_normalizer_merges_constraints_into_provider_config(monkeypatch))
 
 
-def test_weather_location_extraction_is_not_tianjin_hardcoded():
-    assert _extract_weather_location("查一下泸州明天天气") == "泸州"
-    assert _extract_weather_location("帮我看看大理周末天气") == "大理"
-    assert _extract_weather_location("帮我查一下 San Diego 明天天气") == "San Diego"
-    assert _extract_weather_location("weather forecast for San Diego tomorrow") == "San Diego"
-
-
 def test_open_meteo_location_selector_rejects_low_confidence_wrong_place():
     assert (
         _select_open_meteo_location(
@@ -283,6 +276,83 @@ def test_open_meteo_location_selector_rejects_low_confidence_wrong_place():
         )
         is None
     )
+
+
+async def _run_contract_declared_http_provider(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "items": [
+                    {
+                        "id": "provider-1",
+                        "title": "Contract result",
+                        "url": "https://provider.example/item/1",
+                        "value": "covered",
+                    }
+                ]
+            }
+
+    class FakeClient:
+        def __init__(self, timeout):
+            captured["timeout"] = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def request(self, method, url, params=None, headers=None, json=None):
+            captured["method"] = method
+            captured["url"] = url
+            captured["params"] = params
+            return FakeResponse()
+
+    monkeypatch.setattr("modules.data_ingest.core.connectors.httpx.AsyncClient", FakeClient)
+
+    result = await data_ingest_service.fetch(
+        "weather",
+        "forecast",
+        "contract query",
+        context=FetchContext(
+            ttl_seconds=0,
+            force_refresh=True,
+            adapter_name="contract_http",
+            adapter_config={
+                "search_text": "contract query",
+                "timeout": 12,
+                "_provider_execution_contract": {
+                    "type": "http",
+                    "method": "GET",
+                    "url": "https://provider.example/search",
+                    "params": {"q": "{{adapter_config.search_text}}"},
+                    "records": {
+                        "array_path": "items",
+                        "fields": {
+                            "id": "{{item.id}}",
+                            "title": "{{item.title}}",
+                            "source_url": "{{item.url}}",
+                            "extra": {"value": "{{item.value}}"},
+                        },
+                    },
+                },
+            },
+        ),
+    )
+
+    assert captured["timeout"] == 12.0
+    assert captured["params"]["q"] == "contract query"
+    assert result.records[0].id == "provider-1"
+    assert result.records[0].extra["value"] == "covered"
+
+
+def test_contract_declared_http_provider(monkeypatch):
+    asyncio.run(_run_contract_declared_http_provider(monkeypatch))
 
 
 def test_open_meteo_location_selector_prefers_populated_admin_result():

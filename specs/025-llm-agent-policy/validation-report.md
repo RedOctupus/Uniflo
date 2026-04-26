@@ -1,6 +1,6 @@
 # Validation Report: P2-11 LLM-Agent Dialog + Tool Argument Policy
 
-Date: 2026-04-26  
+Date: 2026-04-26
 Branch: `025-llm-agent-policy`
 
 ## Closeout Scope
@@ -451,3 +451,227 @@ Overall Phase 11 conclusion: passed. No P2-11 remote placeholder blocker remains
 - P2-12 dataflow linkage remains out of scope.
 - Memory, recommendation, learning, Market, identity, and permission remain P3/P4 scope.
 - Provider connector safety checks remain guardrails and are not treated as intent-understanding business logic.
+
+## Phase 12 Closeout Continuation Validation
+
+Date: 2026-04-26
+Server: real `.env`, real LLM, real network/providers, `/api/chat` on `127.0.0.1:8001`.
+
+### Automated Validation
+
+Passed in this continuation run:
+
+```bash
+.venv/bin/pytest tests/service/test_chat_natural_language_continuation.py -q
+# 61 passed
+
+.venv/bin/pytest tests/service/test_data_ingest_fetch_tool.py -q
+# 7 passed
+
+.venv/bin/pytest tests/service/test_skill_runtime_input_normalization.py -q
+# 2 passed
+
+.venv/bin/pytest tests/data_ingest/test_service.py -q
+# 10 passed
+
+.venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
+# 45 passed
+
+.venv/bin/pytest tests/skill_library/test_auto_composition.py -q
+# 12 passed
+
+.venv/bin/pytest tests/skill_library/test_natural_language_routing.py -q
+# 24 passed
+
+.venv/bin/pytest tests/skill_library/test_second_level_skill.py -q
+# 7 passed
+
+.venv/bin/pytest tests/task_triggers tests/service/test_task_trigger_api.py -q
+# 17 passed
+
+.venv/bin/pytest tests/personal_space -q
+# 11 passed
+
+.venv/bin/pytest tests/service/test_api_startup_import.py -q
+# 3 passed
+
+git diff --check
+# passed
+```
+
+### A. 一级天气路径
+
+Input: `查一下天津明天天气`
+
+- API output: `status=success`, readable weather answer for `天津市 2026-04-27`.
+- `route_type=first_level_route`
+- `classifier_source=llm`
+- `policy_source=llm_agent`
+- skill id: `skills/default/open-meteo-weather`
+- provider evidence: real `data_ingest_fetch` through Open-Meteo records, no mock/demo success.
+- resolver evidence: `geo_coordinates`, canonical place `天津市`, latitude `39.3032619`, longitude `117.4163641`, timezone `auto`, source `nominatim`.
+- field evidence: LLM-agent produced `query`, `city=天津`, `target_date=2026-04-27`.
+
+Conclusion: passed.
+
+### B. 复杂旅游二级路径
+
+Input: `我5月2日到5月3日想带孩子去天津玩两天，帮我安排住宿、吃饭、景点和天气注意事项。`
+
+- API output: `status=waiting_input`, `route_type=second_level_route`, `pending_state=candidate_confirmation`.
+- Candidate presentation included capability explanation, required inputs, expected output, covered areas, missing areas, and risks.
+- Confirmation input: `这个方案方向可以，请继续。`
+- Parameter confirmation preserved the original business query and set `ignored_reply_as_dialog_intent=true`; the confirmation text was not appended to the business query.
+- Execution confirmation input: `确认执行`
+- Execution did not terminal fail. After generic timeout, API returned `pending_state=execution_recovery_choice` with options `wait`, `retry`, `switch_capability`, `remote_search`, `degrade_continue`, `cancel`.
+- Failure evidence: `failure_type=provider_timeout`, `error_code=second_level_execution_timeout`, message `二级能力执行超过 90 秒仍未完成。`
+
+Conclusion: partial pass. Routing, candidate confirmation, parameter contamination prevention, timeout policy, readable failure, and recoverable pending passed. Full post-execution review did not occur because the real second-level provider chain timed out.
+
+### C. 保存与触发
+
+Blocker: not completed in this continuation run because scenario B did not reach successful `post_execution_review`. No personal-space asset or trigger was created from a successful complex travel execution. This item must remain blocked until the real complex chain completes or a user-approved recovery path produces a valid non-fake result.
+
+### D. 非旅游复杂需求
+
+Input: `我下周要准备一次产品发布会，帮我整理任务清单、时间安排、物料准备和风险提醒。`
+
+- API output: `status=waiting_input`
+- `pending_state=auto_compose_capability_choice`
+- Required/covered/missing capability areas were present.
+- No tourism/weather/meituan candidate was recommended.
+- No mock/demo success was returned.
+
+Conclusion: passed.
+
+### E. 远程 SkillsMP 路径回归
+
+Input: `生成 https://example.com 的二维码` followed by `继续远程查找缺失能力`.
+
+- API output entered `auto_compose_remote_confirmation`.
+- Remote candidate source: `skillsmp`
+- Candidate shown before install: `web-search`
+- No download/install occurred before confirmation.
+
+Confirmation input: `确认安装并验证`
+
+- API returned recoverable `auto_compose_capability_choice`.
+- Remote install evidence recorded `remote_install_failed`.
+- Failure reason: remote installation did not produce a runnable local skill.
+- The system did not convert the remote failure into a local/default success and did not skip verification.
+
+Conclusion: passed for remote confirmation and honest recoverable failure behavior. The external candidate was not suitable/runnable for the requested QR capability.
+
+### F. Cleanup
+
+No `.env`, logs, `workspace/skill_runs`, generated user skill, generated remote skill, or generated second-level skill is staged. Runtime artifacts created during validation remain under ignored runtime roots and must be cleaned before a completion commit.
+
+### Static Hard-Ban Scan
+
+Command:
+
+```bash
+rg -n "天津|上海|北京|天气|旅游|酒店|餐厅|景点|明天|后天|周末|下周|继续|重新|不够|缺少|not this|open_meteo|meituan|skillsmp|if .*skill_id|if .*provider|if .*city|query contains" modules/orchestration/api/chat_service.py modules/skill_lifecycle/skill_registry/natural_language_routing_service.py modules/data_ingest/core/connectors.py modules/orchestration/skill_runtime -g '*.py'
+```
+
+Blocker: the scan still reports hardcoded trigger parsing terms in `chat_service.py` and provider/fixture strings in `data_ingest/core/connectors.py`. Main route policy and main skill argument generation no longer use city/business keyword parsing for P2-11 routing, but the repository still does not satisfy the user's strict hard-ban scan. This must remain blocked until the residual trigger parsing and provider fixture/static-data occurrences are either removed, moved to contract/config/test fixtures, or documented as non-decision provider adapter data with a narrower accepted scan.
+
+### Phase 12 Conclusion
+
+Blocked. Automated tests pass and the key P2-11 route/argument/recovery fixes are working through `/api/chat`, but final completion conditions are not met because:
+
+- scenario C could not run after a successful complex execution;
+- the strict hard-ban scan still has residual matches;
+- cleanup/report/commit cannot be finalized as complete.
+
+## Phase 12 Follow-up After Contract Generalization Review
+
+Date: 2026-04-26
+
+Additional implementation work completed after review:
+
+- Removed the chat-service hardcoded provider passthrough field tuple and replaced it with fields derived from `input_schema`, `provider_config_schema.fields`, resolver `target_fields`, and policy allowed fields.
+- Removed Meituan preset business city defaults from `skill.json` and `adapter_config.json`; only technical timeout remains.
+- Added step-level `provider_config_schema` propagation so SkillEngine/tool normalization can require provider inputs from the skill contract rather than chat-service field lists.
+- Added provider output date coverage blocking in `data_ingest_fetch` and first-level rendering guardrails.
+- Added generic dialog mutation alias normalization so internal mutation labels map back to allowed actions without relaxing allowed-action gates.
+
+Automated validation rerun:
+
+```bash
+.venv/bin/pytest tests/service/test_chat_natural_language_continuation.py tests/service/test_skill_runtime_input_normalization.py tests/service/test_data_ingest_fetch_tool.py -q
+# 72 passed
+
+.venv/bin/pytest tests/skill_library/test_natural_language_routing.py tests/skill_library/test_skill_acquisition.py tests/skill_library/test_auto_composition.py tests/skill_library/test_second_level_skill.py -q
+# 88 passed
+
+git diff --check
+# passed
+```
+
+Real validation evidence:
+
+- A `查一下天津明天天气` passed with `route_type=first_level_route`, real Open-Meteo provider output, resolver evidence for `天津市`, and `target_date=2026-04-27`.
+- B clean rerun after deleting old second-level validation artifacts produced an auto-composed candidate with `covered_capability_areas=["hotel","food","attraction","forecast"]` and `missing_capability_areas=[]`.
+- B continuation preserved the original business query when the user replied `这个方案方向可以，请继续。`; the confirmation text did not pollute `query`.
+- B execution reached `post_execution_review` and Meituan command evidence used `["mttravel","天津", <original query>]`, proving the previous default Beijing pollution was removed.
+
+Remaining blocker:
+
+## Phase 12 Contract-Driven Runtime Follow-up
+
+Date: 2026-04-26
+
+Implementation updates:
+
+- Added schema-driven contract helpers for arbitrary field names, nested paths, required alternatives, provider mappings, and output coverage checks.
+- Added contract-declared HTTP provider execution support in the connector base path. The runtime reads method, URL, params, response record mapping, timeout, and output verification from the active provider contract.
+- Updated Open-Meteo default Skill contract to declare `required_one_of` alternatives for single date or range, provider mappings to `start_date`/`end_date`, HTTP execution mapping, and output coverage verification.
+- Normalized non-numeric LLM confidence labels such as `high` into numeric confidence before schema validation.
+- Made LLM-agent policy timeout configurable via `UNIFLO_LLM_AGENT_POLICY_TIMEOUT_SECONDS`, defaulting to 45 seconds in one central policy location.
+- Raised Open-Meteo Skill execution timeout to 90 seconds through `execution_policy.timeout_seconds`; provider HTTP timeout remains contract-declared at 30 seconds.
+
+Automated validation:
+
+```bash
+.venv/bin/pytest tests/service/test_skill_runtime_input_normalization.py -q
+# 4 passed
+
+.venv/bin/pytest tests/service/test_data_ingest_fetch_tool.py -q
+# 9 passed
+
+.venv/bin/pytest tests/data_ingest/test_service.py -q
+# 11 passed
+
+.venv/bin/pytest tests/service/test_chat_natural_language_continuation.py tests/service/test_data_ingest_fetch_tool.py tests/service/test_skill_runtime_input_normalization.py -q
+# 75 passed
+
+.venv/bin/pytest tests/skill_library/test_natural_language_routing.py tests/skill_library/test_skill_acquisition.py tests/skill_library/test_auto_composition.py tests/skill_library/test_second_level_skill.py -q
+# 88 passed
+```
+
+Real validation: A date-range first-level weather
+
+Input: `查一下天津5月2日到5月3日天气`
+
+- Status: `success`
+- Route: `first_level_route`
+- Skill: `skills/default/open-meteo-weather`
+- Policy source: `llm_agent`
+- Normalized inputs: `location=Tianjin`, `date_range.start=2026-05-02`, `date_range.end=2026-05-03`
+- Provider config: `start_date=2026-05-02`, `end_date=2026-05-03`, `location=天津市`, `latitude=39.14222`, `longitude=117.17667`, `timezone=Asia/Shanghai`
+- Resolver evidence: `geo_coordinates`, source `open_meteo_geocoding`, confidence `0.9`
+- Provider records: two real Open-Meteo records, dates `2026-05-02` and `2026-05-03`
+- User-visible output: includes both `天津市 2026-05-02` and `天津市 2026-05-03`
+- Timeout evidence: skill execution timeout `90.0`, source `skill_manifest_execution_policy`; provider HTTP timeout remains contract-declared `30.0`
+
+Conclusion: A date-range blocker is fixed for the real provider path. P2-11 closeout is still not complete until B-E, cleanup, hard-ban scan, mock/demo scan, and full final validation all pass.
+
+- B execution still displayed Open-Meteo records for `2026-04-26` through `2026-04-28` while the user requested `2026-05-02` through `2026-05-03`. This is now covered by stricter tool-level policy blocking for missing required provider inputs, but it was not rerun to a passing or structured partial state after the final tool-level blocking patch. Therefore C save + trigger + manual fire was not executed and final completion is still blocked.
+
+Cleanup:
+
+- Removed validation-created second-level skills `sls_884719a04ea9`, `sls_158b8a73adec`, and `sls_c0da132f6c81`.
+- API server was stopped after validation.
+
+Conclusion: still blocked. Do not commit until B is rerun after the final `data_ingest_fetch` blocking change and either reaches correct post-execution review with date coverage or returns a structured partial/unsupported recovery state. Scenario C must then be rerun from that valid state.

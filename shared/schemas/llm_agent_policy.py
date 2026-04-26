@@ -19,6 +19,7 @@ class PolicyTask(str, Enum):
     SKILL_INPUTS = "skill_inputs"
     PROVIDER_CONFIG = "provider_config"
     COMMAND_PLACEHOLDERS = "command_placeholders"
+    RESOLVER = "resolver"
 
 
 class PolicyRisk(str, Enum):
@@ -66,6 +67,8 @@ class PolicyContext(BaseModel):
     required_inputs: list[str] = Field(default_factory=list)
     skill_context: dict[str, Any] = Field(default_factory=dict)
     tool_context: dict[str, Any] = Field(default_factory=dict)
+    resolver_context: dict[str, Any] = Field(default_factory=dict)
+    runtime_context: dict[str, Any] = Field(default_factory=dict)
     risk_level: PolicyRisk = PolicyRisk.LOW
 
 
@@ -90,6 +93,8 @@ class DialogPolicyDecision(BaseModel):
 
 class ToolArgumentPolicyDecision(BaseModel):
     normalized_inputs: dict[str, Any] = Field(default_factory=dict)
+    provider_config: dict[str, Any] = Field(default_factory=dict)
+    resolver_evidence: list[dict[str, Any]] = Field(default_factory=list)
     field_sources: list[FieldSource] = Field(default_factory=list)
     missing_inputs: list[str] = Field(default_factory=list)
     schema_errors: list[SchemaError] = Field(default_factory=list)
@@ -111,6 +116,8 @@ class PolicyEvidence(BaseModel):
     model_provider: str = ""
     confidence: float = 0.0
     normalized_inputs: dict[str, Any] = Field(default_factory=dict)
+    provider_config: dict[str, Any] = Field(default_factory=dict)
+    resolver_evidence: list[dict[str, Any]] = Field(default_factory=list)
     field_sources: list[dict[str, Any]] = Field(default_factory=list)
     schema_errors: list[dict[str, Any]] = Field(default_factory=list)
     fallback_reason: str = ""
