@@ -33,6 +33,8 @@ Define the minimum P1 end-to-end flows that prove the platform foundation works 
 | `P2-7` | Second-level skill trigger execution | Saved second-level skill -> minimal time or condition trigger -> execution through P2-3 path -> run/artifact/history visible -> enable/pause/delete works. |
 | `P2-11` | LLM-agent dialog and tool argument policy | Natural language user input -> LLM-agent intent/parameter/tool-argument policy -> schema and safety guardrails -> no dependency on fixed phrases, `query:` format, or provider-specific extraction rules for mainline success. |
 | `P2-12` | Second-level dataflow execution | Multi-step second-level skill -> upstream first-level output becomes downstream input through explicit binding -> intermediate artifacts and failure boundaries are visible. |
+| `P2-13` | First-level renderer skill | Raw skill outputs -> formal renderer first-level skill -> user-facing summary artifact with source/provider/audit evidence. |
+| P2 final acceptance | Full P2 closeout | Clean-env run covers P2-1 through P2-13, real LLM/API/provider/remote acquisition, dataflow, renderer, save and trigger execution without mock success or leftover generated skills. |
 | `P3` | Memory baseline and routing | Conversation and global cross-conversation memory can be extracted, retrieved, injected, disabled, and explained without silently changing user intent. |
 | `P4` | Identity and Market | Login/permission exists before publish/install/governance market e2e is treated as mainline. |
 

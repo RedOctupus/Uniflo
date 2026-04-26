@@ -19,11 +19,11 @@
 > 11. 已完成：`P2-9` 主链路可靠性收尾
 > 12. 已完成：`P2-10` 远程 skill 安装与依赖执行收尾
 > 13. 已完成：`P2-11` LLM-agent dialog 与 tool argument policy
-> 14. 下一步：`P2-12` 二级数据流联动、`P2-13` first-level renderer skill
+> 14. 下一步：`P2-12` 二级数据流联动、`P2-13` first-level renderer skill，随后做 P2 final acceptance / closeout
 > 15. P3：memory / recommendation / learning / 更广 recovery
 > 16. P4：用户登录 / 身份 / 权限 / Market
 
-当前状态：`P2-1` 到 `P2-11` 已完成。下一切片应进入 `P2-12` 二级数据流联动执行；P2-11 已将 dialog intent、tool argument、skill input 和 provider config mapping 收敛到统一 policy，并保留规则作为安全护栏、schema 校验、降级和审计证据。
+当前状态：`P2-1` 到 `P2-11` 已完成。下一切片应进入 `P2-12` 二级数据流联动执行；之后按 `P2-13` renderer skill 和 P2 final acceptance / closeout 收口。P2-11 已将 dialog intent、tool argument、skill input 和 provider config mapping 收敛到统一 policy，并保留规则作为安全护栏、schema 校验、降级和审计证据。
 
 ## P1 模块入口
 

@@ -14,13 +14,13 @@
   - 再把自然语言主交互路由、本地二级 skill 检索、候选确认、参数补全、执行、未命中回退创建、保存/调整闭环补到用户交互最前面
   - 再让二级 skill 支持定时或条件触发执行
   - 再收口复杂可复用多能力任务的 coverage、fallback、远程确认、保存和触发回归
-  - 再收口远程 skill 安装依赖、LLM-agent dialog/tool argument policy、二级 step 数据流联动和正式 renderer skill
+  - 再收口远程 skill 安装依赖、LLM-agent dialog/tool argument policy、二级 step 数据流联动、正式 renderer skill 和 P2 final acceptance
 - `P3` 才做 memory、recommendation、learning 和更广恢复。
 - `P4` 才做用户登录、身份、权限和 Market。
 
 ## 用户主交互顺序
 
-`P2-11` 完成后，post-P1 用户即时任务交互链已经具备主体闭环，并已完成远程安装依赖收尾和 LLM-agent dialog/tool argument policy 收敛；进入 P3 前仍需在 P2 内补齐数据流联动和 renderer skill：
+`P2-11` 完成后，post-P1 用户即时任务交互链已经具备主体闭环，并已完成远程安装依赖收尾和 LLM-agent dialog/tool argument policy 收敛；进入 P3 前仍需在 P2 内补齐数据流联动、renderer skill 和 P2 final acceptance：
 
 1. 用户提出需求
 2. 系统判断这是纯聊天、一级 skill 任务、二级 skill 任务还是需要澄清
@@ -39,6 +39,7 @@
 15. P2-11 保证主交互、参数抽取、工具参数生成和 skill input mapping 以 LLM-agent 为主路径，规则只保留为安全护栏、schema 校验、降级和审计
 16. P2-12 保证上游一级 skill 输出可作为下游一级 skill 输入
 17. P2-13 补正式 renderer skill
+18. P2 final acceptance 用 clean-env、真实 LLM/provider/remote、数据流、renderer、保存和触发执行统一验收 P2，不新增 P2 功能主题
 
 ## 能力矩阵
 
@@ -54,7 +55,7 @@
 | P2-6A | 自然语言主交互路由 + 本地二级 skill 检索 + 未命中回退 P2-5 | `P2-Core Interaction` | 用户只描述需求；系统判断是否需要 skill，先查本地二级 skill，未命中跳过 Market 并回退 P2-5 | `已完成` | 已形成 main interaction router、metadata search、候选解释和 pending confirmation gate；参数补全/确认执行已由 P2-6B 补齐 |
 | P2-6B | LLM/检索辅助分类 + 参数补全、确认、执行体验 | `P2-Core Interaction` | 用户通过自然语言/少量确认动作完成分类、候选确认、补参数、确认执行、修改或取消 | `已完成` | 执行后保存和不满意调整已由 P2-6C 补齐 |
 | P2-6C | 执行后保存 / 不满意后调整二级 skill | `P2-Core Interaction` | 执行后询问保存；用户不满意时可调整二级 skill 并重新验证 | `已完成` | 复杂版本管理、diff UI、自动学习不在本切片 |
-| P2-6D | 自然语言参数抽取 / Dialog Intent / 真实 Provider / 结果渲染收尾 | `P2-Core Interaction` | 用户不需要 `query:`，确认语不污染参数；候选和结果标注真实 provider、mock 风险和可读摘要 | `已完成` | Closeout 已确认正式 first-level renderer skill、LLM-agent dialog/tool policy、Market/provider governance 后置且不阻塞 P2-7；memory、触发执行和 Market 不在本切片 |
+| P2-6D | 自然语言参数抽取 / Dialog Intent / 真实 Provider / 结果渲染收尾 | `P2-Core Interaction` | 用户不需要 `query:`，确认语不污染参数；候选和结果标注真实 provider、mock 风险和可读摘要 | `已完成` | Closeout 当时遗留的 LLM-agent dialog/tool policy 已由 P2-11 完成；正式 first-level renderer skill 仍在 P2-13，Market/provider governance 仍属 P4 |
 | P2-7 | 二级 skill 触发执行 | `P2-Core Automation` | 用户可让已保存二级 skill 定时触发执行 | `已完成` | 已提供 trigger contract、运行结果记录、启停删除控制、API/runtime tool 和最小 chat 确认接入；复杂条件引擎和推荐后置 |
 | P2-8 | 复杂多一级 skill 主链路 closeout | `P2-Core Interaction` | 用户只描述真实复杂需求，系统判断覆盖缺口、进入多一级显式 sequential 编排、本地优先补能力、远程确认后恢复、执行后保存并保持触发回归 | `已完成` | 已补 coverage metadata、候选拒绝 continuation、`max_first_level_skills >= 2`、本地生活/旅行能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因和城市参数化；P2-8 后验证暴露的可靠性/远程安装/数据流问题继续留在 P2 |
 | P2-9 | 主链路可靠性收尾 | `P2-Core Interaction` | 用户不需要识别系统内部失败；模糊需求能澄清，真实 provider 失败能诚实返回，trigger 不把下游错误包装成成功 | `已完成` | 已修复 mock/provider 策略、clarification continuation、trigger result propagation、参数继承和非旅游复杂失败恢复 |
@@ -62,6 +63,7 @@
 | P2-11 | LLM-agent Dialog + Tool Argument Policy | `P2-Core Interaction` | 用户意图、确认/拒绝/修改、参数抽取、工具参数生成、skill input mapping 和 provider config mapping 都以 LLM-agent 为主路径 | `已完成` | `025` 已收敛统一 policy/evidence/safety-block 路径，规则保留为安全护栏、schema 校验、降级 fallback 和审计 |
 | P2-12 | 二级 skill 数据流联动执行 | `P2-Core Automation` | 多个一级 skill 不只是并列执行，而是上游输出可作为下游输入 | `待实现` | 缺 step output binding、intermediate artifact、mapping validation 和失败策略 |
 | P2-13 | 正式 first-level renderer skill | `P2-Core Interaction` | 结果渲染成为正式一级 skill，可被二级 skill 显式引用并记录 artifact/audit | `待实现` | 当前 renderer 仍是 orchestration helper |
+| P2 Final Acceptance | P2 全链路最终验收 | `P2-Closeout` | 用 clean-env 和真实场景确认 P2-1 到 P2-13 可以组合工作 | `待实现` | 只做验收、文档同步和 blocker 修复，不新增功能主题 |
 | P3 | Memory Baseline / Routing | `P3-Intelligence` | 对话内摘要、全局跨对话历史、记忆抽取/检索/注入和路由 | `未开始` | 依赖 P2 本地对象稳定，不作为 P2-6A 检索前置 |
 | P3 | Recommendation / Learning | `P3-Intelligence` | 推荐、反馈、排序调整、质量趋势 | `未开始` | 缺评估、治理和用户可控边界 |
 | P4 | Identity / Market | `P4-Distribution` | 登录、权限、发布、安装、治理、远程分发 | `未开始` | 没有 identity/permission 前不进入 Market 主线 |
@@ -84,5 +86,6 @@
 14. `P2-11` 已收口 LLM-agent dialog 与 tool argument policy，让规则不再承担需求理解和参数覆盖。
 15. `P2-12` 收口二级 skill step 间数据流联动。
 16. `P2-13` 补正式 first-level renderer skill。
-16. `P3` 才进入 memory、recommendation、learning 和更广恢复。
-17. `P4` 最后进入 identity 和 Market。
+17. P2 final acceptance 做全链路验收和文档收口。
+18. `P3` 才进入 memory、recommendation、learning 和更广恢复。
+19. `P4` 最后进入 identity 和 Market。

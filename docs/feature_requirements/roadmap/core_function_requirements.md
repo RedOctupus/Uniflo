@@ -12,7 +12,7 @@
 ## 当前优先级
 
 - `P1`：run-owned 主链已经完成并在 [P1 Closeout And Acceptance](../../architecture/p1_closeout_and_acceptance.md) 中正式收口。
-- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，P2-7 已保存二级 skill 最小定时触发执行闭环，P2-8 复杂多一级 skill 主链路 closeout，P2-9 主链路可靠性收尾，P2-10 远程 skill 安装与依赖执行收尾，以及 P2-11 LLM-agent dialog 与 tool argument policy。P2 后续仍需按 `P2-12` 二级数据流联动、`P2-13` 正式 first-level renderer skill 顺序收口。
+- `P2`：已完成自然语言主交互路由、本地二级 skill 检索复用、未命中回退 P2-5，LLM/检索辅助分类、候选确认、参数补全、参数确认和执行闭环，执行后保存/调整闭环，P2-6D 自然语言真实可用性收尾，P2-7 已保存二级 skill 最小定时触发执行闭环，P2-8 复杂多一级 skill 主链路 closeout，P2-9 主链路可靠性收尾，P2-10 远程 skill 安装与依赖执行收尾，以及 P2-11 LLM-agent dialog 与 tool argument policy。P2 后续仍需按 `P2-12` 二级数据流联动、`P2-13` 正式 first-level renderer skill、P2 final acceptance / closeout 顺序收口。
 - `P3`：在核心二级 skill 闭环稳定后，进入 memory、recommendation、learning、更广 checkpoint/recovery 等智能化与长期运行能力。
 - `P4`：在用户登录、身份、权限具备后，再做 Market 发布、安装、治理和远程分发。
 
@@ -61,12 +61,13 @@ P1 不包含：
 | Second-level Skill Object | `P2` 已完成基础 | 二级 skill 已是可持久化、可加载、可执行的对象，不是一次 run 结果。 |
 | Personal Space | `P2` 已完成基础 | 本地用户个人空间可保存和复用二级 skill asset。 |
 | Core Interaction | `P2` 已完成 P2-6A/B/C/D 主交互路由、执行、保存/调整与真实可用性收尾 | 自然语言主交互路由、本地二级 skill 检索复用、未命中回退创建、自然语言参数抽取、状态化 dialog intent、真实 provider/mock policy、候选展示、结果渲染、执行后保存和不满意调整已具备。P2-7 已补最小触发执行入口。 |
-| Complex Mainline Closeout | `P2` 已完成复杂多一级 skill 主链路收口 | P2-8 已补复杂需求 coverage check、候选拒绝 continuation、多一级显式 sequential auto-compose、本地优先一级能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因、数据源城市参数化和 P2-7 回归边界。P2-8 后的真实验证暴露的问题进入 P2-9/P2-10/P2-11/P2-12，不直接跳到 P3。 |
+| Complex Mainline Closeout | `P2` 已完成复杂多一级 skill 主链路收口 | P2-8 已补复杂需求 coverage check、候选拒绝 continuation、多一级显式 sequential auto-compose、本地优先一级能力匹配、远程确认 continuation、语义 usability gate、provider/mock 归因、数据源城市参数化和 P2-7 回归边界。P2-8 后的真实验证暴露问题已经由 P2-9/P2-10/P2-11 逐步收口；剩余 P2 能力继续进入 P2-12/P2-13 和 final acceptance，不直接跳到 P3。 |
 | Mainline Reliability | `P2` 已完成可靠性收尾 | P2-9 已修复真实主链路中 mock/provider 策略、澄清续接、trigger 错误传播、参数继承和非旅游复杂任务失败恢复，保证已完成能力不会假成功。 |
 | Remote Skill Install And Dependency Execution | `P2` 已完成远程安装依赖收尾 | 远程一级 skill 真实安装、身份匹配、依赖确认/安装、安装后执行验证已在 P2-10 收口；Market 发布治理仍后置。 |
 | LLM-agent Dialog / Tool Argument Policy | `P2` 已完成 | 用户意图、确认/拒绝/修改、参数抽取、工具参数生成、skill input mapping 和 provider config mapping 已以统一 policy 为主路径；规则只保留为安全护栏、schema 校验、降级 fallback、测试可控性和审计。 |
 | Second-level Dataflow Execution | `P2` 后续 | 二级 skill 中上游一级 skill 输出作为下游一级 skill 输入的显式数据流联动，仍属于 P2 核心执行能力，不属于 P3 自动编排或 learning。 |
 | Renderer | `P2` 后续 | 正式 first-level renderer skill 已从原 P2-10 后移为 P2-13。 |
+| P2 Final Acceptance / Closeout | `P2` 后续 | 在 P2-12/P2-13 完成后，用 clean-env、真实 LLM、真实 provider、远程 SkillsMP、复杂二级链路、触发执行和回归测试统一验收 P2，不新增功能主题。 |
 | Triggering | `P2` 已完成最小定时触发执行 | 已保存 personal-space 二级 skill 可创建 one-shot/daily/weekly trigger，并通过 deterministic tick/manual fire 复用 personal-space/P2-3 执行路径。 |
 | Intelligence | `P3` | memory、recommendation、learning、feedback、更广 recovery。 |
 | Identity / Market | `P4` | 登录、权限、发布、安装、治理、远程分发；没有身份系统前不做 Market 主线。 |
@@ -316,6 +317,23 @@ P1 不包含：
 - 不做 Market 发布。
 - 不做 P3 个性化推荐渲染。
 
+### 12. P2 Final Acceptance / Closeout
+
+目标：在 `P2-12` 和 `P2-13` 完成后，对整个 P2 主链路做最终验收和文档收口，确认进入 P3 前没有属于 P2 的 blocker。
+
+必须包含：
+
+- clean-env 验证：清理验证过程中生成的临时 user skill、second-level skill、personal asset、trigger 和 runtime artifacts，保留预设 skill。
+- 真实 LLM / API / provider 验证：覆盖纯聊天、一级 skill、二级 skill、本地二级复用、未命中自动编排、远程一级 skill 获取、依赖确认、数据流联动、renderer skill、保存和触发执行。
+- 回归验证：P2-1 到 P2-13 的 targeted 自动化测试和主链路真实场景验证。
+- 文档收口：同步 roadmap、capability matrix、testing、backend、frontend、shared contracts 和 architecture closeout 状态。
+
+边界：
+
+- 不新增 P2 功能主题。
+- 不把 P3 memory/recommendation/learning 提前塞入 P2 closeout。
+- 不把 P4 identity/Market/provider governance 提前塞入 P2 closeout。
+
 ## P3 正确顺序
 
 ### 1. `P3-1` Memory Baseline
@@ -428,6 +446,7 @@ P1 不包含：
 | LLM-agent Dialog And Tool Argument Policy | chat/API dialog policy service + skill runtime/tool argument normalizer | 多意图、pending-state 限定、LLM-agent 参数抽取、tool args、skill input mapping、provider config mapping，规则只作护栏 | dialog/tool policy contracts | dialog/tool policy safety and real mainline tests | `P2-11` |
 | Second-level Dataflow Execution | `modules/skill_lifecycle` second-level executor | step 输出到下游输入的显式映射、intermediate artifacts | second-level dataflow contracts | multi-step dataflow execution tests | `P2-12` |
 | First-level Renderer Skill | renderer first-level skill + execution bridge | 正式 renderer skill、结果 artifact 和 audit relation | renderer skill contracts | renderer skill execution tests | `P2-13` |
+| P2 Final Acceptance / Closeout | cross-module validation and docs | clean-env P2 全链路验收、真实 LLM/provider/remote/dataflow/renderer/trigger 回归、文档一致性 | no new product contract unless regressions require it | P2 end-to-end acceptance report | `P2-final` |
 | Memory Baseline / Routing | memory extraction/store/retrieval/injection | memory 管理与解释 | memory contracts | memory retrieval/injection tests | `P3-1/2` |
 | Recommendation / Learning | recommendation/feedback/quality services | 推荐与反馈交互 | feedback/recommendation contracts | recommendation/learning eval | `P3-3/4` |
 | Identity / Market | auth / market services | login / market UI | identity / market contracts | market governance tests | `P4` |
@@ -438,7 +457,7 @@ P1 不包含：
 
 - 不应再把未完成的 skill 平台化目标误算成 `P1` 未完成。
 - Market 已后置到 `P4`，因为它依赖用户登录、身份、权限和发布治理。
-- `P2` 已补 Uniflo 二级 skill 最小触发执行、复杂多一级主链路 closeout、主链路可靠性收尾、远程安装依赖和 LLM-agent dialog/tool argument policy；进入 P3 前还需完成二级数据流联动和正式 renderer skill。
+- `P2` 已补 Uniflo 二级 skill 最小触发执行、复杂多一级主链路 closeout、主链路可靠性收尾、远程安装依赖和 LLM-agent dialog/tool argument policy；进入 P3 前还需完成二级数据流联动、正式 renderer skill 和 P2 final acceptance / closeout。
 - `P3` 才进入 memory、recommendation、learning 和更广恢复策略。
 - 本地二级 skill 检索应先基于 skill 自身 metadata，不应把 memory 作为前置依赖；Market 检索在 P4 前跳过。
 
