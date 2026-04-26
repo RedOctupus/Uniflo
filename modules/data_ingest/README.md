@@ -11,8 +11,6 @@
 - 平台 connector 和 adapter
 - 数据接入模型
 - 数据接入 tool
-- 平台 skill 注册与扫描
-- Skill Factory 生成后的平台 skill 资产落盘
 - `DataResult / Record` 的生产
 - 数据接入阶段的缓存、重试、限流、错误归集
 
@@ -22,6 +20,7 @@
 - 不负责 workflow 顺序控制
 - 不负责前端页面展示
 - 不负责 trace 持久化存储
+- 不负责 skill registry、local library、creation、acquisition、remote source/provider、usability verifier 或 second-level skill definition lifecycle；这些属于 `modules/skill_lifecycle`
 
 ## 输入 / 输出
 
@@ -29,12 +28,11 @@
 
 - 用户请求中抽取出的查询语句
 - 编排模块传入的 `platform`、`category`、`query`
-- Skill Factory 生成的 skill 元数据和 adapter 配置
+- 编排模块传入的 adapter / runtime 参数
 
 ### 输出
 
 - `DataResult`
-- skill manifest / registry entry
 - 数据接入阶段的错误和运行摘要
 
 公共契约见：
@@ -49,7 +47,7 @@
 - `tools/`
   给编排模块调用的数据接入工具
 - `skill_registry/`
-  本地技能库扫描、注册和 Skill Factory
+  兼容转发层；真实 skill lifecycle 实现在 `modules/skill_lifecycle`
 - `tests/`
   数据接入模块测试
 
@@ -60,8 +58,7 @@
 - 平台数据模型和统一输出结构
 - 默认平台 connector
 - `data_ingest_fetch` tool
-- skill registry / skill factory 主实现
-- 本地 `skills/user/` 与 `skills/default/` 目录扫描
+- skill lifecycle 相关旧入口的兼容转发
 
 后续新增平台时，应直接在本模块扩展，而不是新建旧式 `backend/app/...` 目录。
 
@@ -76,7 +73,6 @@
 ### 主责大功能
 
 - 跨平台信息采集与整理
-- Skill 管理与注册
 
 ### 配合大功能
 
@@ -98,12 +94,8 @@
   - 负责稳定产出 `DataResult / Record`。
 - 采集稳定性策略
   - 负责缓存、重试、限流、容错和结果校验。
-- 技能库存储规范
-  - 负责 skill 资产目录结构和核心文件规范。
-- skill registry
-  - 负责 skill 扫描、索引、过滤和加载。
-- skill bundle 加载
-  - 负责按 `skill_id` 返回可执行 skill 全量资产。
+- skill 生命周期
+  - 由 `modules/skill_lifecycle` 主责，本模块只保留旧入口兼容。
 
 ### 本模块常见工作项
 
@@ -115,8 +107,8 @@
   - 例如把 mock adapter 替换为 HTTP API / SaaS / scraper。
 - 扩展 skill manifest 规则
   - 例如补平台标签、场景标签、版本字段。
-- 支持下载后注册新 skill
-  - 让远程 skill 能落到本地 `skills/user/` 并进入 registry。
+- 新增 skill lifecycle 能力
+  - 应改 `modules/skill_lifecycle`，不要继续放入本模块。
 
 ## 对外接口
 
@@ -129,12 +121,12 @@
 
 ### 本模块推荐被其他模块使用的入口
 
-- `modules.data_ingest.skill_registry`
-  - 当前最明确的局部公开入口，适合拿 skill registry 和 skill factory 能力。
 - `modules.data_ingest.tools.data_ingest_fetch`
   - 当前统一的数据接入工具入口。
 - `shared.schemas.data_result`
   - 当前统一的数据接入结果契约。
+- `modules.skill_lifecycle.public_api`
+  - skill registry、creation、acquisition、source/provider、second-level lifecycle 的推荐入口。
 
 ### 典型输入 / 输出对象
 
@@ -144,17 +136,10 @@
   - `query`
 - 输出
   - `DataResult`
-  - `SkillManifest`
-  - `SkillBundle`
+- skill lifecycle 相关对象通过 `modules.skill_lifecycle.public_api` 获取。
 
 ### 当前推荐使用的公开能力
 
-- `skill_library.list_manifests(...)`
-  - 用于列出当前本地技能库中的 skill。
-- `skill_library.load_bundle(skill_id)`
-  - 用于加载指定 skill 的完整资产。
-- `skill_factory.create_skill(...)`
-  - 用于创建并持久化本地 skill。
 - `data_ingest_fetch`
   - 用于统一执行一次数据接入。
 
@@ -164,8 +149,8 @@
   - 这是平台接入细节，不建议其他模块直接绑定具体 connector。
 - `core/service.py`
   - 这是内部服务实现，不建议跳过统一入口直接调用。
-- `skill_registry/registry.py`
-  - 除非在扩展本模块，否则不建议直接依赖内部扫描细节。
+- `skill_registry/*`
+  - 兼容转发层，不是新开发入口。新代码应使用 `modules.skill_lifecycle.public_api`。
 
 ## 迁移规则
 
@@ -176,7 +161,7 @@
 - 旧 `backend/app/tool/data_ingest_tool.py`
   迁到 `modules/data_ingest/tools/`
 - 旧 `backend/app/skill_library/*`
-  迁到 `modules/data_ingest/skill_registry/`
+  迁到 `modules/skill_lifecycle/skill_registry/`
 - 旧 `backend/skills/*`
   迁到仓库根 `skills/user/`
 
@@ -189,12 +174,12 @@
 优先拆成：
 
 1. `core/` 中的 connector / model / service
-2. `skill_registry/` 中的 manifest / factory / registry
+2. `modules/skill_lifecycle/skill_registry/` 中的 manifest / factory / registry
 3. `skills/user/` 或 `skills/default/` 中的技能资产文件
 
 ## 开发约定
 
-- 新平台接入只改本模块和 `skills/`
+- 新平台接入只改本模块；skill lifecycle 改 `modules/skill_lifecycle`
 - 不在 `apps/` 写数据接入逻辑
 - 不把推荐规则放进 connector
 - 不返回自由文本替代 `DataResult`

@@ -13,17 +13,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from modules.audit_trace import get_task, list_traces, submit_task
 from modules.audit_trace.store import workflow_store
 from modules.audit_trace.store.run_store import RunStore
-from modules.data_ingest.skill_registry import skill_factory, skill_library
+from modules.personal_space import public_api as personal_space_api
+from modules.skill_lifecycle import public_api as skill_lifecycle_api
+from modules.task_triggers import public_api as task_triggers_api
+from modules.skill_lifecycle.skill_registry import skill_factory, skill_library
 from modules.orchestration.api.asset_models import (
     AssetResponse,
+    ExecutePersonalSecondLevelSkillRequest,
     ListSecondLevelSkillAssetsResponse,
     ListSkillAssetsResponse,
     ListWorkflowAssetsResponse,
     SaveSecondLevelSkillRequest,
+    SavePersonalSecondLevelSkillRequest,
     SaveWorkflowRequest,
     SecondLevelSkillAssetDetail,
     SecondLevelSkillAssetDetailResponse,
     SecondLevelSkillAssetResponse,
+    UpdatePersonalSecondLevelSkillRequest,
 )
 from modules.orchestration.api.chat_service import ChatAgentRuntime
 from modules.orchestration.api.job_models import (
@@ -65,7 +71,17 @@ from shared.schemas.assets import (
 )
 from shared.schemas.background_jobs import BackgroundJob
 from shared.schemas.market import MarketItem
+from shared.schemas.personal_space import PersonalAssetFailure
+from shared.schemas.task_triggers import TaskTriggerFailure
 from shared.schemas.run import CheckpointRecoveryRequest, PlanActionRequest, RunState
+from shared.schemas.natural_language_routing import (
+    NaturalLanguageRouteFailure,
+    NaturalLanguageRouteRequest,
+)
+from shared.schemas.second_level_auto_composition import (
+    SecondLevelAutoCompositionFailure,
+    SecondLevelAutoCompositionRequest,
+)
 
 run_store = RunStore()
 run_engine = RunEngine(run_store)
@@ -369,6 +385,9 @@ async def run_status(run_id: str):
 
 
 # --- Assets API ---
+# Legacy compatibility: these /assets/second_level_skill routes predate P2-4.
+# They save completed run/template-era records and are not the primary
+# personal-space boundary. New callers should use /personal-space/second-level-skills.
 @app.post("/assets/second_level_skill", response_model=SecondLevelSkillAssetResponse)
 async def save_second_level_skill(request: SaveSecondLevelSkillRequest):
     user_id = "default_user"
@@ -514,6 +533,146 @@ async def delete_second_level_skill_asset(asset_id: str):
     user_id = "default_user"
     workflow_store.delete_second_level_skill_asset(asset_id, user_id)
     return {"ok": True}
+
+
+def _personal_response(result):
+    if isinstance(result, PersonalAssetFailure):
+        status_code = 404 if result.stage.value == "asset_not_found" else 400
+        raise HTTPException(status_code=status_code, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json")
+
+
+def _task_trigger_response(result):
+    if isinstance(result, TaskTriggerFailure):
+        status_code = 404 if result.stage.value == "trigger_not_found" else 400
+        raise HTTPException(status_code=status_code, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else result
+
+
+def _auto_composition_response(result):
+    if isinstance(result, SecondLevelAutoCompositionFailure):
+        raise HTTPException(status_code=400, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json")
+
+
+def _natural_language_route_response(result):
+    if isinstance(result, NaturalLanguageRouteFailure):
+        raise HTTPException(status_code=400, detail=result.model_dump(mode="json"))
+    return result.model_dump(mode="json")
+
+
+@app.post("/api/interaction/route")
+async def route_natural_language_interaction(
+    request: NaturalLanguageRouteRequest,
+):
+    return _natural_language_route_response(
+        await skill_lifecycle_api.route_natural_language_interaction(request)
+    )
+
+
+@app.post("/second-level-skills/auto-compose")
+async def auto_compose_second_level_skill(
+    request: SecondLevelAutoCompositionRequest,
+):
+    return _auto_composition_response(
+        await skill_lifecycle_api.auto_compose_second_level_skill(request)
+    )
+
+
+@app.post("/personal-space/second-level-skills")
+async def save_personal_second_level_skill(
+    request: SavePersonalSecondLevelSkillRequest,
+):
+    return _personal_response(personal_space_api.save_second_level_skill_asset(request))
+
+
+@app.get("/personal-space/second-level-skills/{user_id}")
+async def list_personal_second_level_skills(user_id: str):
+    return _personal_response(personal_space_api.list_second_level_skill_assets(user_id))
+
+
+@app.get("/personal-space/second-level-skills/{user_id}/{asset_id}")
+async def get_personal_second_level_skill(user_id: str, asset_id: str):
+    return _personal_response(
+        personal_space_api.get_second_level_skill_asset(asset_id, user_id)
+    )
+
+
+@app.put("/personal-space/second-level-skills/{user_id}/{asset_id}")
+async def update_personal_second_level_skill(
+    user_id: str,
+    asset_id: str,
+    request: UpdatePersonalSecondLevelSkillRequest,
+):
+    return _personal_response(
+        personal_space_api.update_second_level_skill_asset(asset_id, user_id, request)
+    )
+
+
+@app.post("/personal-space/second-level-skills/{user_id}/{asset_id}/disable")
+async def disable_personal_second_level_skill(user_id: str, asset_id: str):
+    return _personal_response(
+        personal_space_api.disable_second_level_skill_asset(asset_id, user_id)
+    )
+
+
+@app.delete("/personal-space/second-level-skills/{user_id}/{asset_id}")
+async def delete_personal_second_level_skill(user_id: str, asset_id: str):
+    return _personal_response(
+        personal_space_api.delete_second_level_skill_asset(asset_id, user_id)
+    )
+
+
+@app.post("/personal-space/second-level-skills/execute")
+async def execute_personal_second_level_skill(
+    request: ExecutePersonalSecondLevelSkillRequest,
+):
+    return _personal_response(await personal_space_api.execute_second_level_skill_asset(request))
+
+
+@app.post("/task-triggers")
+async def create_task_trigger(request: dict):
+    return _task_trigger_response(task_triggers_api.create_task_trigger(request))
+
+
+@app.get("/task-triggers/{user_id}")
+async def list_task_triggers(user_id: str):
+    return _task_trigger_response(task_triggers_api.list_task_triggers(user_id))
+
+
+@app.get("/task-triggers/{user_id}/{trigger_id}")
+async def get_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.get_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/pause")
+async def pause_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.pause_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/resume")
+async def resume_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.resume_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/disable")
+async def disable_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.disable_task_trigger(trigger_id, user_id))
+
+
+@app.delete("/task-triggers/{user_id}/{trigger_id}")
+async def delete_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(task_triggers_api.delete_task_trigger(trigger_id, user_id))
+
+
+@app.post("/task-triggers/run-due")
+async def run_due_task_triggers(request: dict | None = None):
+    return _task_trigger_response(await task_triggers_api.run_due_task_triggers(request or {}))
+
+
+@app.post("/task-triggers/{user_id}/{trigger_id}/fire")
+async def fire_task_trigger(user_id: str, trigger_id: str):
+    return _task_trigger_response(await task_triggers_api.fire_task_trigger(trigger_id, user_id))
 
 
 @app.post("/assets/workflow", response_model=AssetResponse)

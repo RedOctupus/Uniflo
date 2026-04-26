@@ -22,12 +22,12 @@ _DEFAULT_USER_AGENT = (
 )
 
 
-from modules.data_ingest.providers.skillsmp_client import (
+from modules.skill_lifecycle.providers.skillsmp_client import (
     fetch_github_raw_text,
     parse_github_tree_url,
     skillsmp_request_json,
 )
-from modules.data_ingest.skill_registry.parser_utils import (
+from modules.skill_lifecycle.skill_registry.parser_utils import (
     extract_cli_commands_from_skill_md,
     extract_front_matter_value,
 )
@@ -586,7 +586,7 @@ class SkillsMPInstallSkillZipTool(BaseTool):
         max_skills: int = 30,
         **kwargs,
     ) -> ToolResult:
-        from modules.data_ingest.providers.skillsmp_client import install_skill_zip
+        from modules.skill_lifecycle.providers.skillsmp_client import install_skill_zip
         
         try:
             result = await install_skill_zip(

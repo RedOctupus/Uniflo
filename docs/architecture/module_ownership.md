@@ -9,7 +9,7 @@
 - `apps/`
   - 运行入口层，只负责启动 API、CLI、MCP 等入口，不承载核心业务实现。
 - `modules/`
-  - 核心业务实现层，5 个模块的主要代码都应放在这里。
+  - 核心业务实现层，业务模块的主要代码都应放在这里。
 
 ### 2. 跨模块公共层
 
@@ -39,10 +39,10 @@
 - `workspace/`、`logs/`
   - 运行产物目录，不放源码。
 
-## Five Modules
+## Core Modules
 
 1. `modules/data_ingest`
-   - 平台 connector、adapter、采集 skill、`DataResult`
+   - 平台 connector、adapter、`DataResult`、数据获取
    - 相关链接：
      - [模块 README](../../modules/data_ingest/README.md)
      - [接口清单](../../modules/data_ingest/public_api.py)
@@ -58,8 +58,20 @@
      - [接口说明](./module_public_interfaces.md)
      - [中间结果契约](../../shared/schemas/normalized_result.py)
      - [最终结果契约](../../shared/schemas/final_result.py)
-3. `modules/orchestration`
-   - agent/runtime、workflow、task worker、API、skill factory
+3. `modules/skill_lifecycle`
+   - skill registry、local library、creation、acquisition、remote source/provider、usability verifier、second-level skill definition lifecycle
+   - 相关链接：
+     - [模块 README](../../modules/skill_lifecycle/README.md)
+     - [接口清单](../../modules/skill_lifecycle/public_api.py)
+     - [接口说明](./module_public_interfaces.md)
+4. `modules/personal_space`
+   - 用户拥有的本地可复用资产实例；P2-4 保存、列表、详情、更新、禁用/删除、再次执行二级 Skill 个人资产
+   - 相关链接：
+     - [模块 README](../../modules/personal_space/README.md)
+     - [接口清单](../../modules/personal_space/public_api.py)
+     - [接口说明](./module_public_interfaces.md)
+5. `modules/orchestration`
+   - agent/runtime、workflow、task worker、API、runtime tool 调用；不拥有 skill 资产生命周期
    - 相关链接：
      - [模块 README](../../modules/orchestration/README.md)
      - [接口清单](../../modules/orchestration/public_api.py)
@@ -67,7 +79,7 @@
      - [接口说明](./module_public_interfaces.md)
      - [workflow 状态契约](../../shared/schemas/workflow_state.py)
      - [API 入口](../../apps/api/main.py)
-4. `modules/audit_trace`
+6. `modules/audit_trace`
    - task/trace store、查询、回放结构
    - 相关链接：
      - [模块 README](../../modules/audit_trace/README.md)
@@ -75,7 +87,7 @@
      - [功能拆解](./feature_breakdown_by_module.md)
      - [接口说明](./module_public_interfaces.md)
      - [trace 契约](../../shared/schemas/trace_record.py)
-5. `modules/frontend_client`
+7. `modules/frontend_client`
    - 前端页面、状态管理、API 对接
    - 相关链接：
      - [模块 README](../../modules/frontend_client/README.md)
@@ -107,6 +119,13 @@
 
 - `data_ingest` 负责的数据输出契约在：
   - `shared/schemas/data_result.py`
+- `skill_lifecycle` 负责的共享 skill 契约在：
+  - `shared/schemas/skill_manifest.py`
+  - `shared/schemas/skill_creation.py`
+  - `shared/schemas/skill_acquisition.py`
+  - `shared/schemas/second_level_skill.py`
+- `personal_space` 负责的共享个人资产契约在：
+  - `shared/schemas/personal_space.py`
 - `business_logic` 负责的中间结果和最终结果契约在：
   - `shared/schemas/normalized_result.py`
   - `shared/schemas/final_result.py`
@@ -164,16 +183,18 @@
 
 ### `skills/`
 
-- `skills/` 是本地 skill 资产库，不是 skill runtime 的实现目录
+- `skills/` 是本地 skill 定义资产库，不是 skill runtime 或个人空间资产实例的实现目录
 
 具体例子：
 
-- `data_ingest` 负责人主要负责：
-  - skill 如何被扫描、加载、注册、创建
+- `skill_lifecycle` 负责人主要负责：
+  - skill 如何被扫描、加载、注册、创建、获取、验证，以及二级定义如何组装/执行
+- `personal_space` 负责人主要负责：
+  - 用户保存的二级 Skill 个人资产如何被保存、管理、禁用/删除和再次执行
 - `orchestration` 负责人主要负责：
   - 什么时候选择 skill、执行 skill、补齐 skill
 
-一句话：`data_ingest` 管资产，`orchestration` 管怎么用。
+一句话：`skill_lifecycle` 管可执行 skill 定义，`personal_space` 管用户保存的可复用资产实例，`orchestration` 管怎么调用。
 
 ### `integrations/`
 
@@ -234,7 +255,9 @@
 ## 给模块负责人的一句话说明
 
 - `data_ingest` 负责人
-  - 你主负责 `modules/data_ingest`，同时要对 `shared` 里的 `DataResult/SkillManifest` 契约、`skills/` 里的 skill 资产可用性，以及对应测试负责。
+  - 你主负责 `modules/data_ingest`，同时要对 `shared` 里的 `DataResult` 契约以及对应测试负责。
+- `skill_lifecycle` 负责人
+  - 你主负责 `modules/skill_lifecycle`，同时要对 `shared` 里的 skill 契约、`skills/` 里的 skill 资产可用性，以及 P2-1/P2-2/P2-3 回归测试负责。
 - `business_logic` 负责人
   - 你主负责 `modules/business_logic`，同时要维护 `NormalizedResult/FinalResult` 这类共享结果契约，并保证前后模块能稳定消费。
 - `orchestration` 负责人

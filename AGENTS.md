@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-OpenUniflo uses a layered Python backend with React/Vite frontends. Runtime entrypoints live in `apps/`, including `apps/api/main.py`, `apps/agent_cli/main.py`, and `apps/workflow_cli/main.py`. Core implementation belongs in `modules/`: orchestration, business logic, data ingest, audit trace, and frontend client modules. Shared Pydantic contracts and schemas live in `shared/`. Tests mirror feature areas under `tests/`, such as `tests/service/`, `tests/business_logic/`, and `tests/data_ingest/`. Configuration examples are in `config/`; runtime output belongs in `workspace/` and `logs/`. Treat `legacy/` as frozen compatibility code and `integrations/` as protocol or external wrapper code.
+OpenUniflo uses a layered Python backend with React/Vite frontends. Runtime entrypoints live in `apps/`, including `apps/api/main.py`, `apps/agent_cli/main.py`, and `apps/workflow_cli/main.py`. Core implementation belongs in `modules/`: orchestration, business logic, data ingest, skill lifecycle, audit trace, and frontend client modules. Shared Pydantic contracts and schemas live in `shared/`. Tests mirror feature areas under `tests/`, such as `tests/service/`, `tests/business_logic/`, `tests/data_ingest/`, and `tests/skill_library/`. Configuration examples are in `config/`; runtime output belongs in `workspace/` and `logs/`. Treat `legacy/` as frozen compatibility code and `integrations/` as protocol or external wrapper code.
 
 ## Build, Test, and Development Commands
 
@@ -32,5 +32,5 @@ Do not commit `.env`, API keys, generated logs, or workspace artifacts. Start fr
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/007-p1-closeout-and-acceptance-hardening/plan.md`
+`specs/025-llm-agent-policy/plan.md`
 <!-- SPECKIT END -->

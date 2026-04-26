@@ -62,6 +62,18 @@
 - [中间结果契约](../../shared/schemas/normalized_result.py)
 - [最终结果契约](../../shared/schemas/final_result.py)
 
+### `modules/skill_lifecycle`
+
+- [模块 README](../../modules/skill_lifecycle/README.md)
+- [接口清单](../../modules/skill_lifecycle/public_api.py)
+- [接口说明](./module_public_interfaces.md)
+
+### `modules/personal_space`
+
+- [模块 README](../../modules/personal_space/README.md)
+- [接口清单](../../modules/personal_space/public_api.py)
+- [接口说明](./module_public_interfaces.md)
+
 ### `modules/orchestration`
 
 - [模块 README](../../modules/orchestration/README.md)
@@ -110,6 +122,8 @@
   - 临时自动编排出来的一次性 workflow，还没有被保存成可复用模板。
 - `workflow template`
   - 被确认可以复用的固定 workflow 模板，后续类似任务可以直接复用。
+- `personal space asset`
+  - 用户保存的可复用资产实例；P2-4 中保存的是可执行二级 Skill 的引用，不是一次 run 的静态结果。
 
 ## 1. 跨平台信息采集与整理
 
@@ -289,7 +303,7 @@
 
 ## 2. Skill 管理与注册
 
-### 数据接入模块
+### Skill Lifecycle 模块
 
 #### 功能点：技能库存储规范
 
@@ -447,7 +461,7 @@
 - 补齐后重试 workflow
   - 说明：补齐完成后继续原任务，而不是要求用户重来。
 
-### 数据接入模块
+### Skill Lifecycle 模块
 
 #### 功能点：下载后注册
 

@@ -1,6 +1,28 @@
 # 测试清单
 
-> 本文是 testing 并行开发入口。当前只组织 `P1-Core Platform` 测试任务；Market、Scheduler、Memory、Feedback、Recommendation 和 self-learning 测试继续作为 roadmap / deferred。
+> 本文保留第一轮 `P1-Core Platform` 测试拆分任务，作为已完成 baseline 的参考入口。
+>
+> `007-p1-closeout-and-acceptance-hardening` 完成后，这里的未勾选 `P1` 条目不应再被直接理解为“P1 尚未完成”；当前后续测试重点应围绕 post-P1 的 skill 对象闭环逐步扩展。
+>
+> 当前 post-P1 的测试顺序应以 roadmap 文档为准：
+>
+> 1. 已完成：通用 skill creation framework + 最小创建样例
+> 2. 已完成：一级 skill 检索与获取闭环
+> 3. 已完成：二级 skill 最小组装 / 执行闭环
+> 4. 已完成：skill lifecycle 模块边界和个人空间最小资产化
+> 5. 已完成：二级 skill 自动编排创建保存
+> 6. 已完成：`P2-6A` 自然语言主交互路由、本地二级 skill 检索、未命中回退 P2-5
+> 7. 已完成：`P2-6B/C/D` 参数确认执行、执行后保存/调整、自然语言真实可用性收尾
+> 8. 已完成：`P2-7` 二级 skill 触发执行
+> 9. 已完成：`P2-8` 复杂多一级 skill 主链路 closeout
+> 10. 已完成：`P2-9` 主链路可靠性收尾
+> 11. 已完成：`P2-10` 远程 skill 安装与依赖执行收尾
+> 12. 已完成：`P2-11` LLM-agent dialog 与 tool argument policy
+> 13. 下一步：`P2-12` 二级数据流联动、`P2-13` first-level renderer skill，随后做 P2 final acceptance / closeout
+> 14. P3：memory、recommendation、learning、更广 recovery
+> 15. P4：identity、permission、Market
+
+当前状态：`008` 已覆盖 creation framework；`009` 与 `014` 已覆盖一级 skill acquisition 和远程 usability hardening；`010` 已覆盖二级 skill 最小组装 / 执行；`013` 已覆盖个人空间最小资产化；`015` 已覆盖 P2-5 二级 skill 自动编排创建保存；`016`-`023` 已覆盖主交互路由、参数确认执行、保存/调整、触发执行、复杂多一级主链路 closeout 和主链路可靠性真实场景回归；`024` 已覆盖远程 skill 安装、identity matching、依赖确认/安装和执行验证；`025` 已覆盖 LLM-agent dialog 与 tool argument policy。下一步测试重点应进入 `P2-12` 二级数据流联动执行，之后覆盖 `P2-13` renderer skill 和 P2 final acceptance / closeout。
 
 ## P1 测试入口
 
@@ -40,7 +62,7 @@ Testing doc: [e2e_flows.md](./e2e_flows.md)
 
 ## Deferred
 
-- Market publish/install/governance tests.
-- Scheduler recurring execution and recovery tests.
-- Memory, feedback, recommendation, and self-learning tests.
+- 完整 Scheduler recurring execution and recovery tests；`P2-7` 只覆盖二级 skill 最小触发执行。
+- `P3` memory、feedback、recommendation、self-learning tests。
+- `P4` identity、permission、Market publish/install/governance tests。
 - Long-term asset analytics tests.

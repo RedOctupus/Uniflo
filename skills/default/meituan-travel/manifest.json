@@ -13,7 +13,33 @@
     "query": {
       "type": "string",
       "description": "User request or search query"
+    },
+    "city": {
+      "type": "string",
+      "description": "Business location/city extracted from the user request."
     }
+  },
+  "provider_config_schema": {
+    "adapter_name": "skill",
+    "required": ["city"],
+    "fields": {
+      "city": {
+        "type": "string"
+      },
+      "location": {
+        "type": "string"
+      },
+      "destination": {
+        "type": "string"
+      },
+      "timeout": {
+        "type": "number"
+      }
+    }
+  },
+  "execution_policy": {
+    "timeout_seconds": 300.0,
+    "on_timeout": "recoverable_pending"
   },
   "workflow_compatible": true,
   "description": "Execute the repository default Meituan travel skill through the unified data-ingest layer.",

@@ -13,8 +13,16 @@
         "force_refresh": true,
         "adapter_name": "skill",
         "adapter_config": {
-          "city": "北京",
-          "timeout": 120.0
+          "timeout": 300.0
+        },
+        "provider_config_schema": {
+          "required": ["city"],
+          "fields": {
+            "city": {"type": "string"},
+            "location": {"type": "string"},
+            "destination": {"type": "string"},
+            "timeout": {"type": "number"}
+          }
         }
       },
       "description": "Call the Meituan connector, which invokes the real mttravel CLI."
@@ -24,6 +32,10 @@
     "query": {
       "type": "string",
       "description": "User request or search query"
+    },
+    "city": {
+      "type": "string",
+      "description": "Business location/city extracted from the user request."
     }
   }
 }

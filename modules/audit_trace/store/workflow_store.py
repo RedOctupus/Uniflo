@@ -320,6 +320,54 @@ class WorkflowStore:
                 ),
             )
 
+    def get_chat_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                select session_id, created_at, updated_at, status, metadata_json, error
+                from chat_sessions
+                where session_id=?
+                """,
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "session_id": row["session_id"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "status": row["status"],
+            "metadata": json.loads(row["metadata_json"] or "{}"),
+            "error": row["error"],
+        }
+
+    def get_chat_session_metadata(self, session_id: str) -> Dict[str, Any]:
+        session = self.get_chat_session(session_id)
+        return dict(session.get("metadata") or {}) if session else {}
+
+    def update_chat_session_metadata(
+        self,
+        session_id: str,
+        *,
+        updates: Optional[Dict[str, Any]] = None,
+        remove_keys: Optional[List[str]] = None,
+        status: Optional[str] = None,
+        error: str = "",
+    ) -> Dict[str, Any]:
+        metadata = self.get_chat_session_metadata(session_id)
+        for key in remove_keys or []:
+            metadata.pop(key, None)
+        if updates:
+            metadata.update(updates)
+        current = self.get_chat_session(session_id) or {}
+        self.update_chat_session(
+            session_id,
+            status=status or current.get("status") or "active",
+            metadata=metadata,
+            error=error,
+        )
+        return metadata
+
     def touch_chat_session(
         self,
         session_id: str,

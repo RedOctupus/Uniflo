@@ -20,6 +20,23 @@ Define the minimum P1 end-to-end flows that prove the platform foundation works 
 - Refresh/reopen preserves session messages and run references.
 - Failure path shows distinct request, stream, backend run, and missing audit states.
 - P1 skill reuse or creation path produces visible source/explanation/audit signals when available.
+- Post-P1 regression keeps P2-1 creation, P2-2 acquisition, P2-3 second-level execution, P2-4 personal space, and `014` remote usability hardening working.
+
+## Post-P1 E2E Priority
+
+| Priority | E2E focus | Minimum acceptance |
+| -------- | --------- | ------------------ |
+| `P2-5` | Second-level skill automatic composition and save | Natural language need -> real LLM composition -> first-level skill acquisition/reuse -> second-level definition -> execution verification -> save or explicit save decision. |
+| `P2-6A` | Natural-language routing, local second-level retrieval, and P2-5 fallback | User describes a task without skill terminology -> system classifies pure chat / first-level / second-level / clarification -> local second-level or personal asset search -> candidate confirmation gate or local miss falls back to P2-5. Completed in `016`; confirmation execution remains P2-6B. |
+| `P2-6B` | Parameter confirmation and execution | Matched or newly created second-level skill -> extract provided inputs -> ask for missing inputs -> user confirms or edits -> execute through P2-3 path. |
+| `P2-6C` | Save or adjust after execution | Execution result shown -> user saves, declines, or asks to adjust -> adjusted skill is revalidated and can be saved. |
+| `P2-7` | Second-level skill trigger execution | Saved second-level skill -> minimal time or condition trigger -> execution through P2-3 path -> run/artifact/history visible -> enable/pause/delete works. |
+| `P2-11` | LLM-agent dialog and tool argument policy | Natural language user input -> LLM-agent intent/parameter/tool-argument policy -> schema and safety guardrails -> no dependency on fixed phrases, `query:` format, or provider-specific extraction rules for mainline success. |
+| `P2-12` | Second-level dataflow execution | Multi-step second-level skill -> upstream first-level output becomes downstream input through explicit binding -> intermediate artifacts and failure boundaries are visible. |
+| `P2-13` | First-level renderer skill | Raw skill outputs -> formal renderer first-level skill -> user-facing summary artifact with source/provider/audit evidence. |
+| P2 final acceptance | Full P2 closeout | Clean-env run covers P2-1 through P2-13, real LLM/API/provider/remote acquisition, dataflow, renderer, save and trigger execution without mock success or leftover generated skills. |
+| `P3` | Memory baseline and routing | Conversation and global cross-conversation memory can be extracted, retrieved, injected, disabled, and explained without silently changing user intent. |
+| `P4` | Identity and Market | Login/permission exists before publish/install/governance market e2e is treated as mainline. |
 
 ## Minimum Test Matrix
 
@@ -33,10 +50,10 @@ Define the minimum P1 end-to-end flows that prove the platform foundation works 
 
 ## What is deferred
 
-- Complete market lifecycle e2e.
-- Scheduler recurring job e2e.
-- Memory-driven personalization e2e.
-- Feedback, recommendation, and self-learning e2e.
+- Complete Scheduler platform lifecycle e2e beyond `P2-7` minimal second-level triggers.
+- Memory-driven personalization e2e until `P3`.
+- Feedback, recommendation, and self-learning e2e until `P3`.
+- Complete market lifecycle e2e until `P4` identity and permission are available.
 
 ## Related frontend/backend/shared modules
 

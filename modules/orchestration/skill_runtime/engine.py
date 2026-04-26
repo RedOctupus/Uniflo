@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Any, Dict
+from urllib.parse import quote_plus
 
 from modules.orchestration.runtime.tools.base import ToolResult
-from modules.data_ingest.skill_registry.models import ParsedSkill, SkillStepSpec
+from modules.skill_lifecycle.skill_registry.models import ParsedSkill, SkillStepSpec
 from modules.orchestration.skill_runtime.models import ExecutionReport, StepRunRecord, StepStatus
+from modules.orchestration.skill_runtime.input_normalization import normalize_tool_args_with_llm
 from modules.orchestration.skill_runtime.registry import SkillToolRegistry
 from shared.config.backend_config import WORKSPACE_ROOT
 from shared.utils.logger import logger
@@ -19,15 +22,48 @@ def substitute_inputs(obj: Any, inputs: Dict[str, Any]) -> Any:
     if not inputs:
         return obj
     if isinstance(obj, str):
+        exact = re.fullmatch(r"\{\{([A-Za-z0-9_]+)\}\}", obj.strip())
+        if exact:
+            key = exact.group(1)
+            if key in inputs:
+                return inputs[key]
         out = obj
         for key, value in inputs.items():
             out = out.replace("{{" + key + "}}", str(value))
+        out = _substitute_common_cli_placeholders(out, inputs)
         return out
     if isinstance(obj, dict):
         return {key: substitute_inputs(value, inputs) for key, value in obj.items()}
     if isinstance(obj, list):
         return [substitute_inputs(item, inputs) for item in obj]
     return obj
+
+
+def _substitute_common_cli_placeholders(text: str, inputs: Dict[str, Any]) -> str:
+    """Fill common documentation-style CLI placeholders used by remote skills."""
+
+    replacements = {
+        "LOCATION": _first_input(inputs, "location", "city", "destination", "query"),
+        "CITY": _first_input(inputs, "city", "location", "destination", "query"),
+        "DESTINATION": _first_input(inputs, "destination", "city", "location", "query"),
+        "QUERY": _first_input(inputs, "query", "search_query", "keyword"),
+        "KEYWORD": _first_input(inputs, "keyword", "query", "search_query"),
+    }
+    out = text
+    for placeholder, value in replacements.items():
+        if not value:
+            continue
+        replacement = quote_plus(str(value).strip())
+        out = re.sub(rf"\b{placeholder}\b", replacement, out)
+    return out
+
+
+def _first_input(inputs: Dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = inputs.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return ""
 
 
 def _stringify_tool_result(result: Any) -> str:
@@ -81,6 +117,13 @@ class SkillExecutionEngine:
             )
             try:
                 args = substitute_inputs(dict(step.args), inputs)
+                args = await normalize_tool_args_with_llm(
+                    tool_name=step.tool,
+                    args=args,
+                    user_inputs=inputs,
+                    parsed_skill=parsed,
+                    step=step,
+                )
                 raw = await self._registry.invoke(step.tool, args)
 
                 # Check for explicit failure in ToolResult

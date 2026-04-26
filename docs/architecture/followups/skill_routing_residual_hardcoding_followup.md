@@ -165,6 +165,18 @@
 当前状态建议标记为：
 
 - Functional status: acceptable after `005`
-- Architecture status: further de-hardcoding recommended
+- Architecture status: partially improved by `P2-11`; further routing-policy de-hardcoding still recommended
 - Priority: medium
 - Scope owner: post-`005` routing policy cleanup
+
+## P2-11 Update
+
+`P2-11` did not rewrite the skill router, but it moved dialog, tool argument,
+skill input, provider config, acquisition verification input, trigger input, and
+remote command placeholder mapping into a unified policy/evidence path. This
+reduces pressure to add provider-specific city, phrase, and parameter rules to
+routing or chat helpers.
+
+Remaining routing-specific hardcoding in legacy manifest fallback, source
+ranking, executable mode constants, and scoring thresholds is still a separate
+follow-up and should not be conflated with P2-11.

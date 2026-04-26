@@ -1,6 +1,23 @@
 # 前端改造清单
 
-> 本文是 frontend 并行开发入口。当前只组织 `P1-Core Platform` 任务；Market、Scheduler、Memory、Feedback、Recommendation 和 self-learning 继续作为 roadmap / deferred。
+> 本文保留第一轮 `P1-Core Platform` 前端拆分任务，作为已完成 baseline 的参考入口。
+>
+> `007-p1-closeout-and-acceptance-hardening` 完成后，这里的未勾选 `P1` 条目不应再被直接理解为“P1 尚未完成”；它们中有一部分已经被当前主链收口，另一部分则属于 post-P1 交互扩展。
+>
+> 当前 post-P1 的前端优先顺序应以 roadmap 文档为准：
+>
+> 1. 已完成基础：creation、一级 skill 获取、二级 skill 最小组装/执行、个人空间最小资产化
+> 2. 已完成基础：二级 skill 自动编排创建保存的 API/runtime 能力
+> 3. 已完成后端/API 基础：`P2-6A` 自然语言主交互路由、候选确认 gate、未命中回退 P2-5
+> 4. 已完成：`P2-6B/C/D` 参数追问/确认、执行、保存/调整和自然语言真实可用性交互
+> 5. 已完成：`P2-7` 二级 skill 触发执行的交互面
+> 6. 已完成：`P2-8` 复杂多一级 skill 主链路 closeout 交互
+> 7. 已完成：`P2-9` 主链路可靠性收尾交互
+> 8. 已完成：`P2-10` 远程安装依赖确认
+> 9. 已完成：`P2-11` LLM-agent dialog 与 tool argument policy
+> 10. 下一步：`P2-12` 数据流联动解释、`P2-13` renderer skill，随后做 P2 final acceptance / closeout
+> 11. P3：memory、recommendation、learning 交互
+> 12. P4：登录、身份、权限、Market 交互
 
 ## P1 模块入口
 
@@ -39,7 +56,7 @@ Module doc: [run_timeline_and_audit.md](./modules/run_timeline_and_audit.md)
 
 ## Deferred
 
-- Market page, install/publish flow, market trust UI.
-- Scheduler management and recurring task history UI.
-- Memory, feedback, recommendation, and self-learning UI.
-- Full personal space asset management beyond P1 run/skill references.
+- 完整 Scheduler 管理台和长期恢复 UI；`P2-7` 仅覆盖二级 skill 最小触发执行交互。
+- `P3` memory、feedback、recommendation、self-learning UI。
+- `P4` login、permission、Market page、install/publish flow、market trust UI。
+- Personal space 的完整运行历史、依赖展示和资产分析 UI。

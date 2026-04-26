@@ -55,15 +55,17 @@ def _read_configured_token(config_path: Path) -> Optional[str]:
 async def run_meituan_skill(
     query: str,
     *,
-    city: str = "北京",
+    city: str = "",
     timeout: float = 120.0,
     env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Execute the preset Meituan data-source skill through its declared CLI."""
     query = (query or "").strip()
-    city = (city or "北京").strip() or "北京"
+    city = (city or "").strip()
     if not query:
         raise ValueError("query is required for meituan")
+    if not city:
+        raise ValueError("city is required for meituan")
 
     skill_md_path = get_preset_skill_md_path()
     if not skill_md_path.exists():

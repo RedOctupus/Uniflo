@@ -1,6 +1,8 @@
 import json
 
-from modules.data_ingest.skill_registry import LocalSkillLibrary, SkillFactory
+from modules.skill_lifecycle.skill_registry import LocalSkillLibrary, SkillFactory
+from modules.skill_lifecycle.public_api import list_skill_manifests, load_skill_bundle
+from shared.schemas.skill_manifest import SkillCapabilityManifest
 
 
 def test_skill_factory_persists_bundle(tmp_path):
@@ -26,6 +28,48 @@ def test_skill_factory_persists_bundle(tmp_path):
     loaded = library.load_bundle(bundle.manifest.skill_id)
     assert loaded.manifest.output_schema == "DataResult@v1"
     assert loaded.manifest.capabilities is None
+
+
+def test_skill_lifecycle_public_api_uses_registry_singleton():
+    manifests = list_skill_manifests()
+
+    assert isinstance(manifests, list)
+    if manifests:
+        bundle = load_skill_bundle(manifests[0].skill_id)
+        assert bundle.manifest.skill_id == manifests[0].skill_id
+
+
+def test_data_ingest_compatibility_forwards_to_skill_lifecycle():
+    from modules.data_ingest import list_skill_manifests as compat_list_skill_manifests
+    from modules.data_ingest.skill_registry import skill_library as compat_skill_library
+    from modules.skill_lifecycle.skill_registry import skill_library
+
+    assert compat_list_skill_manifests() == list_skill_manifests()
+    assert compat_skill_library is skill_library
+
+
+def test_skill_factory_can_build_controlled_bundle_without_persisting(tmp_path):
+    library = LocalSkillLibrary(tmp_path / "user", default_root=tmp_path / "default")
+    factory = SkillFactory(library)
+
+    bundle = factory.build_skill_bundle(
+        platform="weather",
+        category="forecast",
+        description="受控天气预报 skill",
+        name="Controlled Weather Skill",
+        capabilities=SkillCapabilityManifest(
+            domains=["weather"],
+            resources=["forecast"],
+            intents=["search"],
+            executable_modes=["single_skill_run"],
+        ),
+    )
+
+    assert bundle.skill_path is not None
+    assert not bundle.skill_path.exists()
+    assert bundle.manifest.capabilities is not None
+    assert bundle.manifest.capabilities.executable_modes == ["single_skill_run"]
+    assert bundle.skill_definition["steps"][0]["tool"] == "data_ingest_fetch"
 
 
 def test_library_can_import_skill_from_path(tmp_path):

@@ -1,6 +1,29 @@
 # 后端改造清单
 
-> 本文是 backend 并行开发入口。当前只组织 `P1-Core Platform` 任务；Market、Scheduler、Memory、Feedback、Recommendation 和 self-learning 继续作为 roadmap / deferred。
+> 本文保留第一轮 `P1-Core Platform` 后端拆分任务，作为已完成 baseline 的参考入口。
+>
+> `007-p1-closeout-and-acceptance-hardening` 完成后，这里的未勾选 `P1` 条目不应再被直接理解为“P1 尚未完成”；它们中有一部分已经由 `001`-`007` 的当前实现以不同切片方式收口，另一部分则属于 post-P1 扩展。
+>
+> 当前 post-P1 的后续顺序应以 roadmap 文档为准：
+>
+> 1. 已完成：通用 skill creation framework + 最小创建样例
+> 2. 已完成：一级 skill 检索与获取闭环（local -> remote -> create）
+> 3. 已完成：二级 skill 最小组装 / 执行闭环
+> 4. 已完成：skill lifecycle 模块边界调整
+> 5. 已完成：最小资产化 / 个人空间
+> 6. 已完成：二级 skill 自动编排创建保存
+> 7. 已完成：`P2-6A` 自然语言主交互路由、本地二级 skill 检索、未命中回退 P2-5
+> 8. 已完成：`P2-6B/C/D` 参数确认执行、执行后保存/调整、自然语言真实可用性收尾
+> 9. 已完成：`P2-7` 二级 skill 触发执行
+> 10. 已完成：`P2-8` 复杂多一级 skill 主链路 closeout
+> 11. 已完成：`P2-9` 主链路可靠性收尾
+> 12. 已完成：`P2-10` 远程 skill 安装与依赖执行收尾
+> 13. 已完成：`P2-11` LLM-agent dialog 与 tool argument policy
+> 14. 下一步：`P2-12` 二级数据流联动、`P2-13` first-level renderer skill，随后做 P2 final acceptance / closeout
+> 15. P3：memory / recommendation / learning / 更广 recovery
+> 16. P4：用户登录 / 身份 / 权限 / Market
+
+当前状态：`P2-1` 到 `P2-11` 已完成。下一切片应进入 `P2-12` 二级数据流联动执行；之后按 `P2-13` renderer skill 和 P2 final acceptance / closeout 收口。P2-11 已将 dialog intent、tool argument、skill input 和 provider config mapping 收敛到统一 policy，并保留规则作为安全护栏、schema 校验、降级和审计证据。
 
 ## P1 模块入口
 
@@ -52,7 +75,7 @@ Module doc: [audit_trace_and_artifacts.md](./modules/audit_trace_and_artifacts.m
 
 ## Deferred
 
-- Market publish/install/governance services.
-- Scheduler recurring job execution and recovery policy.
-- Memory, feedback, recommendation, and self-learning services.
-- Full asset lifecycle management beyond P1 skill/run/artifact references.
+- `P2-7` 之外的完整 Scheduler 平台和长期 recovery policy。
+- `P3` memory baseline/routing、feedback、recommendation、self-learning services。
+- `P4` user login、identity、permission、Market publish/install/governance services。
+- Personal space 的完整历史视图、依赖展示和资产分析。

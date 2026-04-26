@@ -2,7 +2,7 @@
 
 ## 目的
 
-本说明用于定义当前仓库 4 个后端模块的**推荐对外接口**，让开发人员能快速判断：
+本说明用于定义当前仓库后端模块的**推荐对外接口**，让开发人员能快速判断：
 
 - 这个模块应该从哪里接入
 - 哪些能力属于稳定 public API
@@ -56,22 +56,21 @@
 
 ### 模块职责
 
-负责平台数据接入、统一输出 `DataResult`、skill 资产注册和本地技能库管理。
+负责平台数据接入、统一输出 `DataResult`、connector / adapter 和数据获取。skill 生命周期已迁到 `modules/skill_lifecycle`。
 
 ### 当前已有入口
 
 - `modules.data_ingest.public_api` / `modules.data_ingest` 根导出
   - 当前最明确的真实公开入口，已经导出：
     - `fetch`
-    - `list_skill_manifests`
-    - `load_skill_bundle`
-    - `register_skill`
-    - `create_skill`
+    - skill lifecycle 兼容转发入口（旧调用保留）
 
 ### 推荐对外入口
 
 - `modules.data_ingest.public_api` / `modules.data_ingest` 根导出
-  - 用于统一执行数据接入和 skill 的管理
+  - 用于统一执行数据接入
+- `modules.skill_lifecycle.public_api`
+  - 用于 skill registry、local library、creation、acquisition、remote source/provider、usability verifier 和 second-level definition lifecycle
 - `shared.schemas.data_result`
   - 用于读取和传递 `DataResult`
 
@@ -79,14 +78,8 @@
 
 - `fetch(...)`
   - 推荐的统一数据接入入口，对应 `public_api.py` 中的声明式接口。
-- `list_skill_manifests(...)`
-  - 推荐的技能清单查询入口。
-- `load_skill_bundle(skill_id)`
-  - 推荐的技能资产加载入口。
-- `register_skill(bundle, ...)`
-  - 推荐的技能注册入口。
-- `create_skill(...)`
-  - 推荐的技能创建入口。
+- skill lifecycle 兼容转发函数
+  - `list_skill_manifests(...)`、`load_skill_bundle(...)`、`register_skill(...)`、`create_skill(...)` 等旧入口继续可用，但新代码应使用 `modules.skill_lifecycle.public_api`。
 - `DataResult`
   - 数据接入模块对外的统一输出契约。
 - `SkillManifest`
@@ -103,17 +96,12 @@
   - 可选 adapter / cache / runtime 参数
 - 输出
   - `DataResult`
-  - `SkillManifest`
-  - `SkillBundle`
+  - 数据接入阶段错误和运行摘要
 
 ### 典型调用方式
 
-- workflow 需要查询有哪些 skill 可用：
-  - 调 `skill_library.list_manifests(...)`
-- workflow 需要执行某个本地 skill：
-  - 先调 `skill_library.load_bundle(skill_id)`
-- 系统需要生成新 skill：
-  - 调 `skill_factory.create_skill(...)`
+- workflow 需要查询、创建、获取、安装或执行 skill 生命周期对象：
+  - 调 `modules.skill_lifecycle.public_api`
 - 系统需要统一拿数据：
   - 通过 `data_ingest_fetch` 或对应 skill 执行入口拿 `DataResult`
 
@@ -142,7 +130,7 @@
 #### `list_skill_manifests(...)`
 
 - 目标
-  - 让其他模块能稳定知道“本地有哪些 skill 可用”
+  - 兼容旧数据接入入口；推荐入口已迁到 `modules.skill_lifecycle.public_api`
 - 输入
   - 可选过滤条件，例如 `platform`、`category`、`status`
 - 输出
@@ -154,7 +142,7 @@
 - 当前关系
   - 当前已有局部入口是 `skill_library.list_manifests(...)`
 - 对负责人要求
-  - 保证上层不需要知道 manifest 文件怎么扫描、怎么缓存
+  - 不要在 data_ingest 中新增 skill lifecycle 实现
 
 #### `load_skill_bundle(skill_id)`
 
@@ -171,7 +159,7 @@
 - 当前关系
   - 当前已有局部入口是 `skill_library.load_bundle(skill_id)`
 - 对负责人要求
-  - 调用方不应自己去拼 skill 目录路径或手动读多个文件
+  - 新代码应使用 `modules.skill_lifecycle.public_api.load_skill_bundle`
 
 #### `register_skill(bundle, ...)`
 
@@ -188,7 +176,7 @@
 - 当前关系
   - 当前更偏向内部流程能力，尚未统一成显式公开入口
 - 对负责人要求
-  - 后续需要把“写文件 + 更新 registry”收口成一个稳定边界
+  - 新代码应使用 `modules.skill_lifecycle.public_api.register_skill`
 
 #### `create_skill(...)`
 
@@ -222,7 +210,114 @@
 - `modules/data_ingest/__init__.py`
   - 后续可把推荐公开能力统一收口到模块根导出。
 
-## 2. `modules/business_logic`
+## 2. `modules/skill_lifecycle`
+
+对应接口清单文件：
+
+- [`../../modules/skill_lifecycle/public_api.py`](../../modules/skill_lifecycle/public_api.py)
+
+相关链接：
+
+- [模块 README](../../modules/skill_lifecycle/README.md)
+
+### 模块职责
+
+负责 skill registry、local library、parser、factory、P2-1 creation、P2-2 first-level acquisition、remote source/provider、usability verifier，以及 P2-3 second-level skill definition lifecycle。
+
+### 当前已有入口
+
+- `modules.skill_lifecycle.public_api`
+- `modules.skill_lifecycle`
+- `modules.skill_lifecycle.skill_registry` 内部实现入口
+
+### 推荐对外入口
+
+- `modules.skill_lifecycle.public_api`
+  - 新代码统一从这里调用 skill lifecycle 能力。
+- `shared.schemas.skill_manifest`
+- `shared.schemas.skill_creation`
+- `shared.schemas.skill_acquisition`
+- `shared.schemas.second_level_skill`
+
+### 稳定 public API 清单
+
+- `list_skill_manifests(...)`
+- `load_skill_bundle(skill_id)`
+- `register_skill(bundle, ...)`
+- `create_skill(...)`
+- `create_skill_with_framework(request)`
+- `acquire_first_level_skill(request)`
+- `assemble_second_level_skill(request)`
+- `load_second_level_skill(second_level_skill_id)`
+- `execute_second_level_skill(request)`
+
+### 不建议跨模块依赖的内部实现
+
+- `modules/skill_lifecycle/skill_registry/registry.py`
+- `modules/skill_lifecycle/skill_registry/sources/*`
+- `modules/skill_lifecycle/providers/skillsmp_client.py`
+- `modules/data_ingest/skill_registry/*`
+  - 这些是兼容转发入口，不是新开发入口。
+
+### 不负责
+
+- data source connector / adapter / `DataResult` fetch
+- run/workflow/runtime ownership
+- personal-space saved asset instances、Market、Scheduler
+- full second-level retrieval/acquisition
+
+## 3. `modules/personal_space`
+
+对应接口清单文件：
+
+- [`../../modules/personal_space/public_api.py`](../../modules/personal_space/public_api.py)
+
+相关链接：
+
+- [模块 README](../../modules/personal_space/README.md)
+
+### 模块职责
+
+负责用户拥有的本地个人资产实例。P2-4 中，它保存已验证可执行的 P2-3 二级 Skill 引用，并提供列表、详情、更新、禁用/删除和再次执行入口。
+
+### 当前已有入口
+
+- `modules.personal_space.public_api`
+- `modules.personal_space`
+
+### 推荐对外入口
+
+- `modules.personal_space.public_api`
+  - 新代码统一从这里调用个人空间能力。
+- `shared.schemas.personal_space`
+  - 个人空间资产、请求、结果和失败契约。
+
+### 稳定 public API 清单
+
+- `save_second_level_skill_asset(request)`
+- `list_second_level_skill_assets(user_id)`
+- `get_second_level_skill_asset(asset_id, user_id)`
+- `update_second_level_skill_asset(asset_id, user_id, request)`
+- `disable_second_level_skill_asset(asset_id, user_id)`
+- `delete_second_level_skill_asset(asset_id, user_id)`
+- `execute_second_level_skill_asset(request)`
+
+### 不建议跨模块依赖的内部实现
+
+- `modules/personal_space/store.py`
+- `modules/personal_space/service.py`
+- 旧 `/assets/second_level_skill` routes
+  - 这些是 run/template-era legacy compatibility，不是 P2-4 新个人空间主边界。
+
+### 不负责
+
+- skill registry、creation、acquisition、second-level definition lifecycle
+- Market
+- Scheduler
+- data source connector / adapter
+- run/artifact/audit trace ownership
+
+## 4. `modules/business_logic`
 
 对应接口清单文件：
 
@@ -350,7 +445,7 @@
 - `modules/business_logic/__init__.py`
   - 后续可统一导出 normalize / build_result 级别接口。
 
-## 3. `modules/orchestration`
+## 5. `modules/orchestration`
 
 对应接口清单文件：
 
