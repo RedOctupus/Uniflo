@@ -35,6 +35,9 @@ openmanus/logs/
 .skillsmp_cache/
 
 # Tooling / local editor state
+.agents/
+.specify/
+.vscode/
 .cursor/
 .playwright-cli/
 *.log
