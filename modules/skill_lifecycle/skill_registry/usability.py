@@ -424,7 +424,15 @@ class SkillUsabilityVerifier:
                     "placeholder_failure_reason": "",
                 },
             }
-        known_inputs = self._seed_placeholder_inputs(verification_inputs or {}, need=need)
+        explicit_inputs = {
+            key: value for key, value in (verification_inputs or {}).items() if value not in (None, "")
+        }
+        explicit_placeholder_inputs = {
+            key: value
+            for key, value in explicit_inputs.items()
+            if key not in {"query", "search_query", "keyword"}
+        }
+        known_inputs = self._seed_placeholder_inputs(explicit_inputs, need=need)
         allowed_fields = [
             "query",
             "search_query",
@@ -483,6 +491,9 @@ class SkillUsabilityVerifier:
             placeholders,
             need,
             decision_safety_blocks=policy_service.evidence(decision).get("safety_blocks") or [],
+            policy_source=policy_service.evidence(decision).get("policy_source") or "",
+            policy_confidence=float(policy_service.evidence(decision).get("confidence") or 0.0),
+            explicit_inputs=explicit_placeholder_inputs,
         )
         evidence = {
             "selected_command_template": selected_command,
@@ -582,7 +593,15 @@ class SkillUsabilityVerifier:
         need: SkillAcquisitionNeed,
         *,
         decision_safety_blocks: list[dict[str, Any]],
+        policy_source: str = "",
+        policy_confidence: float = 0.0,
+        explicit_inputs: dict[str, Any] | None = None,
     ) -> str:
+        explicit_inputs = explicit_inputs or {}
+        if policy_source not in {"llm_agent", "test_fake"} and not explicit_inputs:
+            return "placeholder_policy_unavailable"
+        if policy_confidence < policy_service.min_confidence and not explicit_inputs:
+            return "placeholder_policy_unavailable"
         if decision_safety_blocks and not any(inputs.get(key) for key in ("location", "city", "query", "keyword")):
             return "placeholder_policy_blocked"
         concepts = {item["concept"] for item in placeholders}
@@ -1049,9 +1068,15 @@ def _is_safe_minimum_command(command: str) -> bool:
     stripped = command.strip()
     if not stripped:
         return False
-    if any(token in stripped for token in ("|", ">", "&&", "||", ";", "`", "$(")):
+    safety_view = re.sub(
+        r"<\s*(query|city|location|keyword|input|topic|prompt|destination|place|where)\s*>",
+        "PLACEHOLDER",
+        stripped,
+        flags=re.I,
+    )
+    if any(token in safety_view for token in ("|", ">", "&&", "||", ";", "`", "$(")):
         return False
-    if re.search(r"<[^>]+>", stripped):
+    if re.search(r"<[^>]+>", safety_view):
         return False
     lowered = stripped.lower()
     if any(word in lowered for word in (" login", " password", " token", "secret")):

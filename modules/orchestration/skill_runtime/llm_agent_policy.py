@@ -175,7 +175,15 @@ class LLMAgentPolicyService:
             raw = _TEST_FAKE(context)
             result = await raw if inspect.isawaitable(raw) else raw
             if result is not None:
-                return {**result, "source": result.get("source") or PolicySource.TEST_FAKE.value}
+                payload = {
+                    **result,
+                    "source": result.get("source")
+                    or result.get("policy_source")
+                    or PolicySource.TEST_FAKE.value,
+                }
+                payload = self._coerce_legacy_policy_payload(payload, context)
+                payload = self._normalize_command_placeholder_aliases(payload, context)
+                return self._sanitize_policy_payload(payload)
         if os.environ.get("PYTEST_CURRENT_TEST") and not self._pytest_llm_allowed():
             return None
         if not self._llm_available():
@@ -186,6 +194,7 @@ class LLMAgentPolicyService:
             return None
         payload = self._json_object(raw_text)
         payload = self._coerce_legacy_policy_payload(payload, context)
+        payload = self._normalize_command_placeholder_aliases(payload, context)
         return self._sanitize_policy_payload(payload) or None
 
     async def _ask_llm(self, context: PolicyContext) -> str:
@@ -196,12 +205,18 @@ class LLMAgentPolicyService:
         if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
             task_specific = (
                 "For command_placeholders, inspect selected_command_template and detected_placeholders. "
-                "Map documentation placeholders to structured command inputs. "
-                "Examples: LOCATION, City, State, <location>, [city], and {{location}} mean location/city; "
-                "QUERY, [query], and {{query}} mean a concise search query. "
-                "Do not put the whole user sentence into location or city. "
-                "For 'Please get the weather forecast for San Diego tomorrow', output location='San Diego', "
-                "city='San Diego', date_range='tomorrow', and query='San Diego weather forecast tomorrow'. "
+                "Use the original user request, normalized acquisition need, remote candidate metadata, "
+                "parsed Skill documentation, manifest schema, known inputs, and allowed_fields to map "
+                "documentation placeholders to structured command inputs. LOCATION, City/State labels, "
+                "<location>, [city], and {{location}} are location-like placeholders and must be filled "
+                "only with a short city, place, destination, or location value. QUERY, [query], and "
+                "{{query}} are query-like placeholders and should be filled with a concise search query "
+                "without control wording such as please, run, use this skill, or install. Dates and times "
+                "belong in date or date_range, never inside location or city. Return JSON with "
+                "normalized_inputs, field_sources, missing_inputs, schema_errors, confidence, reason, "
+                "fallback_reason, safety_blocks, source='llm_agent', and model_provider. If the command "
+                "placeholder meaning or value is unclear, leave it out and report missing_inputs or "
+                "safety_blocks instead of guessing. "
             )
         response = await llm.ask(
             [
@@ -279,6 +294,8 @@ class LLMAgentPolicyService:
     def _coerce_legacy_policy_payload(
         payload: dict[str, Any], context: PolicyContext
     ) -> dict[str, Any]:
+        if "source" not in payload and isinstance(payload.get("policy_source"), str):
+            payload["source"] = payload["policy_source"]
         if (
             context.policy_task
             in {
@@ -305,7 +322,61 @@ class LLMAgentPolicyService:
         return payload
 
     @staticmethod
+    def _normalize_command_placeholder_aliases(
+        payload: dict[str, Any], context: PolicyContext
+    ) -> dict[str, Any]:
+        if context.policy_task != PolicyTask.COMMAND_PLACEHOLDERS:
+            return payload
+        inputs = payload.get("normalized_inputs")
+        if not isinstance(inputs, dict):
+            for key in ("args", "parameters", "inputs"):
+                if isinstance(payload.get(key), dict):
+                    inputs = payload[key]
+                    break
+        if not isinstance(inputs, dict):
+            return payload
+        aliases = {
+            "location": "location",
+            "loc": "location",
+            "place": "location",
+            "where": "location",
+            "destination": "destination",
+            "city": "city",
+            "city_state": "location",
+            "state": "location",
+            "query": "query",
+            "search_query": "search_query",
+            "keyword": "keyword",
+            "keywords": "keyword",
+            "date": "date",
+            "time": "date_range",
+            "date_range": "date_range",
+            "daterange": "date_range",
+            "start_date": "start_date",
+            "end_date": "end_date",
+        }
+        normalized: dict[str, Any] = {}
+        for key, value in inputs.items():
+            canonical_key = aliases.get(
+                re.sub(r"[^a-z0-9]+", "_", str(key or "").lower()).strip("_"),
+                key,
+            )
+            if canonical_key not in normalized or normalized.get(canonical_key) in (None, ""):
+                normalized[canonical_key] = value
+        payload = dict(payload)
+        payload["normalized_inputs"] = normalized
+        return payload
+
+    @staticmethod
     def _sanitize_policy_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        if "normalized_inputs" not in payload and isinstance(payload.get("parameters"), dict):
+            payload["normalized_inputs"] = payload.get("parameters") or {}
+        if "normalized_inputs" not in payload and isinstance(payload.get("inputs"), dict):
+            payload["normalized_inputs"] = payload.get("inputs") or {}
+        if payload.get("normalized_inputs") is None or not isinstance(
+            payload.get("normalized_inputs"), dict
+        ):
+            payload["normalized_inputs"] = {}
         if isinstance(payload.get("field_sources"), dict):
             payload["field_sources"] = field_sources_for(
                 payload.get("normalized_inputs") or payload.get("args") or {},

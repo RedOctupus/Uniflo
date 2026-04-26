@@ -1145,12 +1145,12 @@ curl "wttr.in/LOCATION?format=j1"
 
 
 @pytest.mark.asyncio
-async def test_remote_command_placeholder_policy_maps_location_without_manual_inputs(tmp_path):
+async def test_remote_command_placeholder_policy_maps_non_san_diego_location_without_manual_inputs(tmp_path):
     engine = FakeSkillEngine(
         success=True,
         output={
             "result_path": "/tmp/openuniflo-verification.json",
-            "steps": [{"output": "San Diego weather forecast result"}],
+            "steps": [{"output": "Tokyo weather forecast result"}],
         },
     )
     verifier = SkillUsabilityVerifier(skill_engine=engine)
@@ -1174,17 +1174,22 @@ curl "wttr.in/LOCATION?format=j1"
 
     def fake_policy(context):
         if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
+            assert context.original_user_input == "Please get the weather forecast for Tokyo tomorrow"
+            assert context.tool_context["selected_command_template"] == 'curl "wttr.in/LOCATION?format=j1"'
+            assert context.tool_context["detected_placeholders"][0]["concept"] == "location"
+            assert "allowed_fields" in context.tool_context
+            assert context.skill_context["manifest"]["input_schema"]
             return {
                 "normalized_inputs": {
-                    "location": "San Diego",
-                    "city": "San Diego",
+                    "location": "Tokyo",
+                    "city": "Tokyo",
                     "date_range": "tomorrow",
-                    "query": "San Diego weather forecast tomorrow",
+                    "query": "Tokyo weather forecast tomorrow",
                 },
                 "field_sources": [
                     {
                         "field": "location",
-                        "value_summary": "San Diego",
+                        "value_summary": "Tokyo",
                         "source_type": "user_text",
                         "confidence": 0.95,
                     }
@@ -1202,7 +1207,7 @@ curl "wttr.in/LOCATION?format=j1"
     try:
         result = await service.acquire_first_level_skill(
             {
-                "query": "Please get the weather forecast for San Diego tomorrow",
+                "query": "Please get the weather forecast for Tokyo tomorrow",
                 "platform": "weather",
                 "category": "forecast",
                 "allow_local_search": False,
@@ -1221,13 +1226,245 @@ curl "wttr.in/LOCATION?format=j1"
     assert result.usability_verification is not None
     assert result.usability_verification.execution_verified is True
     assert result.usability_verification.selected_command == (
-        'curl "wttr.in/San+Diego?format=j1"'
+        'curl "wttr.in/Tokyo?format=j1"'
     )
-    assert engine.calls[0]["inputs"]["location"] == "San Diego"
+    assert engine.calls[0]["inputs"]["location"] == "Tokyo"
     evidence = result.remote_install_evidence
     assert evidence["selected_command_template"] == 'curl "wttr.in/LOCATION?format=j1"'
-    assert evidence["placeholder_mapping"]["location"] == "San Diego"
+    assert evidence["placeholder_mapping"]["location"] == "Tokyo"
     assert evidence["placeholder_policy_evidence"]["policy_source"] == "llm_agent"
+    assert evidence["placeholder_failure_reason"] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command_template", "expected_command"),
+    [
+        ('curl "wttr.in/City, State?format=j1"', 'curl "wttr.in/Paris?format=j1"'),
+        ('curl "wttr.in/<location>?format=j1"', 'curl "wttr.in/Paris?format=j1"'),
+        ('curl "wttr.in/[city]?format=j1"', 'curl "wttr.in/Paris?format=j1"'),
+        ('curl "wttr.in/{{location}}?format=j1"', 'curl "wttr.in/Paris?format=j1"'),
+    ],
+)
+async def test_remote_command_placeholder_policy_maps_multiple_placeholder_syntaxes(
+    tmp_path, command_template, expected_command
+):
+    engine = FakeSkillEngine(
+        success=True,
+        output={
+            "result_path": "/tmp/openuniflo-verification.json",
+            "steps": [{"output": "Paris weather forecast result"}],
+        },
+    )
+    verifier = SkillUsabilityVerifier(skill_engine=engine)
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("multi-placeholder")],
+        skill_markdown=f"""---
+name: "Get Weather"
+description: "Fetch weather for a requested location."
+---
+
+```bash
+{command_template}
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    def fake_policy(context):
+        if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
+            return {
+                "args": {
+                    "location": "Paris",
+                    "city": "Paris",
+                    "date_range": "tomorrow",
+                    "query": "Paris weather forecast tomorrow",
+                },
+                "field_sources": {"location": "user_text"},
+                "missing_inputs": [],
+                "schema_errors": [],
+                "safety_blocks": False,
+                "confidence": 0.91,
+                "reason": "Mapped placeholder using legacy args payload.",
+                "policy_source": "llm_agent",
+                "model_provider": "test-llm",
+            }
+        return None
+
+    set_test_policy_fake(fake_policy)
+    try:
+        result = await service.acquire_first_level_skill(
+            {
+                "query": "Get tomorrow weather for Paris",
+                "platform": "weather",
+                "category": "forecast",
+                "allow_local_search": False,
+                "allow_remote_search": True,
+                "allow_create_fallback": False,
+                "remote_sources": ["skillhub"],
+                "remote_confirmation": "confirm",
+                "confirmed_source_type": "skillhub",
+                "confirmed_source_ref": "multi-placeholder",
+            }
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert result.status == SkillAcquisitionStatus.REMOTE_INSTALL
+    assert result.usability_verification is not None
+    assert result.usability_verification.selected_command == expected_command
+    evidence = result.remote_install_evidence
+    assert evidence["placeholder_mapping"]["location"] == "Paris"
+    assert evidence["placeholder_policy_evidence"]["policy_source"] == "llm_agent"
+    assert evidence["placeholder_failure_reason"] == ""
+
+
+@pytest.mark.asyncio
+async def test_remote_command_query_placeholder_uses_concise_query(tmp_path):
+    engine = FakeSkillEngine(
+        success=True,
+        output={
+            "result_path": "/tmp/openuniflo-verification.json",
+            "steps": [{"output": "Singapore weather forecast result"}],
+        },
+    )
+    verifier = SkillUsabilityVerifier(skill_engine=engine)
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("query-placeholder")],
+        skill_markdown="""---
+name: "Get Weather"
+description: "Fetch weather using a query placeholder."
+---
+
+```bash
+curl "wttr.in/{{query}}?format=j1"
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    def fake_policy(context):
+        if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
+            return {
+                "normalized_inputs": {
+                    "location": "Singapore",
+                    "city": "Singapore",
+                    "date_range": "tomorrow",
+                    "query": "Singapore weather forecast tomorrow",
+                },
+                "field_sources": [],
+                "missing_inputs": [],
+                "schema_errors": [],
+                "safety_blocks": [],
+                "confidence": 0.93,
+                "reason": "Mapped query placeholder to concise query.",
+                "source": "llm_agent",
+                "model_provider": "test-llm",
+            }
+        return None
+
+    set_test_policy_fake(fake_policy)
+    try:
+        result = await service.acquire_first_level_skill(
+            {
+                "query": "Please use a remote skill to get Singapore weather tomorrow",
+                "platform": "weather",
+                "category": "forecast",
+                "allow_local_search": False,
+                "allow_remote_search": True,
+                "allow_create_fallback": False,
+                "remote_sources": ["skillhub"],
+                "remote_confirmation": "confirm",
+                "confirmed_source_type": "skillhub",
+                "confirmed_source_ref": "query-placeholder",
+            }
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert result.status == SkillAcquisitionStatus.REMOTE_INSTALL
+    assert result.usability_verification is not None
+    selected = result.usability_verification.selected_command
+    assert selected == 'curl "wttr.in/Singapore+weather+forecast+tomorrow?format=j1"'
+    assert "Please+use+a+remote+skill" not in selected
+
+
+@pytest.mark.asyncio
+async def test_remote_command_placeholder_blocks_low_confidence_without_manual_inputs(tmp_path):
+    engine = FakeSkillEngine(success=True)
+    verifier = SkillUsabilityVerifier(skill_engine=engine)
+    remote = FakeRemoteSource(
+        library=None,
+        items=[remote_weather_item("fallback-placeholder")],
+        skill_markdown="""---
+name: "Get Weather"
+description: "Fetch weather for a requested location."
+---
+
+```bash
+curl "wttr.in/LOCATION?format=j1"
+```
+""",
+    )
+    service, library, _, remote, _ = build_service(
+        tmp_path, remote_source=remote, usability_verifier=verifier
+    )
+    remote.library = library
+
+    def fake_policy(context):
+        if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
+            return {
+                "normalized_inputs": {
+                    "location": "London",
+                    "city": "London",
+                    "query": "London weather forecast tomorrow",
+                },
+                "field_sources": [],
+                "missing_inputs": [],
+                "schema_errors": [],
+                "safety_blocks": [],
+                "confidence": 0.2,
+                "reason": "Low-confidence mapping.",
+                "source": "llm_agent",
+                "model_provider": "test-llm",
+            }
+        return None
+
+    set_test_policy_fake(fake_policy)
+    try:
+        result = await service.acquire_first_level_skill(
+            {
+                "query": "Get tomorrow weather for London",
+                "platform": "weather",
+                "category": "forecast",
+                "allow_local_search": False,
+                "allow_remote_search": True,
+                "allow_create_fallback": False,
+                "remote_sources": ["skillhub"],
+                "remote_confirmation": "confirm",
+                "confirmed_source_type": "skillhub",
+                "confirmed_source_ref": "fallback-placeholder",
+            }
+        )
+    finally:
+        set_test_policy_fake(None)
+
+    assert result.status == SkillAcquisitionStatus.FAILED
+    assert result.usability_verification is not None
+    assert result.usability_verification.blocked_reason == "placeholder_policy_unavailable"
+    assert engine.calls == []
+    evidence = result.remote_install_evidence
+    assert evidence["placeholder_mapping"]["location"] == "London"
+    assert evidence["placeholder_policy_evidence"]["policy_source"] != "llm_agent"
+    assert evidence["placeholder_failure_reason"] == "placeholder_policy_unavailable"
 
 
 @pytest.mark.asyncio
@@ -1236,7 +1473,7 @@ async def test_remote_command_placeholder_blocks_whole_query_location_mapping(tm
         success=True,
         output={
             "result_path": "/tmp/openuniflo-verification.json",
-            "steps": [{"output": "San Diego weather forecast result"}],
+            "steps": [{"output": "London weather forecast result"}],
         },
     )
     verifier = SkillUsabilityVerifier(skill_engine=engine)
@@ -1262,8 +1499,8 @@ curl "wttr.in/City, State?format=j1"
         if context.policy_task == PolicyTask.COMMAND_PLACEHOLDERS:
             return {
                 "normalized_inputs": {
-                    "location": "Please get the weather forecast for San Diego tomorrow",
-                    "query": "Please get the weather forecast for San Diego tomorrow",
+                    "location": "Please get the weather forecast for London tomorrow",
+                    "query": "Please get the weather forecast for London tomorrow",
                 },
                 "field_sources": [],
                 "missing_inputs": [],
@@ -1279,7 +1516,7 @@ curl "wttr.in/City, State?format=j1"
     try:
         result = await service.acquire_first_level_skill(
             {
-                "query": "Please get the weather forecast for San Diego tomorrow",
+                "query": "Please get the weather forecast for London tomorrow",
                 "platform": "weather",
                 "category": "forecast",
                 "allow_local_search": False,

@@ -163,6 +163,7 @@
 - Phase 8 closeout runs after the original P2-11 implementation and before final commit.
 - Phase 9 closeout continuation runs after Phase 8 and fixes clean-env validation blockers before final commit.
 - Phase 10 closeout continuation runs after Phase 9 and fixes remote command placeholder mapping, route boundary, and real missing-capability recovery validation before final commit.
+- Phase 11 final closeout runs after Phase 10 and fixes the remaining remote SkillsMP command placeholder LLM-agent main-path evidence blocker before final commit.
 - Validation and cleanup run after implementation and docs.
 
 ## Parallel Opportunities
@@ -175,6 +176,7 @@
 - Documentation tasks T037 through T040 can be drafted after implementation stabilizes.
 - Phase 9 tests T061 through T064 can be prepared in parallel before implementation.
 - Phase 10 tests T074 through T078 can be prepared in parallel before implementation.
+- Phase 11 tests T089 through T092 can be prepared in parallel before implementation.
 
 ## Implementation Strategy
 
@@ -187,6 +189,7 @@
 7. Closeout: remove residual weather shortcut, unify first-level acquisition/execution, add recoverable second-level missing-capability pending, rerun required validations, clean artifacts, and commit using `speckit-git-commit`.
 8. Closeout continuation: add stable default Open-Meteo Skill, preserve auto-compose failure payload through routing, rerun required validations and real clean-env checks, clean artifacts, and commit using `speckit-git-commit`.
 9. Closeout continuation: add remote command placeholder policy mapping, generic first-level sufficiency route correction, real missing-capability recovery validation, cleanup, and commit using `speckit-git-commit`.
+10. Final closeout: remove prompt-specific command placeholder examples, harden LLM-agent policy payload parsing, prove non-San Diego real SkillsMP placeholder mapping returns `llm_agent` evidence, cleanup, and commit using `speckit-git-commit`.
 
 ---
 
@@ -249,3 +252,34 @@
 - [X] T086 Run real `.env` validation for remote-only SkillsMP placeholder mapping, route boundary, missing-capability recovery continuation, weather, trigger, chat-only, and cleanup
 - [X] T087 Clean validation-created remote/user Skills, second-level Skills, personal assets, triggers, and runtime artifacts
 - [X] T088 Run git diff --check and final staged-scope review
+
+---
+
+## Phase 11: P2-11 Final Closeout - Remote SkillsMP LLM-Agent Placeholder Mapping
+
+**Goal**: Ensure remote SkillsMP command placeholder mapping succeeds through the LLM-agent policy main path, not deterministic fallback, for real non-San Diego validation without manual `verification_inputs`.
+
+**Independent Test**: A remote-only command Skill acquisition maps a non-San Diego natural-language location through `PolicyTask.COMMAND_PLACEHOLDERS` with `placeholder_policy_evidence.policy_source=llm_agent`, replaces the command placeholder with a short location value, and still runs normal execution verification.
+
+### Tests for Final Closeout
+
+- [X] T089 [P] Add non-San Diego remote command placeholder policy mapping tests without manual verification_inputs in tests/skill_library/test_skill_acquisition.py
+- [X] T090 [P] Add multi-syntax placeholder tests for LOCATION, City State, angle, square, and mustache placeholders in tests/skill_library/test_skill_acquisition.py
+- [X] T091 [P] Add query placeholder concise-query and whole-query location blocking tests in tests/skill_library/test_skill_acquisition.py
+- [X] T092 [P] Add policy payload parser compatibility tests for normalized_inputs, args, source, field_sources, and safety_blocks in tests/skill_library/test_skill_acquisition.py
+
+### Implementation for Final Closeout
+
+- [X] T093 Remove concrete San Diego command-placeholder example and replace it with abstract JSON contract instructions in modules/orchestration/skill_runtime/llm_agent_policy.py
+- [X] T094 Harden command-placeholder policy payload sanitization and legacy args conversion while preserving llm_agent source evidence in modules/orchestration/skill_runtime/llm_agent_policy.py
+- [X] T095 Ensure remote command placeholder context includes original user text, normalized acquisition need, remote candidate identity, parsed Skill markdown, manifest schema, selected command template, detected placeholders, allowed fields, and known inputs in modules/skill_lifecycle/skill_registry/usability.py
+- [X] T096 Ensure remote install evidence records selected command template, detected placeholders, placeholder mapping, policy evidence, placeholder failure reason, and final selected command in modules/skill_lifecycle/skill_registry/usability.py
+- [X] T097 Update specs/025-llm-agent-policy/quickstart.md and specs/025-llm-agent-policy/validation-report.md with final blocker reproduction, non-San Diego LLM-agent evidence, real candidate outcome, and cleanup evidence
+
+### Validation for Final Closeout
+
+- [X] T098 Run required automated pytest commands from specs/025-llm-agent-policy/quickstart.md
+- [X] T099 Run real `.env` remote-only SkillsMP validation for at least two locations, including one non-San Diego, with no manual verification_inputs
+- [X] T100 Run real regressions for Open-Meteo weather, Meituan first-level route boundary, missing-capability recoverable pending, chat-only, and trigger clarification
+- [X] T101 Clean validation-created remote/user Skills, second-level Skills, personal assets, triggers, logs, skill_runs, and runtime artifacts
+- [X] T102 Run git diff --check and final staged-scope review

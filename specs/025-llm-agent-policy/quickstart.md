@@ -33,6 +33,8 @@ Minimum automated scenarios:
 - P2-5 fallback failures preserve `fallback_result` through routing so `/api/chat` can return `auto_compose_capability_choice` instead of terminal failed/null pending.
 - Remote command Skills map documentation placeholders such as `LOCATION`, `City, State`, `{{location}}`, `[city]`, and `<location>` through the LLM-agent command placeholder policy before execution verification.
 - Remote command verification blocks low-confidence, schema-invalid, unresolved-placeholder, whole-query location, command-not-found, semantic mismatch, and mock/demo outputs.
+- Remote command placeholder mapping uses `placeholder_policy_evidence.policy_source=llm_agent` as the main path for real non-San Diego remote validation; deterministic fallback is acceptable only as an explicit blocked/fallback path.
+- Remote command placeholder tests cover non-San Diego locations and multiple placeholder syntaxes without manual `verification_inputs`.
 - One-shot first-level retrieval with multiple filters remains `first_level_route` when one first-level capability is sufficient; route correction metadata records `route_correction_reason` and `first_level_sufficient=true`.
 - Real missing-capability auto-compose failure is validated as `auto_compose_capability_choice`, not only covered by automated tests.
 
@@ -78,6 +80,8 @@ Acceptance checks:
 - In clean env, weather acquisition reports stable local/default/provider-backed Skill evidence and does not enter `remote_confirmation`.
 - `skills/default/meituan-travel` may be selected only through registry/acquisition data, not chat-service hardcoding.
 - Remote SkillsMP candidates must not be disguised as local/default Skills; selected command before/after placeholder mapping and policy evidence must be recorded.
+- For final closeout, remote-only SkillsMP placeholder validation must use real LLM evidence, at least two natural-language locations, no hand-supplied `verification_inputs`, and at least one non-San Diego location whose mapping reports `placeholder_policy_evidence.policy_source=llm_agent`.
+- For location-like placeholders, final selected commands must contain a short location value, not an unresolved placeholder or whole natural-language request.
 - `帮我找北京故宫附近适合带孩子吃饭和玩的地方` must route as `first_level_route`, execute `skills/default/meituan-travel`, avoid `candidate_confirmation`, and avoid generating a second-level Skill.
 - Complex second-level either reaches candidate/parameter/execution when all required first-level capabilities are available, or missing capability returns a pending choice to continue remote search, continue degraded with covered capabilities, or cancel.
 - `status=failed` with `pending_state=null` is not acceptable for `FIRST_LEVEL_ACQUISITION_FAILED`.
@@ -102,6 +106,7 @@ Acceptance checks:
 - cleanup outcome.
 - the two continuation blockers, their reproduction status, fix evidence, real validation results, and cleanup status.
 - remote SkillsMP placeholder mapping candidate attempts, command templates, mapped commands, mapping evidence, and final success/failure classification.
+- final blocker evidence showing whether prior fallback mapping was replaced by LLM-agent mapping, including non-San Diego candidate output and the real final failure/success reason.
 - route-boundary correction evidence for first-level-sufficient requests.
 - real missing-capability pending evidence and continuation result.
 

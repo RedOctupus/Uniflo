@@ -58,7 +58,7 @@ Required closeout commands:
 # 11 passed
 
 .venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
-# 39 passed
+# 45 passed
 
 .venv/bin/pytest tests/skill_library/test_auto_composition.py -q
 # 12 passed
@@ -79,13 +79,35 @@ Phase 10 targeted pre-validation:
 
 ```bash
 .venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
-# 39 passed
+# 45 passed
 
 .venv/bin/pytest tests/skill_library/test_natural_language_routing.py -q
 # 23 passed
 
 .venv/bin/pytest tests/service/test_chat_natural_language_continuation.py -q
 # 59 passed
+```
+
+Phase 11 final validation:
+
+```bash
+.venv/bin/pytest tests/skill_library/test_skill_acquisition.py -q
+# 45 passed
+
+.venv/bin/pytest tests/service/test_chat_natural_language_continuation.py tests/skill_library/test_natural_language_routing.py -q
+# 82 passed
+
+.venv/bin/pytest tests/service/test_data_ingest_fetch_tool.py tests/service/test_skill_runtime_input_normalization.py -q
+# 8 passed
+
+.venv/bin/pytest tests/data_ingest/test_service.py -q
+# 11 passed
+
+.venv/bin/pytest tests/service/test_api_startup_import.py -q
+# 3 passed
+
+git diff --check
+# passed
 ```
 
 ## Real Validation
@@ -301,6 +323,127 @@ find skills/user skills/second_level -mindepth 1 -maxdepth 2 -type d -print
 No `.env`, logs, generated remote/user Skill, generated second-level Skill, or runtime artifacts were staged. `skills/default/open-meteo-weather` remains the checked-in stable default capability and is not validation pollution.
 
 Overall Phase 10 conclusion: remote placeholder mapping, first-level route boundary, and real missing-capability recovery all passed. No P2-11 blocker remains from this continuation.
+
+## Phase 11 Final Closeout: Remote SkillsMP LLM-Agent Placeholder Mapping
+
+### Blocker
+
+Final review found that the remote SkillsMP command placeholder path could still pass automated checks while real validation evidence was not strong enough: the prompt contained a San Diego-specific example and the report only documented San Diego. The final blocker is closed only when real remote-only validation with no manual `verification_inputs` shows a non-San Diego location mapped by `placeholder_policy_evidence.policy_source=llm_agent`.
+
+### Fix Summary
+
+- Removed the concrete San Diego command-placeholder example from `LLMAgentPolicyService`.
+- Replaced it with an abstract JSON contract for `PolicyTask.COMMAND_PLACEHOLDERS`.
+- Hardened test fake and legacy `args` payload handling so valid source evidence is preserved instead of overwritten.
+- Added parser compatibility for `policy_source`, `parameters`, and `inputs` style payloads.
+- Added a guardrail that blocks fallback/low-confidence placeholder mapping when no explicit placeholder inputs were supplied, preventing seeded rule extraction from masquerading as LLM-agent mapping.
+- Kept execution verification active: unresolved placeholders, whole-query location mapping, command-not-found, dependency failures, semantic mismatch, and mock/demo output still block success.
+
+### Automated Evidence
+
+Final closeout tests added/updated:
+
+- Non-San Diego remote placeholder mapping without manual `verification_inputs` uses Tokyo and returns `policy_source=llm_agent`.
+- Multiple placeholder syntaxes map Paris through legacy-compatible `args`: `City, State`, `<location>`, `[city]`, and `{{location}}`.
+- Query placeholder mapping uses a concise Singapore query and does not put control wording into the command.
+- Low-confidence mapping without explicit placeholder inputs blocks before execution with `placeholder_policy_unavailable`.
+- Whole-query location mapping remains blocked.
+
+### Real Remote SkillsMP Validation
+
+Run shape:
+
+- real `.env`
+- real LLM
+- real SkillsMP/network
+- `allow_local_search=false`
+- `allow_remote_search=true`
+- `allow_create_fallback=false`
+- no manual `verification_inputs`
+- locations: Tokyo and Paris
+
+Candidate search and broad probe:
+
+- SkillsMP search returned real weather candidates including `livid/display`, `LocalClaw weather.forecast`, `openclaw weather-forecast`, `amkessler weather-forecast`, `9mtm weather`, `ponybunny weather`, `dalehurley get-weather-forecast`, and others.
+- Several candidates failed before placeholder mapping because they had no safe command, failed import/install, or were semantically mismatched.
+- A real SkillsMP command candidate exposed the final parser issue: `https://github.com/ponybunny-ai/ponybunny/tree/main/skills/weather` returned `selected_command_template=curl -s "wttr.in/Location?format=3"`. Before the alias fix, LLM output was degraded to fallback because `Location` was treated as a schema mismatch.
+
+Final real pass:
+
+- `source_ref=https://github.com/ponybunny-ai/ponybunny/tree/main/skills/weather`
+- location: Paris
+- request: `Please get tomorrow weather forecast for Paris.`
+- `selected_command_template=curl -s "wttr.in/Location?format=3"`
+- `detected_placeholders=[{"raw":"Location","label":"Location","concept":"location","style":"doc_text"}]`
+- `placeholder_mapping={"query":"Please get tomorrow weather forecast for Paris.","city":"Paris","date_range":"tomorrow","location":"Paris"}`
+- `placeholder_policy_evidence.policy_source=llm_agent`
+- `placeholder_policy_evidence.model_provider=uniflo/llm-agent-default`
+- `placeholder_policy_evidence.confidence=1.0`
+- `placeholder_policy_evidence.normalized_inputs={"location":"Paris"}`
+- `placeholder_failure_reason=""`
+- final `selected_command=curl -s "wttr.in/Paris?format=3"`
+- `execution_status=completed`
+- `execution_verified=true`
+- output included `paris: ...`
+
+Tokyo was also attempted against the same real SkillsMP source and failed with `skills_add_failed` before placeholder evidence, which is an external candidate/install outcome and not the final blocker. Paris satisfied the non-San Diego acceptance criteria.
+
+Conclusion: passed. Remote command placeholder mapping now has real non-San Diego SkillsMP evidence with `policy_source=llm_agent`, short location mapping, resolved placeholder, no whole-query location, empty `placeholder_failure_reason`, and normal execution verification.
+
+### Phase 11 Regression Checks
+
+Weather input: `查一下上海明天天气`
+
+- `status=success`
+- `route_type=first_level_route`
+- `acquisition.status=local_hit`
+- `acquisition.skill_id=skills/default/open-meteo-weather`
+- generic execution used `data_ingest_fetch`
+- real Open-Meteo Shanghai forecast records returned
+- no `remote_confirmation`
+
+Local-life input: `帮我找北京故宫附近适合带孩子吃饭和玩的地方`
+
+- `status=success`
+- `route_type=first_level_route`
+- `acquisition.status=local_hit`
+- `acquisition.skill_id=skills/default/meituan-travel`
+- `execution.policy_evidence.policy_source=llm_agent`
+- no second-level candidate was generated
+
+Missing-capability input: `我下周要准备一次产品发布会，帮我整理会议准备、任务分工和后续跟进。`
+
+- `status=waiting_input`
+- `pending_state=auto_compose_capability_choice`
+- required/covered/missing capability areas were present
+- not terminal `failed` with null pending
+
+Trigger input: `每天早上8点帮我运行这个上海天气能力`
+
+- `status=waiting_input`
+- `pending_state=trigger_clarification`
+- no trigger mutation before confirmation
+
+Chat-only input: `你好，用一句话说明你能帮我做什么。`
+
+- `status=success`
+- no Skill execution
+- no OpenManus self-identification
+- `policy_evidence.normalized_inputs.route_type=chat_only`
+
+Cleanup:
+
+```bash
+find skills/user skills/second_level -mindepth 1 -maxdepth 2 -type d -print
+# no output after removing:
+# skills/user/weather_forecast_display
+# skills/user/weather_forecast_weather
+# skills/user/weather_forecast_neomind-extension
+```
+
+No `.env`, logs, generated remote/user Skill, generated second-level Skill, `skill_runs`, temporary script, or runtime artifact is staged.
+
+Overall Phase 11 conclusion: passed. No P2-11 remote placeholder blocker remains.
 
 ## Residual Scope
 
