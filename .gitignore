@@ -1,6 +1,8 @@
 # OS / editors
 .DS_Store
 .idea/
+.archive_dev0_0_3/
+nanobot/
 
 # Python virtualenv (repo root or subprojects)
 .venv/

@@ -1,6 +1,33 @@
-MIT License
+Uniflo Commercial License
 
-Copyright (c) 2025 manna_and_poem
+Copyright (c) 2026 OpenUniflo contributors.
+All rights reserved.
+
+This repository and the Uniflo software, documentation, examples, and
+associated materials are proprietary unless a separate written agreement
+states otherwise.
+
+You may not copy, modify, distribute, sublicense, sell, host, or otherwise use
+this software for commercial or production purposes without explicit written
+permission from the copyright holder.
+
+Evaluation or internal development use may be permitted only when separately
+authorized by OpenUniflo. Any authorized use must preserve this license notice
+and all applicable third-party notices.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OF THE SOFTWARE.
+
+Third-Party Attribution
+-----------------------
+
+Portions of the current codebase are derived from nanobot, which is licensed
+under the MIT License:
+
+Copyright (c) 2025-present Xubin Ren and the nanobot contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

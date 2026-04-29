@@ -1,13 +1,9 @@
-import asyncio
-import sys
-from pathlib import Path
+"""Thin CLI entrypoint for the Uniflo runtime."""
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+from __future__ import annotations
 
-from modules.orchestration.cli.run_agent import main
+from uniflo.cli.commands import app
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    app()
