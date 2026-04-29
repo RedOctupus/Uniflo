@@ -10,12 +10,16 @@ import asyncio
 import json as _json
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
 from loguru import logger
 
 from uniflo.config.paths import get_media_dir
+from uniflo.runs.second_level_skills import SecondLevelSkillService
+from uniflo.runs.service import RunService, RunStore
+from uniflo.trace.store import TraceStore
 from uniflo.utils.helpers import safe_filename
 from uniflo.utils.media_decode import (
     FileSizeExceeded as _FileSizeExceeded,
@@ -354,6 +358,133 @@ async def handle_health(request: web.Request) -> web.Response:
 
 
 # ---------------------------------------------------------------------------
+# Uniflo-native API handlers
+# ---------------------------------------------------------------------------
+
+
+async def _json_body(request: web.Request) -> dict[str, Any] | web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return _error_json(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        return _error_json(400, "JSON body must be an object")
+    return body
+
+
+def _run_service(request: web.Request) -> RunService:
+    return request.app["run_service"]
+
+
+def _trace_store(request: web.Request) -> TraceStore:
+    return request.app["trace_store"]
+
+
+def _second_level_service(request: web.Request) -> SecondLevelSkillService:
+    return request.app["second_level_skill_service"]
+
+
+async def handle_create_run(request: web.Request) -> web.Response:
+    """POST /api/runs.
+
+    Deprecated execution endpoint. Product chat traffic should enter through
+    /v1/chat/completions, where Runs are created automatically only after the
+    agent enters the tool execution path.
+    """
+    return _error_json(
+        410,
+        (
+            "POST /api/runs is disabled. Send chat messages to "
+            "/v1/chat/completions; Runs are created automatically when the "
+            "agent executes tools or Skills."
+        ),
+    )
+
+
+async def handle_list_runs(request: web.Request) -> web.Response:
+    """GET /api/runs."""
+    return web.json_response(
+        {"data": [record.to_dict() for record in _run_service(request).store.list()]}
+    )
+
+
+async def handle_get_run(request: web.Request) -> web.Response:
+    """GET /api/runs/{run_id}."""
+    run_id = request.match_info["run_id"]
+    record = _run_service(request).store.get(run_id)
+    if record is None:
+        return _error_json(404, f"Run not found: {run_id}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_get_run_trace(request: web.Request) -> web.Response:
+    """GET /api/runs/{run_id}/trace."""
+    run_id = request.match_info["run_id"]
+    if _run_service(request).store.get(run_id) is None:
+        return _error_json(404, f"Run not found: {run_id}")
+    events = _trace_store(request).list_for_run(run_id)
+    return web.json_response({"data": [event.to_dict() for event in events]})
+
+
+async def handle_create_second_level_skill_from_run(request: web.Request) -> web.Response:
+    """POST /api/second-level-skills/from-run."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    run_id = body.get("run_id")
+    if not isinstance(run_id, str) or not run_id.strip():
+        return _error_json(400, "Field 'run_id' must be a non-empty string")
+    name = body.get("name")
+    description = body.get("description")
+    if name is not None and not isinstance(name, str):
+        return _error_json(400, "Field 'name' must be a string when provided")
+    if description is not None and not isinstance(description, str):
+        return _error_json(400, "Field 'description' must be a string when provided")
+
+    try:
+        metadata = _second_level_service(request).create_from_run(
+            run_id=run_id,
+            name=name,
+            description=description,
+        )
+    except KeyError:
+        return _error_json(404, f"Run not found: {run_id}")
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    return web.json_response(metadata)
+
+
+async def handle_list_second_level_skills(request: web.Request) -> web.Response:
+    """GET /api/second-level-skills."""
+    return web.json_response({"data": _second_level_service(request).list()})
+
+
+async def handle_get_second_level_skill(request: web.Request) -> web.Response:
+    """GET /api/second-level-skills/{skill_id}."""
+    skill_id = request.match_info["skill_id"]
+    payload = _second_level_service(request).get(skill_id)
+    if payload is None:
+        return _error_json(404, f"Second-level Skill not found: {skill_id}")
+    return web.json_response(payload)
+
+
+async def handle_run_second_level_skill(request: web.Request) -> web.Response:
+    """POST /api/second-level-skills/{skill_id}/run.
+
+    Deprecated execution endpoint. The product path is unified chat plus
+    automatic tool/Skill Run tracking, not explicit frontend Skill selection.
+    """
+    return _error_json(
+        410,
+        (
+            "POST /api/second-level-skills/{skill_id}/run is disabled. Send "
+            "chat messages to /v1/chat/completions; the agent discovers and "
+            "uses workspace Skills automatically."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
 
@@ -373,8 +504,34 @@ def create_app(
     app["model_name"] = model_name
     app["request_timeout"] = request_timeout
     app["session_locks"] = {}  # per-user locks, keyed by session_key
+    workspace = Path(getattr(agent_loop, "workspace", Path.home() / ".uniflo" / "workspace"))
+    run_store = RunStore(workspace / "runs" / "runs.json")
+    trace_store = TraceStore(workspace / "trace" / "events.jsonl")
+    app["trace_store"] = trace_store
+    app["run_service"] = RunService(store=run_store, trace_store=trace_store)
+    app["second_level_skill_service"] = SecondLevelSkillService(
+        root=workspace / "skills" / "second_level",
+        run_store=run_store,
+    )
 
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_get("/v1/models", handle_models)
     app.router.add_get("/health", handle_health)
+    app.router.add_post("/api/runs", handle_create_run)
+    app.router.add_get("/api/runs", handle_list_runs)
+    app.router.add_get("/api/runs/{run_id}/trace", handle_get_run_trace)
+    app.router.add_get("/api/runs/{run_id}", handle_get_run)
+    app.router.add_post(
+        "/api/second-level-skills/from-run",
+        handle_create_second_level_skill_from_run,
+    )
+    app.router.add_get("/api/second-level-skills", handle_list_second_level_skills)
+    app.router.add_post(
+        "/api/second-level-skills/{skill_id}/run",
+        handle_run_second_level_skill,
+    )
+    app.router.add_get(
+        "/api/second-level-skills/{skill_id}",
+        handle_get_second_level_skill,
+    )
     return app

@@ -43,7 +43,10 @@ from uniflo.command import CommandContext, CommandRouter, register_builtin_comma
 from uniflo.config.schema import AgentDefaults
 from uniflo.providers.base import LLMProvider
 from uniflo.providers.factory import ProviderSnapshot
+from uniflo.runs.hook import RunTrackingHook
+from uniflo.runs.service import RunStore
 from uniflo.session.manager import Session, SessionManager
+from uniflo.trace.store import TraceStore
 from uniflo.utils.document import extract_documents
 from uniflo.utils.helpers import image_placeholder_text
 from uniflo.utils.helpers import truncate_text as truncate_text_fn
@@ -504,9 +507,11 @@ class AgentLoop:
             metadata=metadata,
             session_key=session_key,
         )
-        hook: AgentHook = (
-            CompositeHook([loop_hook] + self._extra_hooks) if self._extra_hooks else loop_hook
+        run_tracking_hook = RunTrackingHook(
+            run_store=RunStore(self.workspace / "runs" / "runs.json"),
+            trace_store=TraceStore(self.workspace / "trace" / "events.jsonl"),
         )
+        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook] + self._extra_hooks)
 
         async def _checkpoint(payload: dict[str, Any]) -> None:
             if session is None:

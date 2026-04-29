@@ -63,8 +63,13 @@ scripts/manual_test_skill_sources.py
 # Local installed/generated skills (not source controlled)
 skills/*
 !skills/README.md
+!skills/builtin/
+!skills/builtin/**
 !skills/default/
 !skills/default/**
 !skills/user/
 skills/user/*
 !skills/user/README.md
+!skills/second_level/
+skills/second_level/*
+!skills/second_level/README.md

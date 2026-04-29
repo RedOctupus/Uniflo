@@ -8,8 +8,10 @@ from pathlib import Path
 
 import yaml
 
-# Default builtin skills directory (relative to this file)
-BUILTIN_SKILLS_DIR = Path(__file__).parent.parent / "skills"
+# Default builtin skills directory. In source checkouts this resolves to the
+# repository root; in installed wheels it resolves to the site-packages root
+# where root-level package data is installed.
+BUILTIN_SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills" / "builtin"
 
 # Opening ---, YAML body (group 1), closing --- on its own line; supports CRLF.
 _STRIP_SKILL_FRONTMATTER = re.compile(
@@ -31,6 +33,14 @@ class SkillsLoader:
         self.workspace_skills = workspace / "skills"
         self.builtin_skills = builtin_skills_dir or BUILTIN_SKILLS_DIR
         self.disabled_skills = disabled_skills or set()
+
+    def _workspace_skill_roots(self) -> list[tuple[Path, str]]:
+        """Return workspace skill roots in precedence order."""
+        return [
+            (self.workspace_skills, "workspace"),
+            (self.workspace_skills / "user", "workspace:user"),
+            (self.workspace_skills / "second_level", "workspace:second_level"),
+        ]
 
     def _skill_entries_from_dir(self, base: Path, source: str, *, skip_names: set[str] | None = None) -> list[dict[str, str]]:
         if not base.exists():
@@ -58,11 +68,15 @@ class SkillsLoader:
         Returns:
             List of skill info dicts with 'name', 'path', 'source'.
         """
-        skills = self._skill_entries_from_dir(self.workspace_skills, "workspace")
-        workspace_names = {entry["name"] for entry in skills}
+        skills: list[dict[str, str]] = []
+        seen_names: set[str] = set()
+        for root, source in self._workspace_skill_roots():
+            entries = self._skill_entries_from_dir(root, source, skip_names=seen_names)
+            skills.extend(entries)
+            seen_names.update(entry["name"] for entry in entries)
         if self.builtin_skills and self.builtin_skills.exists():
             skills.extend(
-                self._skill_entries_from_dir(self.builtin_skills, "builtin", skip_names=workspace_names)
+                self._skill_entries_from_dir(self.builtin_skills, "builtin", skip_names=seen_names)
             )
 
         if self.disabled_skills:
@@ -82,7 +96,7 @@ class SkillsLoader:
         Returns:
             Skill content or None if not found.
         """
-        roots = [self.workspace_skills]
+        roots = [root for root, _source in self._workspace_skill_roots()]
         if self.builtin_skills:
             roots.append(self.builtin_skills)
         for root in roots:

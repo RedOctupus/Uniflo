@@ -114,8 +114,11 @@ allow-direct-references = true
 include = [
     "uniflo/**/*.py",
     "uniflo/templates/**/*.md",
-    "uniflo/skills/**/*.md",
-    "uniflo/skills/**/*.sh",
+    "skills/README.md",
+    "skills/builtin/**",
+    "skills/default/README.md",
+    "skills/user/README.md",
+    "skills/second_level/README.md",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -126,11 +129,21 @@ packages = ["uniflo"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "uniflo/bridge" = "uniflo/bridge"
+"skills/README.md" = "skills/README.md"
+"skills/builtin" = "skills/builtin"
+"skills/default/README.md" = "skills/default/README.md"
+"skills/user/README.md" = "skills/user/README.md"
+"skills/second_level/README.md" = "skills/second_level/README.md"
 
 [tool.hatch.build.targets.sdist]
 include = [
     "uniflo/",
     "uniflo/bridge/",
+    "skills/README.md",
+    "skills/builtin/**",
+    "skills/default/README.md",
+    "skills/user/README.md",
+    "skills/second_level/README.md",
     "README.md",
     "LICENSE",
     "pyproject.toml",
@@ -145,7 +158,6 @@ select = ["E", "F", "I", "N", "W"]
 ignore = ["E501"]
 
 [tool.pytest.ini_options]
-asyncio_mode = "auto"
 testpaths = ["tests"]
 
 [tool.coverage.run]
