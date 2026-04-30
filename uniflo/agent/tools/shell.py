@@ -225,8 +225,9 @@ class ExecTool(Tool):
     def _build_env(self) -> dict[str, str]:
         """Build a minimal environment for subprocess execution.
 
-        On Unix, only HOME/LANG/TERM are passed; ``bash -l`` sources the
-        user's profile which sets PATH and other essentials.
+        On Unix, a small curated environment is passed through.  PATH is
+        preserved from the parent process so subprocesses see the same tool
+        discovery surface without forwarding secrets or arbitrary variables.
 
         On Windows, ``cmd.exe`` has no login-profile mechanism, so a curated
         set of system variables (including PATH) is forwarded.  API keys and
@@ -260,6 +261,7 @@ class ExecTool(Tool):
         env = {
             "HOME": home,
             "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "PATH": os.environ.get("PATH", os.defpath),
             "TERM": os.environ.get("TERM", "dumb"),
         }
         for key in self.allowed_env_keys:

@@ -37,6 +37,7 @@ from uniflo.agent.tools.self import MyTool
 from uniflo.agent.tools.shell import ExecTool
 from uniflo.agent.tools.spawn import SpawnTool
 from uniflo.agent.tools.web import WebFetchTool, WebSearchTool
+from uniflo.agent.tools.workflow import WorkflowTool
 from uniflo.bus.events import InboundMessage, OutboundMessage
 from uniflo.bus.queue import MessageBus
 from uniflo.command import CommandContext, CommandRouter, register_builtin_commands
@@ -373,6 +374,7 @@ class AgentLoop:
             self.tools.register(WebFetchTool(proxy=self.web_config.proxy))
         self.tools.register(MessageTool(send_callback=self.bus.publish_outbound))
         self.tools.register(SpawnTool(manager=self.subagents))
+        self.tools.register(WorkflowTool(workspace=self.workspace))
         if self.cron_service:
             self.tools.register(
                 CronTool(self.cron_service, default_timezone=self.context.timezone or "UTC")

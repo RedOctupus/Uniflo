@@ -744,7 +744,7 @@ class Dream:
         ))
         tools.register(EditFileTool(workspace=workspace, allowed_dir=workspace))
         # write_file resolves relative paths from workspace root, but can only
-        # write under skills/ so the prompt can safely use skills/<name>/SKILL.md.
+        # write under skills/ so prompts can safely use skills/user/<name>/SKILL.md.
         skills_dir = workspace / "skills"
         skills_dir.mkdir(parents=True, exist_ok=True)
         tools.register(WriteFileTool(workspace=workspace, allowed_dir=skills_dir))
@@ -754,28 +754,16 @@ class Dream:
 
     def _list_existing_skills(self) -> list[str]:
         """List existing skills as 'name — description' for dedup context."""
-        import re as _re
+        from uniflo.agent.skills import SkillsLoader
 
-        from uniflo.agent.skills import BUILTIN_SKILLS_DIR
-
-        _DESC_RE = _re.compile(r"^description:\s*(.+)$", _re.MULTILINE | _re.IGNORECASE)
         entries: dict[str, str] = {}
-        for base in (self.store.workspace / "skills", BUILTIN_SKILLS_DIR):
-            if not base.exists():
+        loader = SkillsLoader(self.store.workspace)
+        for skill in loader.list_skills(filter_unavailable=False):
+            name = skill["name"]
+            if name in entries:
                 continue
-            for d in base.iterdir():
-                if not d.is_dir():
-                    continue
-                skill_md = d / "SKILL.md"
-                if not skill_md.exists():
-                    continue
-                # Prefer workspace skills over builtin (same name)
-                if d.name in entries and base == BUILTIN_SKILLS_DIR:
-                    continue
-                content = skill_md.read_text(encoding="utf-8")[:500]
-                m = _DESC_RE.search(content)
-                desc = m.group(1).strip() if m else "(no description)"
-                entries[d.name] = desc
+            meta = loader.get_skill_metadata(name) or {}
+            entries[name] = str(meta.get("description") or "(no description)")
         return [f"{name} — {desc}" for name, desc in sorted(entries.items())]
 
     # -- main entry ----------------------------------------------------------

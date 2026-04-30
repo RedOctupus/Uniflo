@@ -268,7 +268,11 @@ Skip this step only if the skill being developed already exists, and iteration o
 
 When creating a new skill from scratch, always run the `init_skill.py` script. The script conveniently generates a new template skill directory that automatically includes everything a skill requires, making the skill creation process much more efficient and reliable.
 
-For `uniflo`, custom first-level skills should live under the active workspace `skills/user/` directory so they can be discovered automatically at runtime without writing into the source tree (for example, `<workspace>/skills/user/my-skill/SKILL.md`).
+For `uniflo`, custom first-level skills must live under the active workspace `skills/user/` directory so they can be discovered automatically at runtime without writing into the source tree (for example, `<workspace>/skills/user/my-skill/SKILL.md`).
+
+Do not create a first-level skill until the user has confirmed creation, unless the user already explicitly asked to create the skill. Never write first-level user skills into `skills/builtin`, the repository source tree, or a `workspace/` directory under the repository root.
+
+For a new `uniflo` first-level skill, initialize it by running this skill's `scripts/init_skill.py` with `--path <workspace>/skills/user` before editing `SKILL.md` or adding resources. Only skip initialization when updating an existing skill.
 
 Usage:
 
@@ -279,9 +283,9 @@ scripts/init_skill.py <skill-name> --path <output-directory> [--resources script
 Examples:
 
 ```bash
-scripts/init_skill.py my-skill --path ./workspace/skills/user
-scripts/init_skill.py my-skill --path ./workspace/skills/user --resources scripts,references
-scripts/init_skill.py my-skill --path ./workspace/skills/user --resources scripts --examples
+scripts/init_skill.py my-skill --path <workspace>/skills/user
+scripts/init_skill.py my-skill --path <workspace>/skills/user --resources scripts,references
+scripts/init_skill.py my-skill --path <workspace>/skills/user --resources scripts --examples
 ```
 
 The script:

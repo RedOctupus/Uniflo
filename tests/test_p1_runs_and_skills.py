@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +13,7 @@ from aiohttp.web_app import NotAppKeyWarning
 
 from uniflo.agent.hook import AgentHookContext
 from uniflo.agent.skills import SkillsLoader
+from uniflo.agent.tools.shell import ExecTool
 from uniflo.api.server import create_app, handle_create_run, handle_run_second_level_skill
 from uniflo.providers.base import ToolCallRequest
 from uniflo.runs.hook import RunTrackingHook
@@ -249,6 +252,88 @@ def test_skills_loader_finds_workspace_second_level_user_and_builtin(tmp_path: P
     summary = loader.build_skills_summary()
     assert "reading-report-review" in summary
     assert "Second-level reading report review skill." in summary
+    assert "user-review" in summary
+    assert "User workspace review skill." in summary
+
+
+def test_builtin_skill_lifecycle_is_always_loaded(tmp_path: Path):
+    loader = SkillsLoader(tmp_path / "workspace")
+
+    always_skills = loader.get_always_skills()
+
+    assert "skill-lifecycle" in always_skills
+
+
+def test_skill_creator_requires_init_script_for_workspace_user_skills():
+    content = Path("skills/builtin/skill-creator/SKILL.md").read_text(encoding="utf-8")
+
+    assert "Do not create a first-level skill until the user has confirmed creation" in content
+    assert "scripts/init_skill.py" in content
+    assert "--path <workspace>/skills/user" in content
+    assert "Never write first-level user skills into `skills/builtin`" in content
+
+
+def test_skill_creator_init_script_creates_workspace_user_skill(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    user_skills = workspace / "skills" / "user"
+    script = Path("skills/builtin/skill-creator/scripts/init_skill.py")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "Customer Call QA",
+            "--path",
+            str(user_skills),
+            "--resources",
+            "references",
+        ],
+        cwd=Path.cwd(),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    skill_dir = user_skills / "customer-call-qa"
+    skill_file = skill_dir / "SKILL.md"
+    assert skill_file.exists()
+    assert skill_dir.joinpath("references").is_dir()
+    content = skill_file.read_text(encoding="utf-8")
+    assert "name: customer-call-qa" in content
+    assert "<workspace>" not in str(skill_file)
+    assert "skills/user/customer-call-qa/SKILL.md" in str(skill_file)
+
+
+def test_exec_tool_unix_env_preserves_parent_path(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("uniflo.agent.tools.shell._IS_WINDOWS", False)
+    monkeypatch.setenv("PATH", "/opt/example/bin:/usr/bin")
+
+    env = ExecTool()._build_env()
+
+    assert env["PATH"] == "/opt/example/bin:/usr/bin"
+    assert "HOME" in env
+    assert "LANG" in env
+    assert "TERM" in env
+
+
+def test_exec_tool_path_append_supplements_parent_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr("uniflo.agent.tools.shell._IS_WINDOWS", False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    tool_bin = tmp_path / "bin"
+    tool_bin.mkdir()
+    fake_tool = tool_bin / "fake-path-append-tool"
+    fake_tool.write_text("#!/bin/sh\nprintf path-append-ok\n", encoding="utf-8")
+    fake_tool.chmod(0o755)
+    tool = ExecTool(working_dir=str(tmp_path), path_append=str(tool_bin))
+
+    result = asyncio.run(tool.execute("fake-path-append-tool"))
+
+    assert "path-append-ok" in result
+    assert "Exit code: 0" in result
 
 
 def test_workspace_skill_overrides_same_name_builtin(tmp_path: Path):

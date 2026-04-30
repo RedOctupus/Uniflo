@@ -82,6 +82,18 @@ def _is_skill_read(tool_name: str, arguments: dict[str, Any]) -> bool:
     return False
 
 
+def _parse_json_object(value: Any) -> dict[str, Any] | None:
+    if isinstance(value, dict):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 class RunTrackingHook(AgentHook):
     """Create one Run per user request when the agent first executes tools."""
 
@@ -172,6 +184,12 @@ class RunTrackingHook(AgentHook):
                 if isinstance(result, str) and result.startswith("Error"):
                     item["error"] = _summarize(result)
                 finished.append(item)
+                if (
+                    getattr(tool_call, "name", None) == "workflow"
+                    and event.get("status") == "ok"
+                    and isinstance(getattr(tool_call, "arguments", None), dict)
+                ):
+                    self._append_workflow_trace_event(tool_call.arguments, result)
             self.trace_store.append(
                 self.run_id,
                 "tool_calls_finished",
@@ -179,6 +197,41 @@ class RunTrackingHook(AgentHook):
             )
         except Exception:
             logger.exception("RunTrackingHook.after_iteration failed")
+
+    def _append_workflow_trace_event(self, arguments: dict[str, Any], result: Any) -> None:
+        if self.run_id is None:
+            return
+        payload = _parse_json_object(result)
+        if not payload or payload.get("ok") is not True:
+            return
+
+        action = arguments.get("action")
+        if action == "validate_plan":
+            plan = payload.get("plan")
+            if not isinstance(plan, dict):
+                return
+            self.trace_store.append(
+                self.run_id,
+                "workflow_planned",
+                {
+                    "title": _summarize(plan.get("title")),
+                    "goal": _summarize(plan.get("goal")),
+                    "steps": _summarize(plan.get("steps")),
+                },
+            )
+            return
+
+        if action == "render_second_level_skill":
+            self.trace_store.append(
+                self.run_id,
+                "workflow_app_rendered",
+                {
+                    "name": _summarize(arguments.get("name")),
+                    "path": _summarize(payload.get("path")),
+                    "level": 2,
+                    "kind": "workflow_app",
+                },
+            )
 
     def finalize_content(self, context: AgentHookContext, content: str | None) -> str | None:
         if self.run_id is None or self._finalized or not content:
