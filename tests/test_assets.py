@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from aiohttp.test_utils import make_mocked_request
 
+from uniflo.agent.context import ContextBuilder
 from uniflo.agent.hook import AgentHookContext
 from uniflo.assets.hook import ApplicationAssetHook
 from uniflo.assets.service import AssetService
@@ -182,6 +183,106 @@ def test_application_asset_hook_service_failure_does_not_propagate(tmp_path: Pat
     )
 
     asyncio.run(hook.after_iteration(context))
+
+
+def test_asset_service_summary_empty_without_assets(tmp_path: Path):
+    service = AssetService(AssetStore(tmp_path / "assets.json"))
+
+    assert service.build_summary() == ""
+
+
+def test_asset_service_summary_includes_application_directory_fields(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    skill_path = workspace / "skills" / "second_level" / "family-volunteer-planner" / "SKILL.md"
+    skill_path.parent.mkdir(parents=True)
+    skill_path.write_text("SECRET FULL SKILL BODY SHOULD NOT APPEAR", encoding="utf-8")
+    store = AssetStore(workspace / "assets" / "assets.json")
+    store.create(
+        type="application",
+        title="family-volunteer-planner",
+        description="Plans parent volunteer events.",
+        path="skills/second_level/family-volunteer-planner/SKILL.md",
+        source_run_id="run_1",
+        source_trace_event_id="evt_1",
+        metadata={"kind": "workflow_app", "level": 2},
+    )
+
+    summary = AssetService(store).build_summary()
+
+    assert "type=application" in summary
+    assert "title=family-volunteer-planner" in summary
+    assert "description=Plans parent volunteer events." in summary
+    assert "path=skills/second_level/family-volunteer-planner/SKILL.md" in summary
+    assert "kind=workflow_app" in summary
+    assert "updated_at=" in summary
+    assert "SECRET FULL SKILL BODY SHOULD NOT APPEAR" not in summary
+
+
+def test_asset_service_summary_limit_applies(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    for index in range(3):
+        store.create(
+            type="application",
+            title=f"app-{index}",
+            description=None,
+            path=f"skills/second_level/app-{index}/SKILL.md",
+            source_run_id=f"run_{index}",
+            source_trace_event_id=f"evt_{index}",
+            metadata={"kind": "workflow_app"},
+        )
+
+    summary = AssetService(store).build_summary(limit=2)
+
+    assert len(summary.splitlines()) == 2
+
+
+def test_asset_service_summary_ignores_bad_assets_json(tmp_path: Path):
+    assets_path = tmp_path / "assets.json"
+    assets_path.write_text("{bad json", encoding="utf-8")
+
+    assert AssetService(AssetStore(assets_path)).build_summary() == ""
+
+
+def test_context_builder_omits_user_assets_section_when_empty(tmp_path: Path):
+    prompt = ContextBuilder(tmp_path / "workspace").build_system_prompt()
+
+    assert "# User Assets" not in prompt
+
+
+def test_context_builder_injects_user_assets_after_skills_before_history(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    store = AssetStore(workspace / "assets" / "assets.json")
+    store.create(
+        type="application",
+        title="family-volunteer-planner",
+        description=None,
+        path="skills/second_level/family-volunteer-planner/SKILL.md",
+        source_run_id="run_1",
+        source_trace_event_id="evt_1",
+        metadata={"kind": "workflow_app"},
+    )
+    builder = ContextBuilder(workspace)
+    builder.memory.append_history("Previous planning preference.")
+
+    prompt = builder.build_system_prompt()
+
+    assert "# User Assets" in prompt
+    assert "title=family-volunteer-planner" in prompt
+    assert "first use read_file on its SKILL.md path" in prompt
+    assert prompt.index("# Skills") < prompt.index("# User Assets")
+    assert prompt.index("# User Assets") < prompt.index("# Recent History")
+
+
+def test_context_builder_ignores_bad_assets_json(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    assets_path = workspace / "assets" / "assets.json"
+    assets_path.parent.mkdir(parents=True)
+    assets_path.write_text("{bad json", encoding="utf-8")
+
+    prompt = ContextBuilder(workspace).build_system_prompt()
+
+    assert "# User Assets" not in prompt
+    assert "## Runtime" in prompt
 
 
 def test_get_api_assets_lists_assets(tmp_path: Path):

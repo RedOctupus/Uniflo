@@ -9,6 +9,8 @@ from typing import Any
 
 from uniflo.agent.memory import MemoryStore
 from uniflo.agent.skills import SkillsLoader
+from uniflo.assets.service import AssetService
+from uniflo.assets.store import AssetStore
 from uniflo.utils.helpers import build_assistant_message, current_time_str, detect_image_mime, truncate_text
 from uniflo.utils.prompt_templates import render_template
 
@@ -27,6 +29,7 @@ class ContextBuilder:
         self.timezone = timezone
         self.memory = MemoryStore(workspace)
         self.skills = SkillsLoader(workspace, disabled_skills=set(disabled_skills) if disabled_skills else None)
+        self.assets = AssetService(AssetStore(workspace / "assets" / "assets.json"))
 
     def build_system_prompt(
         self,
@@ -53,6 +56,16 @@ class ContextBuilder:
         skills_summary = self.skills.build_skills_summary(exclude=set(always_skills))
         if skills_summary:
             parts.append(render_template("agent/skills_section.md", skills_summary=skills_summary))
+
+        asset_summary = self.assets.build_summary()
+        if asset_summary:
+            parts.append(
+                "# User Assets\n\n"
+                "These are reusable assets the user has created. If the current request matches an "
+                "Application, first use read_file on its SKILL.md path and try to reuse it. Do not "
+                "execute from this summary alone; it is only a directory.\n\n"
+                f"{asset_summary}"
+            )
 
         entries = self.memory.read_unprocessed_history(since_cursor=self.memory.get_last_dream_cursor())
         if entries:
