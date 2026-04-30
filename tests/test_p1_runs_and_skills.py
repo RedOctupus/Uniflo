@@ -371,6 +371,7 @@ def test_api_p1_stores_are_scoped_to_agent_workspace(tmp_path: Path):
 
     assert app["run_service"].store.path == workspace / "runs" / "runs.json"
     assert app["trace_store"].path == workspace / "trace" / "events.jsonl"
+    assert app["asset_store"].path == workspace / "assets" / "assets.json"
     assert app["second_level_skill_service"].root == workspace / "skills" / "second_level"
 
 

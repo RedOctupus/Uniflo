@@ -16,6 +16,7 @@ from typing import Any
 from aiohttp import web
 from loguru import logger
 
+from uniflo.assets.store import AssetStore
 from uniflo.config.paths import get_media_dir
 from uniflo.runs.second_level_skills import SecondLevelSkillService
 from uniflo.runs.service import RunService, RunStore
@@ -384,6 +385,10 @@ def _second_level_service(request: web.Request) -> SecondLevelSkillService:
     return request.app["second_level_skill_service"]
 
 
+def _asset_store(request: web.Request) -> AssetStore:
+    return request.app["asset_store"]
+
+
 async def handle_create_run(request: web.Request) -> web.Response:
     """POST /api/runs.
 
@@ -468,6 +473,22 @@ async def handle_get_second_level_skill(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+async def handle_list_assets(request: web.Request) -> web.Response:
+    """GET /api/assets."""
+    return web.json_response(
+        {"data": [record.to_dict() for record in _asset_store(request).list()]}
+    )
+
+
+async def handle_get_asset(request: web.Request) -> web.Response:
+    """GET /api/assets/{asset_id}."""
+    asset_id = request.match_info["asset_id"]
+    record = _asset_store(request).get(asset_id)
+    if record is None:
+        return _error_json(404, f"Asset not found: {asset_id}")
+    return web.json_response(record.to_dict())
+
+
 async def handle_run_second_level_skill(request: web.Request) -> web.Response:
     """POST /api/second-level-skills/{skill_id}/run.
 
@@ -507,7 +528,9 @@ def create_app(
     workspace = Path(getattr(agent_loop, "workspace", Path.home() / ".uniflo" / "workspace"))
     run_store = RunStore(workspace / "runs" / "runs.json")
     trace_store = TraceStore(workspace / "trace" / "events.jsonl")
+    asset_store = AssetStore(workspace / "assets" / "assets.json")
     app["trace_store"] = trace_store
+    app["asset_store"] = asset_store
     app["run_service"] = RunService(store=run_store, trace_store=trace_store)
     app["second_level_skill_service"] = SecondLevelSkillService(
         root=workspace / "skills" / "second_level",
@@ -521,6 +544,8 @@ def create_app(
     app.router.add_get("/api/runs", handle_list_runs)
     app.router.add_get("/api/runs/{run_id}/trace", handle_get_run_trace)
     app.router.add_get("/api/runs/{run_id}", handle_get_run)
+    app.router.add_get("/api/assets", handle_list_assets)
+    app.router.add_get("/api/assets/{asset_id}", handle_get_asset)
     app.router.add_post(
         "/api/second-level-skills/from-run",
         handle_create_second_level_skill_from_run,

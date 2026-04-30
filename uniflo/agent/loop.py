@@ -38,6 +38,9 @@ from uniflo.agent.tools.shell import ExecTool
 from uniflo.agent.tools.spawn import SpawnTool
 from uniflo.agent.tools.web import WebFetchTool, WebSearchTool
 from uniflo.agent.tools.workflow import WorkflowTool
+from uniflo.assets.hook import ApplicationAssetHook
+from uniflo.assets.service import AssetService
+from uniflo.assets.store import AssetStore
 from uniflo.bus.events import InboundMessage, OutboundMessage
 from uniflo.bus.queue import MessageBus
 from uniflo.command import CommandContext, CommandRouter, register_builtin_commands
@@ -513,7 +516,15 @@ class AgentLoop:
             run_store=RunStore(self.workspace / "runs" / "runs.json"),
             trace_store=TraceStore(self.workspace / "trace" / "events.jsonl"),
         )
-        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook] + self._extra_hooks)
+        asset_hook = ApplicationAssetHook(
+            workspace=self.workspace,
+            trace_store=run_tracking_hook.trace_store,
+            asset_service=AssetService(
+                AssetStore(self.workspace / "assets" / "assets.json")
+            ),
+            run_id_getter=lambda: run_tracking_hook.run_id,
+        )
+        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook, asset_hook] + self._extra_hooks)
 
         async def _checkpoint(payload: dict[str, Any]) -> None:
             if session is None:
