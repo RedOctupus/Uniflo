@@ -19,6 +19,7 @@ TraceEventType = Literal[
     "run_failed",
     "tool_calls_planned",
     "tool_calls_finished",
+    "asset_search_prioritized",
     "skill_read_planned",
     "workflow_planned",
     "workflow_app_rendered",

@@ -14,18 +14,24 @@ Use this policy when a user asks for work that appears reusable, domain-specific
    - If a local workspace, user, second-level, or builtin skill appears suitable, read that skill and use it.
    - Do not ask to create a new skill when an existing local skill already covers the task.
 
-2. If no local skill is suitable, search ClawHub before proposing creation.
+2. If no local skill is suitable, run a bounded/focused ClawHub search before proposing creation.
    - Read the `clawhub` skill for the current registry commands.
    - Use `exec` to run a real ClawHub search, normally:
      `npx --yes clawhub@latest search "<task description>" --limit 5`
+   - Keep the search focused on the missing first-level capability, not the entire user request if the request combines many capabilities.
+   - Usually run 1-3 searches for one missing capability.
+   - For one missing capability decision, run a maximum 5 searches.
+   - Refine the query only when the previous result clearly missed the required capability or was too broad to evaluate.
    - Do not claim the registry was searched unless the command actually ran.
 
 3. If ClawHub returns a suitable remote skill, ask the user whether to install or use it.
    - Present the concrete candidate and the tradeoff briefly.
+   - Once there is an explainable candidate, stop searching and ask the user whether to install that candidate or choose among the concrete candidates.
    - Do not install a remote skill without user confirmation.
 
 4. If no suitable local or remote skill exists, ask whether to create a first-level user skill.
    - Explain that the skill would make similar future work easier to repeat.
+   - Ask whether to create a first-level skill if no candidate works.
    - Do not create the skill before the user confirms.
 
 5. After user confirmation to create a first-level skill, read and follow `skill-creator`.

@@ -9,12 +9,38 @@ from aiohttp.test_utils import make_mocked_request
 
 from uniflo.agent.context import ContextBuilder
 from uniflo.agent.hook import AgentHookContext
+from uniflo.agent.loop import AgentLoop
+from uniflo.agent.runner import AgentRunner
+from uniflo.agent.tools.assets import AssetsTool
 from uniflo.assets.hook import ApplicationAssetHook
 from uniflo.assets.service import AssetService
 from uniflo.assets.store import AssetStore
 from uniflo.api.server import create_app, handle_get_asset, handle_list_assets
-from uniflo.providers.base import ToolCallRequest
+from uniflo.bus.queue import MessageBus
+from uniflo.providers.base import LLMProvider, LLMResponse, ToolCallRequest
+from uniflo.runs.hook import RunTrackingHook
+from uniflo.runs.service import RunStore
 from uniflo.trace.store import TraceStore
+
+
+class FakeProvider(LLMProvider):
+    def __init__(self) -> None:
+        super().__init__()
+
+    async def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model: str | None = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
+        tool_choice: str | dict | None = None,
+    ) -> LLMResponse:
+        return LLMResponse(content="ok")
+
+    def get_default_model(self) -> str:
+        return "fake"
 
 
 def tool_call(name: str, arguments: dict, call_id: str = "call_1") -> ToolCallRequest:
@@ -52,6 +78,27 @@ def make_hook(
         run_id_getter=lambda: run_id,
     )
     return hook, trace_store, asset_store
+
+
+def create_asset(
+    store: AssetStore,
+    *,
+    title: str,
+    description: str | None = None,
+    path: str | None = None,
+    source_run_id: str = "run_1",
+    source_trace_event_id: str = "evt_1",
+    metadata: dict | None = None,
+):
+    return store.create(
+        type="application",
+        title=title,
+        description=description,
+        path=path or f"skills/second_level/{title}/SKILL.md",
+        source_run_id=source_run_id,
+        source_trace_event_id=source_trace_event_id,
+        metadata=metadata or {"kind": "workflow_app", "level": 2},
+    )
 
 
 def test_asset_store_creates_reads_and_lists_assets(tmp_path: Path):
@@ -241,6 +288,246 @@ def test_asset_service_summary_ignores_bad_assets_json(tmp_path: Path):
     assets_path.write_text("{bad json", encoding="utf-8")
 
     assert AssetService(AssetStore(assets_path)).build_summary() == ""
+
+
+def test_asset_service_search_matches_title(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    asset = create_asset(store, title="parent-volunteer-planner")
+
+    results = AssetService(store).search("parent volunteer", type="application")
+
+    assert results[0]["id"] == asset.id
+    assert results[0]["score"] > 0
+
+
+def test_asset_service_search_matches_description(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    asset = create_asset(
+        store,
+        title="school-helper",
+        description="Plans classroom event signups and parent volunteer schedules.",
+    )
+
+    results = AssetService(store).search("classroom signups")
+
+    assert results[0]["id"] == asset.id
+
+
+def test_asset_service_search_matches_path(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    asset = create_asset(
+        store,
+        title="activity-app",
+        path="skills/second_level/field-trip-coordinator/SKILL.md",
+    )
+
+    results = AssetService(store).search("field trip coordinator")
+
+    assert results[0]["id"] == asset.id
+
+
+def test_asset_service_search_matches_metadata(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    asset = create_asset(store, title="saved-app", metadata={"kind": "workflow_app", "level": 2})
+
+    results = AssetService(store).search("workflow_app")
+
+    assert results[0]["id"] == asset.id
+
+
+def test_asset_service_search_filters_type(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    create_asset(store, title="parent-volunteer-planner")
+
+    assert AssetService(store).search("parent", type="first_level_skill") == []
+
+
+def test_asset_service_search_limit_applies(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    for index in range(3):
+        create_asset(store, title=f"parent-volunteer-{index}")
+
+    results = AssetService(store).search("parent volunteer", limit=2)
+
+    assert len(results) == 2
+
+
+def test_asset_service_search_empty_query_returns_empty(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    create_asset(store, title="parent-volunteer-planner")
+
+    assert AssetService(store).search("   ") == []
+
+
+def test_asset_service_get_returns_record_summary(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    asset = create_asset(store, title="parent-volunteer-planner")
+
+    result = AssetService(store).get(asset.id)
+
+    assert result is not None
+    assert result["id"] == asset.id
+    assert result["title"] == "parent-volunteer-planner"
+    assert "score" not in result
+
+
+def test_asset_service_list_returns_record_summaries(tmp_path: Path):
+    store = AssetStore(tmp_path / "assets.json")
+    create_asset(store, title="first")
+    create_asset(store, title="second")
+
+    results = AssetService(store).list(type="application", limit=1)
+
+    assert len(results) == 1
+    assert results[0]["type"] == "application"
+
+
+def test_asset_service_search_get_list_ignore_bad_assets_json(tmp_path: Path):
+    assets_path = tmp_path / "assets.json"
+    assets_path.write_text("{bad json", encoding="utf-8")
+    service = AssetService(AssetStore(assets_path))
+
+    assert service.search("anything") == []
+    assert service.get("asset_missing") is None
+    assert service.list() == []
+
+
+def test_assets_tool_search_returns_json_ok(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    store = AssetStore(workspace / "assets" / "assets.json")
+    create_asset(store, title="parent-volunteer-planner")
+    tool = AssetsTool(workspace=workspace)
+
+    raw = asyncio.run(tool.execute(action="search", query="parent volunteer", type="application", limit=5))
+    payload = json.loads(raw)
+
+    assert payload["ok"] is True
+    assert payload["errors"] == []
+    assert payload["data"][0]["title"] == "parent-volunteer-planner"
+
+
+def test_assets_tool_get_returns_json_ok(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    store = AssetStore(workspace / "assets" / "assets.json")
+    asset = create_asset(store, title="parent-volunteer-planner")
+    tool = AssetsTool(workspace=workspace)
+
+    raw = asyncio.run(tool.execute(action="get", asset_id=asset.id))
+    payload = json.loads(raw)
+
+    assert payload["ok"] is True
+    assert payload["data"]["id"] == asset.id
+
+
+def test_assets_tool_list_returns_json_ok(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    store = AssetStore(workspace / "assets" / "assets.json")
+    create_asset(store, title="parent-volunteer-planner")
+    tool = AssetsTool(workspace=workspace)
+
+    raw = asyncio.run(tool.execute(action="list", type="application", limit=10))
+    payload = json.loads(raw)
+
+    assert payload["ok"] is True
+    assert payload["data"][0]["title"] == "parent-volunteer-planner"
+
+
+def test_assets_tool_unknown_action_returns_json_error(tmp_path: Path):
+    tool = AssetsTool(workspace=tmp_path / "workspace")
+
+    raw = asyncio.run(tool.execute(action="delete"))
+    payload = json.loads(raw)
+
+    assert payload["ok"] is False
+    assert "unknown action" in payload["errors"][0]
+
+
+def test_assets_tool_does_not_modify_assets_json(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    assets_path = workspace / "assets" / "assets.json"
+    store = AssetStore(assets_path)
+    asset = create_asset(store, title="parent-volunteer-planner")
+    before = assets_path.read_bytes()
+    tool = AssetsTool(workspace=workspace)
+
+    asyncio.run(tool.execute(action="search", query="parent"))
+    asyncio.run(tool.execute(action="get", asset_id=asset.id))
+    asyncio.run(tool.execute(action="list"))
+
+    assert assets_path.read_bytes() == before
+
+
+def test_agent_runner_prioritizes_asset_search_over_batched_tool_calls():
+    asset_search = tool_call("assets", {"action": "search", "query": "family trip"}, "asset_1")
+    weather = tool_call("read_file", {"path": "skills/builtin/weather/SKILL.md"}, "read_1")
+
+    prioritized, guard = AgentRunner._prioritize_asset_search([weather, asset_search])
+
+    assert prioritized == [asset_search]
+    assert guard["type"] == "asset_search_prioritized"
+    assert guard["deferred_tool_count"] == 1
+    assert guard["deferred_tool_names"] == ["read_file"]
+
+
+def test_agent_runner_leaves_non_asset_batches_unchanged():
+    first = tool_call("read_file", {"path": "a"}, "read_1")
+    second = tool_call("web_search", {"query": "a"}, "search_1")
+
+    prioritized, guard = AgentRunner._prioritize_asset_search([first, second])
+
+    assert prioritized == [first, second]
+    assert guard == {}
+
+
+def test_run_tracking_hook_records_asset_search_prioritized(tmp_path: Path):
+    trace_store = TraceStore(tmp_path / "trace" / "events.jsonl")
+    hook = RunTrackingHook(
+        run_store=RunStore(tmp_path / "runs" / "runs.json"),
+        trace_store=trace_store,
+    )
+    context = AgentHookContext(
+        iteration=0,
+        messages=[{"role": "user", "content": "plan a family day trip"}],
+        tool_calls=[tool_call("assets", {"action": "search", "query": "family trip"})],
+        tool_call_guard={
+            "type": "asset_search_prioritized",
+            "deferred_tool_count": 2,
+            "deferred_tool_names": ["read_file", "web_search"],
+        },
+    )
+
+    asyncio.run(hook.before_execute_tools(context))
+
+    events = trace_store.list_for_run(hook.run_id or "")
+    assert [event.type for event in events] == [
+        "run_created",
+        "asset_search_prioritized",
+        "tool_calls_planned",
+    ]
+    prioritized = events[1]
+    assert prioritized.data["deferred_tool_count"] == 2
+    assert prioritized.data["deferred_tool_names"] == ["read_file", "web_search"]
+    planned = events[2]
+    assert [item["name"] for item in planned.data["tool_calls"]] == ["assets"]
+
+
+def test_agent_loop_registers_assets_tool(tmp_path: Path):
+    loop = AgentLoop(
+        bus=MessageBus(),
+        provider=FakeProvider(),
+        workspace=tmp_path / "workspace",
+    )
+
+    assert loop.tools.has("assets")
+
+
+def test_workflow_lifecycle_documents_asset_search_and_description_strategy():
+    text = Path("skills/builtin/workflow-lifecycle/SKILL.md").read_text(encoding="utf-8")
+
+    assert "assets.search" in text
+    assert "search-friendly description" in text
+    assert "workflow.validate_plan" in text
+    assert "skill-lifecycle" in text
 
 
 def test_context_builder_omits_user_assets_section_when_empty(tmp_path: Path):

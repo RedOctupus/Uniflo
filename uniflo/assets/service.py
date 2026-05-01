@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from uniflo.assets.store import AssetStore
@@ -13,9 +14,68 @@ class AssetService:
 
     _SUMMARY_TYPES = {"application", "first_level_skill"}
     _MAX_FIELD_CHARS = 240
+    _TOKEN_SPLIT_RE = re.compile(r"[\s,.;:!?，。；：！？、/\\|()[\]{}<>\"'`~@#$%^&*+=_-]+")
 
     def __init__(self, store: AssetStore) -> None:
         self.store = store
+
+    def search(
+        self,
+        query: str,
+        type: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Search assets using deterministic keyword matching."""
+        normalized_query = self._normalize_text(query)
+        tokens = self._tokenize(query)
+        if not normalized_query or limit <= 0:
+            return []
+
+        records = self._safe_records()
+        results: list[dict[str, Any]] = []
+        for record in records:
+            if type and record.type != type:
+                continue
+            score = self._score_record(record, normalized_query, tokens)
+            if score <= 0:
+                continue
+            data = self._record_summary(record)
+            data["score"] = score
+            results.append(data)
+
+        results.sort(
+            key=lambda item: (
+                -int(item.get("score") or 0),
+                str(item.get("title") or ""),
+                str(item.get("id") or ""),
+            )
+        )
+        return results[:limit]
+
+    def get(self, asset_id: str) -> dict[str, Any] | None:
+        """Return one asset record summary, or None when unavailable."""
+        try:
+            record = self.store.get(asset_id)
+        except Exception:
+            return None
+        return self._record_summary(record) if record is not None else None
+
+    def list(
+        self,
+        type: str | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """List asset record summaries."""
+        if limit <= 0:
+            return []
+        results: list[dict[str, Any]] = []
+        for record in self._safe_records():
+            if type and record.type != type:
+                continue
+            results.append(self._record_summary(record))
+            if len(results) >= limit:
+                break
+        return results
 
     def build_summary(self, limit: int = 10) -> str:
         """Build a compact, best-effort asset directory for agent context."""
@@ -56,6 +116,76 @@ class AssetService:
         if len(text) <= cls._MAX_FIELD_CHARS:
             return text
         return text[: cls._MAX_FIELD_CHARS - 3].rstrip() + "..."
+
+    def _safe_records(self) -> list[AssetRecord]:
+        try:
+            return self.store.list()
+        except Exception:
+            return []
+
+    @classmethod
+    def _normalize_text(cls, value: Any) -> str:
+        return " ".join(str(value or "").lower().split())
+
+    @classmethod
+    def _tokenize(cls, value: Any) -> list[str]:
+        normalized = cls._normalize_text(value)
+        if not normalized:
+            return []
+        return [token for token in cls._TOKEN_SPLIT_RE.split(normalized) if token]
+
+    @classmethod
+    def _record_summary(cls, record: AssetRecord) -> dict[str, Any]:
+        return {
+            "id": record.id,
+            "type": record.type,
+            "title": record.title,
+            "description": record.description,
+            "path": record.path,
+            "metadata": dict(record.metadata),
+            "source_run_id": record.source_run_id,
+            "source_trace_event_id": record.source_trace_event_id,
+            "updated_at": record.updated_at,
+        }
+
+    @classmethod
+    def _metadata_text(cls, record: AssetRecord) -> str:
+        values = [
+            record.metadata.get("kind"),
+            record.metadata.get("level"),
+        ]
+        return cls._normalize_text(" ".join(str(value) for value in values if value is not None))
+
+    @classmethod
+    def _score_record(
+        cls,
+        record: AssetRecord,
+        query: str,
+        tokens: list[str],
+    ) -> int:
+        title = cls._normalize_text(record.title)
+        description = cls._normalize_text(record.description)
+        path = cls._normalize_text(record.path)
+        metadata = cls._metadata_text(record)
+
+        score = 0
+        if query in title:
+            score += 12
+        if query in description:
+            score += 10
+        if query in path:
+            score += 8
+
+        for token in tokens:
+            if token in title:
+                score += 6
+            if token in description:
+                score += 4
+            if token in path:
+                score += 3
+            if token in metadata:
+                score += 1
+        return score
 
     def create_application_asset(
         self,

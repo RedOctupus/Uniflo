@@ -100,6 +100,30 @@ class AgentRunner:
         self.provider = provider
 
     @staticmethod
+    def _is_asset_search_call(tool_call: ToolCallRequest) -> bool:
+        return (
+            tool_call.name == "assets"
+            and isinstance(tool_call.arguments, dict)
+            and tool_call.arguments.get("action") == "search"
+        )
+
+    @classmethod
+    def _prioritize_asset_search(
+        cls,
+        tool_calls: list[ToolCallRequest],
+    ) -> tuple[list[ToolCallRequest], dict[str, Any]]:
+        asset_search_calls = [tc for tc in tool_calls if cls._is_asset_search_call(tc)]
+        if not asset_search_calls or len(asset_search_calls) == len(tool_calls):
+            return tool_calls, {}
+
+        deferred = [tc for tc in tool_calls if not cls._is_asset_search_call(tc)]
+        return asset_search_calls, {
+            "type": "asset_search_prioritized",
+            "deferred_tool_count": len(deferred),
+            "deferred_tool_names": [tc.name for tc in deferred],
+        }
+
+    @staticmethod
     def _merge_message_content(left: Any, right: Any) -> str | list[dict[str, Any]]:
         if isinstance(left, str) and isinstance(right, str):
             return f"{left}\n\n{right}" if left else right
@@ -282,7 +306,9 @@ class AgentRunner:
                 ask_index = next((i for i, tc in enumerate(tool_calls) if tc.name == "ask_user"), None)
                 if ask_index is not None:
                     tool_calls = tool_calls[: ask_index + 1]
+                tool_calls, tool_call_guard = self._prioritize_asset_search(tool_calls)
                 context.tool_calls = list(tool_calls)
+                context.tool_call_guard = tool_call_guard
                 if hook.wants_streaming():
                     await hook.on_stream_end(context, resuming=True)
 

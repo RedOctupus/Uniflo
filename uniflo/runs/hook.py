@@ -119,6 +119,20 @@ class RunTrackingHook(AgentHook):
             return
         try:
             run_id = self._ensure_run(context)
+            if context.tool_call_guard.get("type") == "asset_search_prioritized":
+                self.trace_store.append(
+                    run_id,
+                    "asset_search_prioritized",
+                    {
+                        "iteration": context.iteration,
+                        "deferred_tool_count": _summarize(
+                            context.tool_call_guard.get("deferred_tool_count")
+                        ),
+                        "deferred_tool_names": _summarize(
+                            context.tool_call_guard.get("deferred_tool_names")
+                        ),
+                    },
+                )
             planned = []
             for tool_call in context.tool_calls:
                 arguments = dict(tool_call.arguments or {})

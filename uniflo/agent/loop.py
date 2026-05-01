@@ -20,6 +20,7 @@ from uniflo.agent.memory import Consolidator, Dream
 from uniflo.agent.runner import _MAX_INJECTIONS_PER_TURN, AgentRunner, AgentRunSpec
 from uniflo.agent.skills import BUILTIN_SKILLS_DIR
 from uniflo.agent.subagent import SubagentManager
+from uniflo.agent.tools.assets import AssetsTool
 from uniflo.agent.tools.ask import (
     AskUserTool,
     ask_user_options_from_messages,
@@ -377,6 +378,7 @@ class AgentLoop:
             self.tools.register(WebFetchTool(proxy=self.web_config.proxy))
         self.tools.register(MessageTool(send_callback=self.bus.publish_outbound))
         self.tools.register(SpawnTool(manager=self.subagents))
+        self.tools.register(AssetsTool(workspace=self.workspace))
         self.tools.register(WorkflowTool(workspace=self.workspace))
         if self.cron_service:
             self.tools.register(
