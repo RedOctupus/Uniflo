@@ -125,6 +125,9 @@ class RunTrackingHook(AgentHook):
                     "asset_search_prioritized",
                     {
                         "iteration": context.iteration,
+                        "guard_kind": _summarize(
+                            context.tool_call_guard.get("guard_kind")
+                        ),
                         "deferred_tool_count": _summarize(
                             context.tool_call_guard.get("deferred_tool_count")
                         ),

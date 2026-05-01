@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,7 +47,13 @@ _COMPACTABLE_TOOLS = frozenset({
     "read_file", "exec", "grep", "glob",
     "web_search", "web_fetch", "list_dir",
 })
+_DIRECT_EXECUTION_TOOLS = frozenset({
+    "read_file", "list_dir", "grep", "glob",
+    "exec", "web_search", "web_fetch",
+})
 _BACKFILL_CONTENT = "[Tool result unavailable — call was interrupted or lost]"
+_RUNTIME_CONTEXT_TAG = "[Runtime Context "
+_RUNTIME_CONTEXT_END = "[/Runtime Context]"
 
 
 
@@ -107,6 +114,89 @@ class AgentRunner:
             and tool_call.arguments.get("action") == "search"
         )
 
+    @staticmethod
+    def _is_capability_plan_call(tool_call: ToolCallRequest) -> bool:
+        return (
+            tool_call.name == "workflow"
+            and isinstance(tool_call.arguments, dict)
+            and tool_call.arguments.get("action") == "plan_capabilities"
+        )
+
+    @staticmethod
+    def _tool_available(spec: AgentRunSpec, name: str) -> bool:
+        has_tool = getattr(spec.tools, "has", None)
+        if callable(has_tool):
+            return bool(has_tool(name))
+        return name in getattr(spec.tools, "tool_names", [])
+
+    @staticmethod
+    def _has_direct_execution_tool(tool_calls: list[ToolCallRequest]) -> bool:
+        return any(tool_call.name in _DIRECT_EXECUTION_TOOLS for tool_call in tool_calls)
+
+    @classmethod
+    def _is_complex_execution_batch(cls, tool_calls: list[ToolCallRequest]) -> bool:
+        if len(tool_calls) < 2:
+            return False
+        names = [tool_call.name for tool_call in tool_calls]
+        if names.count("read_file") > 1:
+            return True
+        direct_names = [name for name in names if name in _DIRECT_EXECUTION_TOOLS]
+        return len(direct_names) >= 2 or bool(direct_names)
+
+    @staticmethod
+    def _latest_user_request(messages: list[dict[str, Any]]) -> str:
+        for message in reversed(messages):
+            if not isinstance(message, dict) or message.get("role") != "user":
+                continue
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                text = content.strip()
+                if text.startswith(_RUNTIME_CONTEXT_TAG):
+                    end_pos = text.find(_RUNTIME_CONTEXT_END)
+                    if end_pos >= 0:
+                        text = text[end_pos + len(_RUNTIME_CONTEXT_END) :].strip()
+                return text
+            if isinstance(content, list):
+                parts = [
+                    str(item.get("text", "")).strip()
+                    for item in content
+                    if isinstance(item, dict) and isinstance(item.get("text"), str)
+                ]
+                text = "\n".join(part for part in parts if part)
+                if text:
+                    return text
+        return ""
+
+    @staticmethod
+    def _asset_search_missed(result: Any) -> bool:
+        if not isinstance(result, str):
+            return False
+        try:
+            payload = json.loads(result)
+        except json.JSONDecodeError:
+            return False
+        return (
+            isinstance(payload, dict)
+            and payload.get("ok") is True
+            and payload.get("data") == []
+        )
+
+    @staticmethod
+    def _synthetic_asset_search_call(iteration: int, query: str) -> ToolCallRequest:
+        return ToolCallRequest(
+            id=f"guard_assets_search_{iteration}",
+            name="assets",
+            arguments={"action": "search", "query": query, "type": "application"},
+        )
+
+    @staticmethod
+    def _synthetic_capability_plan_call(iteration: int, task: str) -> ToolCallRequest:
+        return ToolCallRequest(
+            id=f"guard_capability_plan_{iteration}",
+            name="workflow",
+            arguments={"action": "plan_capabilities", "plan": {"task": task}},
+        )
+
     @classmethod
     def _prioritize_asset_search(
         cls,
@@ -119,9 +209,75 @@ class AgentRunner:
         deferred = [tc for tc in tool_calls if not cls._is_asset_search_call(tc)]
         return asset_search_calls, {
             "type": "asset_search_prioritized",
+            "guard_kind": "prioritized",
             "deferred_tool_count": len(deferred),
             "deferred_tool_names": [tc.name for tc in deferred],
         }
+
+    @classmethod
+    def _apply_capability_guards(
+        cls,
+        spec: AgentRunSpec,
+        tool_calls: list[ToolCallRequest],
+        messages: list[dict[str, Any]],
+        iteration: int,
+        *,
+        asset_search_done: bool,
+        asset_search_missed: bool,
+        capability_plan_done: bool,
+    ) -> tuple[list[ToolCallRequest], dict[str, Any]]:
+        prioritized, guard = cls._prioritize_asset_search(tool_calls)
+        if guard:
+            return prioritized, guard
+
+        latest_request = cls._latest_user_request(messages)
+        if (
+            not asset_search_done
+            and cls._tool_available(spec, "assets")
+            and cls._is_complex_execution_batch(prioritized)
+        ):
+            return [cls._synthetic_asset_search_call(iteration, latest_request)], {
+                "type": "asset_search_prioritized",
+                "guard_kind": "forced_asset_search",
+                "deferred_tool_count": len(prioritized),
+                "deferred_tool_names": [tc.name for tc in prioritized],
+            }
+
+        if (
+            asset_search_done
+            and asset_search_missed
+            and not capability_plan_done
+            and cls._tool_available(spec, "workflow")
+            and cls._has_direct_execution_tool(prioritized)
+            and not any(cls._is_capability_plan_call(tc) for tc in prioritized)
+        ):
+            return [cls._synthetic_capability_plan_call(iteration, latest_request)], {
+                "type": "asset_search_prioritized",
+                "guard_kind": "forced_capability_plan",
+                "deferred_tool_count": len(prioritized),
+                "deferred_tool_names": [tc.name for tc in prioritized],
+            }
+
+        return prioritized, {}
+
+    @classmethod
+    def _update_capability_guard_state(
+        cls,
+        tool_calls: list[ToolCallRequest],
+        results: list[Any],
+        *,
+        asset_search_done: bool,
+        asset_search_missed: bool,
+        capability_plan_done: bool,
+    ) -> tuple[bool, bool, bool]:
+        for index, tool_call in enumerate(tool_calls):
+            if cls._is_asset_search_call(tool_call):
+                asset_search_done = True
+                result = results[index] if index < len(results) else None
+                asset_search_missed = cls._asset_search_missed(result)
+            if cls._is_capability_plan_call(tool_call):
+                capability_plan_done = True
+        return asset_search_done, asset_search_missed, capability_plan_done
 
     @staticmethod
     def _merge_message_content(left: Any, right: Any) -> str | list[dict[str, Any]]:
@@ -265,6 +421,9 @@ class AgentRunner:
         length_recovery_count = 0
         had_injections = False
         injection_cycles = 0
+        asset_search_done = False
+        asset_search_missed = False
+        capability_plan_done = False
 
         for iteration in range(spec.max_iterations):
             try:
@@ -306,7 +465,15 @@ class AgentRunner:
                 ask_index = next((i for i, tc in enumerate(tool_calls) if tc.name == "ask_user"), None)
                 if ask_index is not None:
                     tool_calls = tool_calls[: ask_index + 1]
-                tool_calls, tool_call_guard = self._prioritize_asset_search(tool_calls)
+                tool_calls, tool_call_guard = self._apply_capability_guards(
+                    spec,
+                    tool_calls,
+                    messages,
+                    iteration,
+                    asset_search_done=asset_search_done,
+                    asset_search_missed=asset_search_missed,
+                    capability_plan_done=capability_plan_done,
+                )
                 context.tool_calls = list(tool_calls)
                 context.tool_call_guard = tool_call_guard
                 if hook.wants_streaming():
@@ -338,6 +505,15 @@ class AgentRunner:
                     spec,
                     tool_calls,
                     external_lookup_counts,
+                )
+                asset_search_done, asset_search_missed, capability_plan_done = (
+                    self._update_capability_guard_state(
+                        tool_calls,
+                        results,
+                        asset_search_done=asset_search_done,
+                        asset_search_missed=asset_search_missed,
+                        capability_plan_done=capability_plan_done,
+                    )
                 )
                 tool_events.extend(new_events)
                 context.tool_results = list(results)

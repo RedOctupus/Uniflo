@@ -10,8 +10,12 @@ from aiohttp.test_utils import make_mocked_request
 from uniflo.agent.context import ContextBuilder
 from uniflo.agent.hook import AgentHookContext
 from uniflo.agent.loop import AgentLoop
-from uniflo.agent.runner import AgentRunner
+from uniflo.agent.runner import AgentRunner, AgentRunSpec
 from uniflo.agent.tools.assets import AssetsTool
+from uniflo.agent.tools.filesystem import ListDirTool, ReadFileTool
+from uniflo.agent.tools.registry import ToolRegistry
+from uniflo.agent.tools.search import GrepTool
+from uniflo.agent.tools.workflow import WorkflowTool
 from uniflo.assets.hook import ApplicationAssetHook
 from uniflo.assets.service import AssetService
 from uniflo.assets.store import AssetStore
@@ -43,8 +47,47 @@ class FakeProvider(LLMProvider):
         return "fake"
 
 
+class ScriptedProvider(LLMProvider):
+    def __init__(self, responses: list[LLMResponse]) -> None:
+        super().__init__()
+        self.responses = list(responses)
+        self.requests: list[list[dict]] = []
+
+    async def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model: str | None = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
+        tool_choice: str | dict | None = None,
+    ) -> LLMResponse:
+        self.requests.append(messages)
+        if not self.responses:
+            return LLMResponse(content="done")
+        return self.responses.pop(0)
+
+    def get_default_model(self) -> str:
+        return "fake"
+
+
 def tool_call(name: str, arguments: dict, call_id: str = "call_1") -> ToolCallRequest:
     return ToolCallRequest(id=call_id, name=name, arguments=arguments)
+
+
+def tool_response(*tool_calls: ToolCallRequest) -> LLMResponse:
+    return LLMResponse(content="", tool_calls=list(tool_calls), finish_reason="tool_calls")
+
+
+def runner_registry(workspace: Path) -> ToolRegistry:
+    registry = ToolRegistry()
+    registry.register(AssetsTool(workspace=workspace))
+    registry.register(WorkflowTool(workspace=workspace))
+    registry.register(ReadFileTool(workspace=workspace, allowed_dir=workspace))
+    registry.register(ListDirTool(workspace=workspace, allowed_dir=workspace))
+    registry.register(GrepTool(workspace=workspace, allowed_dir=workspace))
+    return registry
 
 
 def make_context(
@@ -479,6 +522,191 @@ def test_agent_runner_leaves_non_asset_batches_unchanged():
     assert guard == {}
 
 
+def test_agent_runner_forces_asset_search_before_complex_read_batch(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    provider = ScriptedProvider([
+        tool_response(
+            tool_call("read_file", {"path": "project-notes.md"}, "read_1"),
+            tool_call("read_file", {"path": "roadmap.md"}, "read_2"),
+        ),
+        LLMResponse(content="done"),
+    ])
+    trace_store = TraceStore(tmp_path / "trace" / "events.jsonl")
+    hook = RunTrackingHook(
+        run_store=RunStore(tmp_path / "runs" / "runs.json"),
+        trace_store=trace_store,
+    )
+
+    result = asyncio.run(AgentRunner(provider).run(AgentRunSpec(
+        initial_messages=[{"role": "user", "content": "review project-notes and roadmap"}],
+        tools=runner_registry(workspace),
+        model="fake",
+        max_iterations=2,
+        max_tool_result_chars=2000,
+        hook=hook,
+        workspace=workspace,
+    )))
+
+    assert result.tools_used == ["assets"]
+    assert hook.run_id is not None
+    events = trace_store.list_for_run(hook.run_id)
+    planned = [event for event in events if event.type == "tool_calls_planned"]
+    assert [item["name"] for item in planned[0].data["tool_calls"]] == ["assets"]
+    assert planned[0].data["tool_calls"][0]["arguments"]["type"] == "application"
+    guard = [event for event in events if event.type == "asset_search_prioritized"][0]
+    assert guard.data["guard_kind"] == "forced_asset_search"
+    assert guard.data["deferred_tool_names"] == ["read_file", "read_file"]
+
+
+def test_agent_runner_forces_capability_plan_after_empty_asset_search(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    provider = ScriptedProvider([
+        tool_response(tool_call("assets", {"action": "search", "query": "p3.3", "type": "application"}, "asset_1")),
+        tool_response(
+            tool_call("read_file", {"path": "project-notes.md"}, "read_1"),
+            tool_call("list_dir", {"path": "."}, "list_1"),
+            tool_call("grep", {"pattern": "P3.3", "path": "."}, "grep_1"),
+        ),
+        LLMResponse(content="done"),
+    ])
+    trace_store = TraceStore(tmp_path / "trace" / "events.jsonl")
+    hook = RunTrackingHook(
+        run_store=RunStore(tmp_path / "runs" / "runs.json"),
+        trace_store=trace_store,
+    )
+
+    result = asyncio.run(AgentRunner(provider).run(AgentRunSpec(
+        initial_messages=[{"role": "user", "content": "审查 P3.3 规划和任务"}],
+        tools=runner_registry(workspace),
+        model="fake",
+        max_iterations=3,
+        max_tool_result_chars=2000,
+        hook=hook,
+        workspace=workspace,
+    )))
+
+    assert result.tools_used == ["assets", "workflow"]
+    assert hook.run_id is not None
+    events = trace_store.list_for_run(hook.run_id)
+    planned = [event for event in events if event.type == "tool_calls_planned"]
+    assert [[item["name"] for item in event.data["tool_calls"]] for event in planned] == [
+        ["assets"],
+        ["workflow"],
+    ]
+    workflow_args = planned[1].data["tool_calls"][0]["arguments"]
+    assert workflow_args["action"] == "plan_capabilities"
+    assert workflow_args["plan"]["task"] == "审查 P3.3 规划和任务"
+    guards = [event for event in events if event.type == "asset_search_prioritized"]
+    assert guards[-1].data["guard_kind"] == "forced_capability_plan"
+    assert guards[-1].data["deferred_tool_names"] == ["read_file", "list_dir", "grep"]
+
+
+def test_agent_runner_keeps_guarded_tool_rounds_in_one_run(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "project-notes.md").write_text("P3.3 notes\n", encoding="utf-8")
+    provider = ScriptedProvider([
+        tool_response(
+            tool_call("read_file", {"path": "project-notes.md"}, "read_1"),
+            tool_call("read_file", {"path": "roadmap.md"}, "read_2"),
+        ),
+        tool_response(tool_call("read_file", {"path": "project-notes.md"}, "read_3")),
+        tool_response(tool_call("read_file", {"path": "project-notes.md"}, "read_4")),
+        LLMResponse(content="done"),
+    ])
+    run_store = RunStore(tmp_path / "runs" / "runs.json")
+    trace_store = TraceStore(tmp_path / "trace" / "events.jsonl")
+    hook = RunTrackingHook(run_store=run_store, trace_store=trace_store)
+
+    asyncio.run(AgentRunner(provider).run(AgentRunSpec(
+        initial_messages=[{"role": "user", "content": "审查 project-notes、roadmap 和 tasks"}],
+        tools=runner_registry(workspace),
+        model="fake",
+        max_iterations=4,
+        max_tool_result_chars=2000,
+        hook=hook,
+        workspace=workspace,
+    )))
+
+    assert hook.run_id is not None
+    assert [record.id for record in run_store.list()] == [hook.run_id]
+    events = trace_store.list_for_run(hook.run_id)
+    planned = [event for event in events if event.type == "tool_calls_planned"]
+    assert [[item["name"] for item in event.data["tool_calls"]] for event in planned] == [
+        ["assets"],
+        ["workflow"],
+        ["read_file"],
+    ]
+
+
+def test_agent_runner_plain_chat_creates_no_run(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    run_store = RunStore(tmp_path / "runs" / "runs.json")
+    hook = RunTrackingHook(
+        run_store=run_store,
+        trace_store=TraceStore(tmp_path / "trace" / "events.jsonl"),
+    )
+    provider = ScriptedProvider([LLMResponse(content="plain answer")])
+
+    result = asyncio.run(AgentRunner(provider).run(AgentRunSpec(
+        initial_messages=[{"role": "user", "content": "hello"}],
+        tools=runner_registry(workspace),
+        model="fake",
+        max_iterations=1,
+        max_tool_result_chars=2000,
+        hook=hook,
+        workspace=workspace,
+    )))
+
+    assert result.final_content == "plain answer"
+    assert hook.run_id is None
+    assert run_store.list() == []
+
+
+def test_agent_runner_does_not_force_capability_plan_after_asset_hit(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    skill_path = workspace / "skills" / "second_level" / "p33-reviewer" / "SKILL.md"
+    skill_path.parent.mkdir(parents=True)
+    skill_path.write_text("# P3.3 Reviewer\n", encoding="utf-8")
+    create_asset(
+        AssetStore(workspace / "assets" / "assets.json"),
+        title="p33-reviewer",
+        path="skills/second_level/p33-reviewer/SKILL.md",
+    )
+    provider = ScriptedProvider([
+        tool_response(tool_call("assets", {"action": "search", "query": "p33 reviewer", "type": "application"}, "asset_1")),
+        tool_response(tool_call("read_file", {"path": "skills/second_level/p33-reviewer/SKILL.md"}, "read_1")),
+        LLMResponse(content="done"),
+    ])
+    trace_store = TraceStore(tmp_path / "trace" / "events.jsonl")
+    hook = RunTrackingHook(
+        run_store=RunStore(tmp_path / "runs" / "runs.json"),
+        trace_store=trace_store,
+    )
+
+    result = asyncio.run(AgentRunner(provider).run(AgentRunSpec(
+        initial_messages=[{"role": "user", "content": "use the P3.3 reviewer application"}],
+        tools=runner_registry(workspace),
+        model="fake",
+        max_iterations=3,
+        max_tool_result_chars=2000,
+        hook=hook,
+        workspace=workspace,
+    )))
+
+    assert result.tools_used == ["assets", "read_file"]
+    assert hook.run_id is not None
+    events = trace_store.list_for_run(hook.run_id)
+    planned = [event for event in events if event.type == "tool_calls_planned"]
+    assert [[item["name"] for item in event.data["tool_calls"]] for event in planned] == [
+        ["assets"],
+        ["read_file"],
+    ]
+
+
 def test_run_tracking_hook_records_asset_search_prioritized(tmp_path: Path):
     trace_store = TraceStore(tmp_path / "trace" / "events.jsonl")
     hook = RunTrackingHook(
@@ -505,6 +733,7 @@ def test_run_tracking_hook_records_asset_search_prioritized(tmp_path: Path):
         "tool_calls_planned",
     ]
     prioritized = events[1]
+    assert prioritized.data["guard_kind"] is None
     assert prioritized.data["deferred_tool_count"] == 2
     assert prioritized.data["deferred_tool_names"] == ["read_file", "web_search"]
     planned = events[2]
