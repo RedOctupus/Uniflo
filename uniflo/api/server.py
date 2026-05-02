@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
+import os
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -17,7 +19,7 @@ from aiohttp import web
 from loguru import logger
 
 from uniflo.assets.store import AssetStore
-from uniflo.config.paths import get_media_dir
+from uniflo.config.paths import get_data_dir, get_media_dir
 from uniflo.runs.second_level_skills import SecondLevelSkillService
 from uniflo.runs.service import RunService, RunStore
 from uniflo.trace.store import TraceStore
@@ -261,12 +263,13 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         resp.content_type = "text/event-stream"
         resp.headers["Cache-Control"] = "no-cache"
         resp.headers["Connection"] = "keep-alive"
-        resp.enable_compression()
         await resp.prepare(request)
 
         chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         queue: asyncio.Queue[str | None] = asyncio.Queue()
         stream_failed = False
+        stream_had_body = False
+        outbound_holder: dict[str, Any] = {"msg": None}
 
         async def _on_stream(token: str) -> None:
             await queue.put(token)
@@ -278,7 +281,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             nonlocal stream_failed
             try:
                 async with session_lock:
-                    await asyncio.wait_for(
+                    outbound_holder["msg"] = await asyncio.wait_for(
                         agent_loop.process_direct(
                             content=text,
                             media=media_paths if media_paths else None,
@@ -302,9 +305,21 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 token = await queue.get()
                 if token is None:
                     break
+                if isinstance(token, str) and token.strip():
+                    stream_had_body = True
                 await resp.write(_sse_chunk(token, model_name, chunk_id))
         finally:
-            task.cancel()
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        if not stream_failed and not stream_had_body:
+            tail = _response_text(outbound_holder.get("msg")).strip()
+            if tail:
+                await resp.write(_sse_chunk(tail, model_name, chunk_id))
 
         if not stream_failed:
             await resp.write(_sse_chunk("", model_name, chunk_id, finish_reason="stop"))
@@ -379,8 +394,383 @@ async def handle_models(request: web.Request) -> web.Response:
 
 
 async def handle_health(request: web.Request) -> web.Response:
-    """GET /health"""
-    return web.json_response({"status": "ok"})
+    """GET /health — liveness plus model / workspace paths for the Web UI."""
+    model_name = request.app.get("model_name", "uniflo")
+    ws = request.app.get("workspace_root")
+    return web.json_response(
+        {
+            "status": "ok",
+            "model": model_name,
+            "workspace": str(ws) if ws else None,
+        }
+    )
+
+
+def _workspace_root(request: web.Request) -> Path:
+    return Path(request.app["workspace_root"])
+
+
+_EXTRA_ROOTS_CACHE: dict[str, Path] | None = None
+
+
+def _parse_uniflo_web_extra_roots() -> list[dict[str, str]]:
+    """Parse UNIFLO_WEB_EXTRA_ROOTS JSON: [{"id","label","path"}, ...]."""
+    raw = os.environ.get("UNIFLO_WEB_EXTRA_ROOTS", "").strip()
+    if not raw:
+        return []
+    try:
+        data = _json.loads(raw)
+    except _json.JSONDecodeError:
+        logger.warning("UNIFLO_WEB_EXTRA_ROOTS is not valid JSON; ignoring")
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[dict[str, str]] = []
+    reserved = {"workspace", "media", "data", "home"}
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id", "")).strip()
+        label = str(item.get("label", "")).strip()
+        path_s = str(item.get("path", "")).strip()
+        if not rid or not path_s:
+            continue
+        if rid.lower() in reserved:
+            logger.warning("UNIFLO_WEB_EXTRA_ROOTS: id {!r} reserved; skipped", rid)
+            continue
+        if not rid.replace("_", "").replace("-", "").isalnum():
+            logger.warning("UNIFLO_WEB_EXTRA_ROOTS: invalid id {!r}; skipped", rid)
+            continue
+        out.append({"id": rid, "label": label or rid, "path": path_s})
+    return out
+
+
+def _get_extra_roots_resolved() -> dict[str, Path]:
+    """Resolve env-configured mount points (e.g. synced cloud folders)."""
+    global _EXTRA_ROOTS_CACHE
+    if _EXTRA_ROOTS_CACHE is not None:
+        return _EXTRA_ROOTS_CACHE
+    resolved: dict[str, Path] = {}
+    for spec in _parse_uniflo_web_extra_roots():
+        try:
+            path = Path(spec["path"]).expanduser().resolve()
+        except OSError:
+            continue
+        if path.is_dir():
+            resolved[spec["id"]] = path
+        else:
+            logger.warning(
+                "UNIFLO_WEB_EXTRA_ROOTS path for {!r} is not a directory: {}",
+                spec["id"],
+                spec["path"],
+            )
+    _EXTRA_ROOTS_CACHE = resolved
+    return _EXTRA_ROOTS_CACHE
+
+
+def _resolve_browser_root(request: web.Request, root_id: str | None) -> Path:
+    """Allowlisted roots for the Web UI directory browser."""
+    rid = (root_id or "workspace").strip()
+    rid_lower = rid.lower()
+    if rid_lower == "workspace":
+        return _workspace_root(request).resolve()
+    if rid_lower == "media":
+        return get_media_dir().resolve()
+    if rid_lower == "data":
+        return get_data_dir().resolve()
+    if rid_lower == "home":
+        return Path.home().resolve()
+    extras = _get_extra_roots_resolved()
+    if rid in extras:
+        return extras[rid]
+    raise ValueError(f"Unknown root id: {root_id!r}")
+
+
+async def handle_runtime_status(request: web.Request) -> web.Response:
+    """GET /api/runtime/status — MCP and config facts for the Web UI."""
+    loop = request.app["agent_loop"]
+    mcp_cfg = getattr(loop, "_mcp_servers", None) or {}
+    mcp_names = sorted(mcp_cfg.keys()) if isinstance(mcp_cfg, dict) else []
+    mcp_connected = bool(getattr(loop, "_mcp_connected", False))
+    restrict = bool(getattr(loop, "restrict_to_workspace", False))
+    try:
+        from uniflo.config.loader import get_config_path
+
+        cfg_path = str(get_config_path())
+    except Exception:
+        cfg_path = ""
+    return web.json_response(
+        {
+            "model": request.app.get("model_name"),
+            "workspace": str(request.app.get("workspace_root", "")),
+            "config_path": cfg_path,
+            "mcp_connected": mcp_connected,
+            "mcp_servers": mcp_names,
+            "restrict_to_workspace": restrict,
+            "extra_storage_roots_configured": len(_parse_uniflo_web_extra_roots()),
+            "extra_storage_roots_active": len(_get_extra_roots_resolved()),
+        }
+    )
+
+
+def _safe_subpath(root: Path, rel: str) -> Path:
+    """Resolve a path relative to root; raise ValueError if outside root."""
+    root = root.resolve()
+    rel = rel.replace("\\", "/").strip("/")
+    target = (root / rel).resolve() if rel else root
+    target.relative_to(root)
+    return target
+
+
+async def handle_workspace_roots(request: web.Request) -> web.Response:
+    """GET /api/workspace/roots — builtin + UNIFLO_WEB_EXTRA_ROOTS mount points."""
+    ws = _workspace_root(request).resolve()
+    roots: list[dict[str, Any]] = [
+        {
+            "id": "workspace",
+            "source": "builtin",
+            "label": "AI 默认工作区",
+            "description": "助手和技能共用的主工作目录（最常用）",
+            "path": str(ws),
+        },
+        {
+            "id": "media",
+            "source": "builtin",
+            "label": "聊天与上传缓存",
+            "description": "对话里上传的文件、图片等媒体缓存",
+            "path": str(get_media_dir().resolve()),
+        },
+        {
+            "id": "data",
+            "source": "builtin",
+            "label": "程序数据目录",
+            "description": "Uniflo 在本机的数据与配置存储",
+            "path": str(get_data_dir().resolve()),
+        },
+        {
+            "id": "home",
+            "source": "builtin",
+            "label": "我的用户文件夹",
+            "description": "当前登录用户的家目录（桌面、文档等常见位置）",
+            "path": str(Path.home().resolve()),
+        },
+    ]
+    extras_res = _get_extra_roots_resolved()
+    for spec in _parse_uniflo_web_extra_roots():
+        rid = spec["id"]
+        path = extras_res.get(rid)
+        roots.append(
+            {
+                "id": rid,
+                "source": "extra",
+                "label": spec["label"],
+                "description": "环境变量 UNIFLO_WEB_EXTRA_ROOTS 配置的挂载点（如云盘同步目录）",
+                "path": str(path) if path else spec["path"],
+                "available": path is not None,
+            }
+        )
+    return web.json_response({"roots": roots})
+
+
+async def handle_workspace_list(request: web.Request) -> web.Response:
+    """GET /api/workspace/list?path=&root= — directory listing under an allowlisted root."""
+    root_id = request.query.get("root", "workspace")
+    if not isinstance(root_id, str):
+        root_id = "workspace"
+    try:
+        base = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    rel = request.query.get("path", "")
+    if not isinstance(rel, str):
+        rel = ""
+    try:
+        target = _safe_subpath(base, rel)
+    except ValueError:
+        return _error_json(403, "Path escapes workspace")
+
+    if not target.exists():
+        return _error_json(404, "Path not found")
+    if not target.is_dir():
+        return _error_json(400, "Not a directory")
+
+    entries: list[dict[str, Any]] = []
+    max_entries = 500
+    try:
+        for child in sorted(target.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower())):
+            if len(entries) >= max_entries:
+                break
+            name = child.name
+            if name.startswith("."):
+                continue
+            try:
+                stat = child.stat()
+                is_dir = child.is_dir()
+                entries.append(
+                    {
+                        "name": name,
+                        "type": "dir" if is_dir else "file",
+                        "size": None if is_dir else stat.st_size,
+                        "mtime": int(stat.st_mtime),
+                    }
+                )
+            except OSError:
+                continue
+    except OSError as exc:
+        return _error_json(500, str(exc))
+
+    return web.json_response(
+        {
+            "root": root_id,
+            "path": str(Path(rel).as_posix()) if rel else "",
+            "root_abs": str(base.resolve()),
+            "truncated": len(entries) >= max_entries,
+            "entries": entries,
+        }
+    )
+
+
+async def handle_workspace_search(request: web.Request) -> web.Response:
+    """GET /api/workspace/search?q=&root= — filename substring search (bounded scan)."""
+    root_id = request.query.get("root", "workspace")
+    if not isinstance(root_id, str):
+        root_id = "workspace"
+    try:
+        root = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    q_raw = request.query.get("q", "")
+    q = q_raw.strip().lower() if isinstance(q_raw, str) else ""
+    if not q:
+        return web.json_response({"data": [], "truncated": False, "scanned": 0, "root": root_id})
+
+    root = root.resolve()
+    matches: list[dict[str, Any]] = []
+    max_matches = 200
+    max_scan = 40_000
+    scanned = 0
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            for filename in filenames:
+                scanned += 1
+                if scanned > max_scan or len(matches) >= max_matches:
+                    break
+                if q not in filename.lower():
+                    continue
+                filepath = Path(dirpath) / filename
+                try:
+                    rel = filepath.relative_to(root)
+                    stat = filepath.stat()
+                    matches.append(
+                        {
+                            "path": str(rel).replace("\\", "/"),
+                            "name": filename,
+                            "size": stat.st_size,
+                            "mtime": int(stat.st_mtime),
+                        }
+                    )
+                except OSError:
+                    continue
+            if scanned > max_scan or len(matches) >= max_matches:
+                break
+    except OSError as exc:
+        return _error_json(500, str(exc))
+
+    truncated = scanned >= max_scan or len(matches) >= max_matches
+    return web.json_response(
+        {"data": matches, "truncated": truncated, "scanned": scanned, "root": root_id}
+    )
+
+
+async def handle_workspace_stats(request: web.Request) -> web.Response:
+    """GET /api/workspace/stats?root= — directory size sample and disk usage for the volume."""
+    root_id = request.query.get("root", "workspace")
+    if not isinstance(root_id, str):
+        root_id = "workspace"
+    try:
+        root = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    root = root.resolve()
+    workspace_bytes = 0
+    file_count = 0
+    max_files = 50_000
+    truncated = False
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            for filename in filenames:
+                if file_count >= max_files:
+                    truncated = True
+                    break
+                filepath = Path(dirpath) / filename
+                try:
+                    if filepath.is_file():
+                        workspace_bytes += filepath.stat().st_size
+                        file_count += 1
+                except OSError:
+                    continue
+            if truncated:
+                break
+    except OSError as exc:
+        return _error_json(500, str(exc))
+
+    disk_total = disk_used = disk_free = None
+    disk_pct = None
+    try:
+        du = shutil.disk_usage(str(root))
+        disk_total, disk_used, disk_free = du.total, du.used, du.free
+        if disk_total:
+            disk_pct = int(round(100 * disk_used / disk_total))
+    except OSError:
+        pass
+
+    return web.json_response(
+        {
+            "root": root_id,
+            "workspace_path": str(root),
+            "workspace_bytes": workspace_bytes,
+            "file_count": file_count,
+            "file_count_truncated": truncated,
+            "disk_total_bytes": disk_total,
+            "disk_used_bytes": disk_used,
+            "disk_free_bytes": disk_free,
+            "disk_used_percent": disk_pct,
+        }
+    )
+
+
+async def handle_chat_completions_get(request: web.Request) -> web.Response:
+    """GET /v1/chat/completions — return JSON instead of a bare 405 page."""
+    return web.json_response(
+        {
+            "error": {
+                "message": (
+                    "HTTP GET is not supported on /v1/chat/completions. "
+                    "Use HTTP POST with Content-Type: application/json."
+                ),
+                "type": "invalid_request_error",
+                "code": 405,
+            }
+        },
+        status=405,
+        headers={"Allow": "POST, OPTIONS"},
+    )
+
+
+async def handle_chat_completions_options(request: web.Request) -> web.Response:
+    """OPTIONS /v1/chat/completions — CORS preflight for direct browser use."""
+    return web.Response(
+        status=204,
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+            "Access-Control-Max-Age": "86400",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -760,6 +1150,71 @@ async def handle_run_second_level_skill(request: web.Request) -> web.Response:
     )
 
 
+@web.middleware
+async def _cors_allow_browser_middleware(request: web.Request, handler):
+    """Allow SPA / static frontends to call this API cross-origin."""
+    if request.method == "OPTIONS":
+        return web.Response(
+            status=204,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept",
+                "Access-Control-Max-Age": "86400",
+            },
+        )
+    response = await handler(request)
+    response.headers.setdefault("Access-Control-Allow-Origin", "*")
+    return response
+
+
+def _discover_web_dist() -> Path | None:
+    """Resolve web/dist (index.html) for serving alongside the API."""
+    env = (os.environ.get("UNIFLO_WEB_DIST") or "").strip()
+    if env:
+        path = Path(env).expanduser().resolve()
+        if (path / "index.html").is_file():
+            return path
+    candidates = [
+        Path.cwd() / "web" / "dist",
+        Path(__file__).resolve().parents[2] / "web" / "dist",
+    ]
+    for candidate in candidates:
+        if (candidate / "index.html").is_file():
+            return candidate.resolve()
+    return None
+
+
+def _mount_web_ui(app: web.Application, root: Path) -> None:
+    """Register static assets + SPA fallback after all API routes."""
+    root = root.resolve()
+    assets = root / "assets"
+    if assets.is_dir():
+        app.router.add_static("/assets", assets)
+
+    async def _web_index(_request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(root / "index.html")
+
+    app.router.add_get("/", _web_index)
+
+    async def _web_spa(request: web.Request) -> web.StreamResponse:
+        raw = request.match_info.get("tail", "") or ""
+        if ".." in raw or raw.startswith("/"):
+            raise web.HTTPNotFound()
+        rel = raw.strip("/")
+        if rel:
+            candidate = (root / rel).resolve()
+            try:
+                candidate.relative_to(root)
+            except ValueError:
+                raise web.HTTPNotFound() from None
+            if candidate.is_file():
+                return web.FileResponse(candidate)
+        return web.FileResponse(root / "index.html")
+
+    app.router.add_get(r"/{tail:.*}", _web_spa)
+
+
 # ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
@@ -775,12 +1230,16 @@ def create_app(
         model_name: Model name reported in responses.
         request_timeout: Per-request timeout in seconds.
     """
-    app = web.Application(client_max_size=20 * 1024 * 1024)  # 20MB for base64 images
+    app = web.Application(
+        middlewares=[_cors_allow_browser_middleware],
+        client_max_size=20 * 1024 * 1024,
+    )
     app["agent_loop"] = agent_loop
     app["model_name"] = model_name
     app["request_timeout"] = request_timeout
     app["session_locks"] = {}  # per-user locks, keyed by session_key
     workspace = Path(getattr(agent_loop, "workspace", Path.home() / ".uniflo" / "workspace"))
+    app["workspace_root"] = workspace.resolve()
     run_store = RunStore(workspace / "runs" / "runs.json")
     trace_store = TraceStore(workspace / "trace" / "events.jsonl")
     asset_store = AssetStore(workspace / "assets" / "assets.json")
@@ -793,9 +1252,16 @@ def create_app(
         run_store=run_store,
     )
 
+    app.router.add_get("/v1/chat/completions", handle_chat_completions_get)
+    app.router.add_options("/v1/chat/completions", handle_chat_completions_options)
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_get("/v1/models", handle_models)
     app.router.add_get("/health", handle_health)
+    app.router.add_get("/api/runtime/status", handle_runtime_status)
+    app.router.add_get("/api/workspace/roots", handle_workspace_roots)
+    app.router.add_get("/api/workspace/list", handle_workspace_list)
+    app.router.add_get("/api/workspace/search", handle_workspace_search)
+    app.router.add_get("/api/workspace/stats", handle_workspace_stats)
     app.router.add_post("/api/runs", handle_create_run)
     app.router.add_get("/api/runs", handle_list_runs)
     app.router.add_get("/api/runs/{run_id}/trace", handle_get_run_trace)
@@ -839,4 +1305,8 @@ def create_app(
         "/api/second-level-skills/{skill_id}",
         handle_get_second_level_skill,
     )
+    web_dist = _discover_web_dist()
+    if web_dist is not None:
+        _mount_web_ui(app, web_dist)
+        app["web_dist"] = str(web_dist)
     return app

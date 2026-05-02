@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from uniflo.providers.base import LLMProvider
+
 
 def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """Convert Chat Completions messages to Responses API input items.
@@ -13,6 +15,8 @@ def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str
     from any ``system`` role message and *input_items* is the Responses API
     ``input`` array.
     """
+    messages = LLMProvider._repair_openai_tool_message_chain([dict(message) for message in messages])
+
     system_prompt = ""
     input_items: list[dict[str, Any]] = []
 

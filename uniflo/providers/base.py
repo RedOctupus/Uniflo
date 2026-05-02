@@ -260,6 +260,98 @@ class LLMProvider(ABC):
             sanitized.append(clean)
         return sanitized
 
+    _TOOL_CHAIN_PLACEHOLDER = (
+        "[uniflo] Missing tool output in conversation history; placeholder inserted so the request stays valid."
+    )
+
+    @classmethod
+    def _repair_openai_tool_message_chain(
+        cls,
+        messages: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Repair tool message ordering for OpenAI-compatible chat histories."""
+        if not messages:
+            return messages
+
+        def flush_pending(out_list: list[dict[str, Any]], pending: dict[str, str]) -> None:
+            for tool_call_id, name in pending.items():
+                out_list.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "name": name,
+                        "content": cls._TOOL_CHAIN_PLACEHOLDER,
+                    }
+                )
+            pending.clear()
+
+        def extract_pending(assistant_msg: dict[str, Any]) -> dict[str, str]:
+            ordered: dict[str, str] = {}
+            for tool_call in assistant_msg.get("tool_calls") or []:
+                if not isinstance(tool_call, dict):
+                    continue
+                tool_call_id = tool_call.get("id")
+                if tool_call_id is None or str(tool_call_id) == "":
+                    continue
+                tool_call_id_str = str(tool_call_id)
+                function = tool_call.get("function")
+                name = "tool"
+                if isinstance(function, dict):
+                    name = str(function.get("name") or name)
+                ordered[tool_call_id_str] = name
+            return ordered
+
+        out: list[dict[str, Any]] = []
+        pending: dict[str, str] = {}
+
+        for msg in messages:
+            role = msg.get("role")
+            clean_msg = dict(msg)
+
+            if role == "tool":
+                tool_call_id_raw = clean_msg.get("tool_call_id")
+                if tool_call_id_raw is None or str(tool_call_id_raw) == "":
+                    logger.debug("Dropped tool message with empty tool_call_id")
+                    continue
+                tool_call_id = str(tool_call_id_raw)
+                if not pending or tool_call_id not in pending:
+                    logger.debug(
+                        "Dropped orphan or out-of-order tool message (tool_call_id=%s)",
+                        tool_call_id[:24],
+                    )
+                    continue
+                name_hint = pending.pop(tool_call_id)
+                if not clean_msg.get("name"):
+                    clean_msg["name"] = name_hint
+                out.append(clean_msg)
+                continue
+
+            if role in ("user", "system", "developer"):
+                if pending:
+                    flush_pending(out, pending)
+                out.append(clean_msg)
+                continue
+
+            if role == "assistant":
+                if pending:
+                    flush_pending(out, pending)
+                out.append(clean_msg)
+                tool_calls = clean_msg.get("tool_calls")
+                if isinstance(tool_calls, list) and tool_calls:
+                    pending = extract_pending(clean_msg)
+                else:
+                    pending = {}
+                continue
+
+            if pending:
+                flush_pending(out, pending)
+            out.append(clean_msg)
+
+        if pending:
+            flush_pending(out, pending)
+
+        return out
+
     @abstractmethod
     async def chat(
         self,

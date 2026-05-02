@@ -664,6 +664,15 @@ class AgentRunner:
                 had_injections = True
 
             if hook.wants_streaming():
+                # Streaming clients still need a visible fallback when the
+                # provider completes without ever emitting content deltas.
+                if (
+                    not should_continue
+                    and is_blank_text(clean)
+                    and response.finish_reason != "error"
+                ):
+                    if not is_blank_text(EMPTY_FINAL_RESPONSE_MESSAGE):
+                        await hook.on_stream(context, EMPTY_FINAL_RESPONSE_MESSAGE)
                 await hook.on_stream_end(context, resuming=should_continue)
 
             if should_continue:
@@ -938,6 +947,9 @@ class AgentRunner:
                 "detail": prep_error.split(": ", 1)[-1][:120],
             }
             return prep_error + hint, event, RuntimeError(prep_error) if spec.fail_on_tool_error else None
+        if tool is not None and tool_call.name == "file_manage" and getattr(spec, "session_key", None):
+            params = dict(params)
+            params["_runtime_session_key"] = spec.session_key
         try:
             if tool is not None:
                 result = await tool.execute(**params)
