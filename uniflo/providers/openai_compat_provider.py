@@ -1000,6 +1000,37 @@ class OpenAICompatProvider(LLMProvider):
             reasoning_content="".join(reasoning_parts) or None,
         )
 
+    def _streaming_choice_texts(self, choice: Any) -> tuple[str | None, str | None]:
+        """Extract content and reasoning deltas from a streaming choice."""
+        if choice is None:
+            return None, None
+        choice_map = self._maybe_mapping(choice)
+        delta_obj = choice_map.get("delta") if choice_map is not None else getattr(choice, "delta", None)
+
+        delta_map = self._maybe_mapping(delta_obj)
+        if delta_map is not None:
+            content = self._extract_text_content(delta_map.get("content"))
+            reasoning = self._extract_text_content(delta_map.get("reasoning_content"))
+            if not reasoning:
+                reasoning = self._extract_text_content(delta_map.get("reasoning"))
+            return content, reasoning
+        if delta_obj is None:
+            return None, None
+        content = self._extract_text_content(getattr(delta_obj, "content", None))
+        reasoning = self._extract_text_content(getattr(delta_obj, "reasoning_content", None))
+        if not reasoning:
+            reasoning = self._extract_text_content(getattr(delta_obj, "reasoning", None))
+        return content, reasoning
+
+    def _streaming_chunk_choices(self, chunk: Any) -> list[Any]:
+        """Support both SDK objects and raw dict chunks."""
+        chunk_map = self._maybe_mapping(chunk)
+        if chunk_map is not None:
+            raw = chunk_map.get("choices")
+            return raw if isinstance(raw, list) else []
+        raw = getattr(chunk, "choices", None)
+        return list(raw) if raw else []
+
     @classmethod
     def _extract_error_metadata(cls, e: Exception) -> dict[str, Any]:
         response = getattr(e, "response", None)
@@ -1134,6 +1165,7 @@ class OpenAICompatProvider(LLMProvider):
         reasoning_effort: str | None = None,
         tool_choice: str | dict[str, Any] | None = None,
         on_content_delta: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> LLMResponse:
         idle_timeout_s = int(os.environ.get("UNIFLO_STREAM_IDLE_TIMEOUT_S", "90"))
         try:
@@ -1184,7 +1216,10 @@ class OpenAICompatProvider(LLMProvider):
                 reasoning_effort, tool_choice,
             )
             kwargs["stream"] = True
-            kwargs["stream_options"] = {"include_usage": True}
+            if os.environ.get("UNIFLO_OPENAI_STREAM_INCLUDE_USAGE", "1").strip().lower() not in (
+                "0", "false", "no", "off",
+            ):
+                kwargs["stream_options"] = {"include_usage": True}
             stream = await self._client.chat.completions.create(**kwargs)
             chunks: list[Any] = []
             stream_iter = stream.__aiter__()
@@ -1198,11 +1233,13 @@ class OpenAICompatProvider(LLMProvider):
                 except StopAsyncIteration:
                     break
                 chunks.append(chunk)
-                if on_content_delta and chunk.choices:
-                    text = getattr(chunk.choices[0].delta, "content", None)
-                    if text:
+                for stream_choice in self._streaming_chunk_choices(chunk):
+                    content_text, reasoning_text = self._streaming_choice_texts(stream_choice)
+                    if on_content_delta and content_text:
                         streamed_content = True
-                        await on_content_delta(text)
+                        await on_content_delta(content_text)
+                    if on_reasoning_delta and reasoning_text:
+                        await on_reasoning_delta(reasoning_text)
             result = self._parse_chunks(chunks)
             if on_content_delta and not streamed_content and result.content:
                 await on_content_delta(result.content)

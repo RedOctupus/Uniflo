@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import json
 import os
+import re
 import time
 from contextlib import AsyncExitStack, nullcontext
 from pathlib import Path
@@ -83,6 +84,7 @@ class _LoopHook(AgentHook):
         agent_loop: AgentLoop,
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         *,
         channel: str = "cli",
@@ -95,6 +97,7 @@ class _LoopHook(AgentHook):
         self._loop = agent_loop
         self._on_progress = on_progress
         self._on_stream = on_stream
+        self._on_reasoning_stream = on_reasoning_stream
         self._on_stream_end = on_stream_end
         self._channel = channel
         self._chat_id = chat_id
@@ -122,6 +125,12 @@ class _LoopHook(AgentHook):
         incremental = new_clean[len(prev_clean) :]
         if incremental and self._on_stream:
             await self._on_stream(incremental)
+
+    async def on_reasoning_stream(self, context: AgentHookContext, delta: str) -> None:
+        if self._channel != "api" or not delta:
+            return
+        if self._on_reasoning_stream:
+            await self._on_reasoning_stream(delta)
 
     async def on_stream_end(self, context: AgentHookContext, *, resuming: bool) -> None:
         if self._on_stream_end:
@@ -182,7 +191,8 @@ class _LoopHook(AgentHook):
         )
 
     def finalize_content(self, context: AgentHookContext, content: str | None) -> str | None:
-        return self._loop._strip_think(content)
+        stripped = self._loop._strip_think(content)
+        return self._loop._strip_api_debug_prefixes(stripped or "", self._channel) or None
 
 
 class AgentLoop:
@@ -441,6 +451,22 @@ class AgentLoop:
                         tool.set_context(channel, chat_id)
 
     @staticmethod
+    def _disabled_tools_from_metadata(metadata: dict[str, Any] | None) -> frozenset[str] | None:
+        """Parse `_uniflo_disabled_tools` from API/UI metadata."""
+        if not metadata:
+            return None
+        raw = metadata.get("_uniflo_disabled_tools")
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            names = frozenset(x.strip() for x in raw.split(",") if x.strip())
+            return names or None
+        if isinstance(raw, (list, tuple, set, frozenset)):
+            names = frozenset(str(x) for x in raw if x)
+            return names or None
+        return None
+
+    @staticmethod
     def _strip_think(text: str | None) -> str | None:
         """Remove <think>…</think> blocks that some models embed in content."""
         if not text:
@@ -448,6 +474,13 @@ class AgentLoop:
         from uniflo.utils.helpers import strip_think
 
         return strip_think(text) or None
+
+    @staticmethod
+    def _strip_api_debug_prefixes(text: str, channel: str | None) -> str:
+        """Strip session debug prefixes from API-visible assistant text."""
+        if channel != "api" or not text:
+            return text
+        return re.sub(r"\[Message Time:[^\]]+\]\s*", "", text)
 
     @staticmethod
     def _tool_hint(tool_calls: list) -> str:
@@ -497,6 +530,7 @@ class AgentLoop:
         initial_messages: list[dict],
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         on_retry_wait: Callable[[str], Awaitable[None]] | None = None,
         *,
@@ -508,6 +542,7 @@ class AgentLoop:
         session_key: str | None = None,
         pending_queue: asyncio.Queue | None = None,
         task_workspace_id: str | None = None,
+        disabled_tool_names: frozenset[str] | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -522,6 +557,7 @@ class AgentLoop:
             self,
             on_progress=on_progress,
             on_stream=on_stream,
+            on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
             channel=channel,
             chat_id=chat_id,
@@ -638,6 +674,7 @@ class AgentLoop:
             retry_wait_callback=on_retry_wait,
             checkpoint_callback=_checkpoint,
             injection_callback=_drain_pending,
+            disabled_tool_names=disabled_tool_names,
         ))
         self._last_usage = result.usage
         if result.stop_reason == "max_iterations":
@@ -866,6 +903,7 @@ class AgentLoop:
         session_key: str | None = None,
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         pending_queue: asyncio.Queue | None = None,
         task_workspace_id: str | None = None,
@@ -875,6 +913,7 @@ class AgentLoop:
         # System messages: parse origin from chat_id ("channel:chat_id")
         if msg.channel == "system":
             task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
+            disabled_tool_names = self._disabled_tools_from_metadata(msg.metadata)
             channel, chat_id = (
                 msg.chat_id.split(":", 1) if ":" in msg.chat_id else ("cli", msg.chat_id)
             )
@@ -925,6 +964,7 @@ class AgentLoop:
                 session_key=key,
                 pending_queue=pending_queue,
                 task_workspace_id=task_workspace_id,
+                disabled_tool_names=disabled_tool_names,
             )
             self._save_turn(session, all_msgs, 1 + len(history))
             self._clear_runtime_checkpoint(session)
@@ -954,6 +994,7 @@ class AgentLoop:
 
         key = session_key or msg.session_key
         task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
+        disabled_tool_names = self._disabled_tools_from_metadata(msg.metadata)
         if task_workspace_id is None:
             auto_workspace = self.context.task_workspaces.ensure_for_task(
                 user_input=msg.content,
@@ -1064,6 +1105,7 @@ class AgentLoop:
             initial_messages,
             on_progress=on_progress or _bus_progress,
             on_stream=on_stream,
+            on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
             on_retry_wait=_on_retry_wait,
             session=session,
@@ -1074,6 +1116,7 @@ class AgentLoop:
             session_key=key,
             pending_queue=pending_queue,
             task_workspace_id=task_workspace_id,
+            disabled_tool_names=disabled_tool_names,
         )
 
         if final_content is None or not final_content.strip():
@@ -1335,21 +1378,33 @@ class AgentLoop:
         media: list[str] | None = None,
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
+        disabled_tool_names: frozenset[str] | list[str] | None = None,
         workspace_id: str | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
+        meta: dict[str, Any] = {}
+        if workspace_id:
+            meta["_workspace_id"] = workspace_id
+        if disabled_tool_names:
+            meta["_uniflo_disabled_tools"] = (
+                list(disabled_tool_names)
+                if isinstance(disabled_tool_names, frozenset)
+                else list(disabled_tool_names)
+            )
         msg = InboundMessage(
             channel=channel, sender_id="user", chat_id=chat_id,
             content=content, media=media or [],
-            metadata={"_workspace_id": workspace_id} if workspace_id else {},
+            metadata=meta,
         )
         return await self._process_message(
             msg,
             session_key=session_key,
             on_progress=on_progress,
             on_stream=on_stream,
+            on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
             task_workspace_id=workspace_id,
         )

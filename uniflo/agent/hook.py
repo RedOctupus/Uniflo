@@ -42,6 +42,9 @@ class AgentHook:
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
         pass
 
+    async def on_reasoning_stream(self, context: AgentHookContext, delta: str) -> None:
+        """Optional reasoning/thinking token stream."""
+
     async def on_stream_end(self, context: AgentHookContext, *, resuming: bool) -> None:
         pass
 
@@ -88,6 +91,9 @@ class CompositeHook(AgentHook):
 
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
         await self._for_each_hook_safe("on_stream", context, delta)
+
+    async def on_reasoning_stream(self, context: AgentHookContext, delta: str) -> None:
+        await self._for_each_hook_safe("on_reasoning_stream", context, delta)
 
     async def on_stream_end(self, context: AgentHookContext, *, resuming: bool) -> None:
         await self._for_each_hook_safe("on_stream_end", context, resuming=resuming)

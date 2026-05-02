@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 from aiohttp import web
 from loguru import logger
 
@@ -45,6 +46,34 @@ API_SESSION_KEY = "api:default"
 API_CHAT_ID = "default"
 
 
+def _truthy_request_flag(value: Any, default: bool = True) -> bool:
+    """Coerce JSON/form flags; missing key uses *default*."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in ("false", "0", "no", "off"):
+            return False
+        if s in ("true", "1", "yes", "on"):
+            return True
+        return default
+    return bool(value)
+
+
+def _disabled_tools_for_search_flags(enable_web: Any, enable_ws: Any) -> frozenset[str]:
+    """Tools to hide/block when user disables web or workspace (folder) search."""
+    names: list[str] = []
+    if not _truthy_request_flag(enable_web, True):
+        names.extend(["web_search", "web_fetch"])
+    if not _truthy_request_flag(enable_ws, True):
+        names.extend(["grep", "glob", "list_dir"])
+    return frozenset(names)
+
+
 # ---------------------------------------------------------------------------
 # Response helpers
 # ---------------------------------------------------------------------------
@@ -57,7 +86,15 @@ def _error_json(status: int, message: str, err_type: str = "invalid_request_erro
     )
 
 
-def _chat_completion_response(content: str, model: str) -> dict[str, Any]:
+def _chat_completion_response(
+    content: str,
+    model: str,
+    *,
+    uniflo_html: str | None = None,
+) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": "assistant", "content": content}
+    if uniflo_html:
+        message["uniflo_html"] = uniflo_html
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
@@ -66,7 +103,7 @@ def _chat_completion_response(content: str, model: str) -> dict[str, Any]:
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": content},
+                "message": message,
                 "finish_reason": "stop",
             }
         ],
@@ -87,8 +124,26 @@ def _response_text(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _sse_chunk(delta: str, model: str, chunk_id: str, finish_reason: str | None = None) -> bytes:
+def _sse_chunk(
+    model: str,
+    chunk_id: str,
+    *,
+    content: str = "",
+    uniflo_progress: str | None = None,
+    uniflo_thinking: str | None = None,
+    uniflo_heartbeat: bool | str | None = None,
+    finish_reason: str | None = None,
+) -> bytes:
     """Format a single OpenAI-compatible SSE chunk."""
+    delta: dict[str, Any] = {}
+    if content:
+        delta["content"] = content
+    if uniflo_progress:
+        delta["uniflo_progress"] = uniflo_progress
+    if uniflo_thinking:
+        delta["uniflo_thinking"] = uniflo_thinking
+    if uniflo_heartbeat is not None:
+        delta["uniflo_heartbeat"] = "ping" if uniflo_heartbeat is True else uniflo_heartbeat
     payload = {
         "id": chunk_id,
         "object": "chat.completion.chunk",
@@ -97,12 +152,22 @@ def _sse_chunk(delta: str, model: str, chunk_id: str, finish_reason: str | None 
         "choices": [
             {
                 "index": 0,
-                "delta": {"content": delta} if delta else {},
+                "delta": delta,
                 "finish_reason": finish_reason,
             }
         ],
     }
     return f"data: {_json.dumps(payload)}\n\n".encode()
+
+
+def _env_float_api(key: str, default: float) -> float:
+    try:
+        raw = os.environ.get(key)
+        if raw is None or not str(raw).strip():
+            return default
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
 
 
 _SSE_DONE = b"data: [DONE]\n\n"
@@ -154,14 +219,19 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
 
 async def _parse_multipart(
     request: web.Request,
-) -> tuple[str, list[str], str | None, str | None, str | None]:
-    """Parse multipart/form-data. Returns (text, media_paths, session_id, model, workspace_id)."""
+) -> tuple[str, list[str], str | None, str | None, str | None, Any, Any]:
+    """Parse multipart/form-data.
+
+    Returns (text, media_paths, session_id, model, workspace_id, enable_web, enable_ws).
+    """
     media_dir = get_media_dir("api")
     reader = await request.multipart()
     text = ""
     session_id = None
     model = None
     workspace_id = None
+    enable_web: Any = None
+    enable_ws: Any = None
     media_paths: list[str] = []
 
     while True:
@@ -176,6 +246,10 @@ async def _parse_multipart(
             model = (await part.read()).decode("utf-8").strip()
         elif part.name == "workspace_id":
             workspace_id = (await part.read()).decode("utf-8").strip()
+        elif part.name == "enable_web_search":
+            enable_web = (await part.read()).decode("utf-8").strip()
+        elif part.name == "enable_workspace_search":
+            enable_ws = (await part.read()).decode("utf-8").strip()
         elif part.name == "files":
             raw = await part.read()
             if len(raw) > MAX_FILE_SIZE:
@@ -191,7 +265,7 @@ async def _parse_multipart(
     if not text:
         text = "请分析上传的文件"
 
-    return text, media_paths, session_id, model, workspace_id
+    return text, media_paths, session_id, model, workspace_id, enable_web, enable_ws
 
 
 # ---------------------------------------------------------------------------
@@ -206,15 +280,26 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         content_type = ""
 
     agent_loop = request.app["agent_loop"]
-    timeout_s: float = request.app.get("request_timeout", 120.0)
+    timeout_s: float = float(request.app.get("request_timeout", 480.0))
     model_name: str = request.app.get("model_name", "uniflo")
+    stream_debug = os.environ.get("UNIFLO_STREAM_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
+    request_t0 = time.monotonic()
 
     stream = False
+    uniflo_render: str | None = None
+    enable_web: Any = None
+    enable_ws: Any = None
     try:
         if content_type.startswith("multipart/"):
-            text, media_paths, session_id, requested_model, workspace_id = await _parse_multipart(
-                request
-            )
+            (
+                text,
+                media_paths,
+                session_id,
+                requested_model,
+                workspace_id,
+                enable_web,
+                enable_ws,
+            ) = await _parse_multipart(request)
         else:
             try:
                 body = await request.json()
@@ -222,9 +307,13 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 return _error_json(400, "Invalid JSON body")
             stream = body.get("stream", False)
             requested_model = body.get("model")
+            ur = body.get("uniflo_render")
+            uniflo_render = ur if isinstance(ur, str) else None
             text, media_paths = _parse_json_content(body)
             session_id = body.get("session_id")
             workspace_id = body.get("workspace_id") or body.get("workspaceId")
+            enable_web = body.get("enable_web_search")
+            enable_ws = body.get("enable_workspace_search")
     except ValueError as e:
         return _error_json(400, str(e))
     except _FileSizeExceeded as e:
@@ -252,63 +341,221 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     )
     session_locks: dict[str, asyncio.Lock] = request.app["session_locks"]
     session_lock = session_locks.setdefault(session_key, asyncio.Lock())
+    disabled_tools = _disabled_tools_for_search_flags(enable_web, enable_ws)
 
     logger.info(
-        "API request session_key={} media={} text={} stream={}",
-        session_key, len(media_paths), text[:80], stream,
+        "API request session_key={} media={} text={} stream={} disabled_tools={}",
+        session_key, len(media_paths), text[:80], stream, sorted(disabled_tools),
     )
+    if stream_debug and stream:
+        logger.info(
+            "UNIFLO_STREAM_DEBUG after_body_parse dt_ms={:.1f} session_key={}",
+            (time.monotonic() - request_t0) * 1000,
+            session_key,
+        )
+
     # -- streaming path --
     if stream:
+        stream_total_s = _env_float_api(
+            "UNIFLO_API_STREAM_TOTAL_TIMEOUT_S",
+            max(timeout_s, 480.0),
+        )
         resp = web.StreamResponse()
         resp.content_type = "text/event-stream"
         resp.headers["Cache-Control"] = "no-cache"
         resp.headers["Connection"] = "keep-alive"
-        await resp.prepare(request)
-
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["X-Accel-Buffering"] = "no"
         chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        await resp.prepare(request)
+        await resp.write(
+            _sse_chunk(
+                model_name,
+                chunk_id,
+                uniflo_progress="请求已接入，校验会话中…",
+            )
+        )
+        if stream_debug:
+            logger.info(
+                "UNIFLO_STREAM_DEBUG first_sse_write dt_ms={:.1f} session_key={}",
+                (time.monotonic() - request_t0) * 1000,
+                session_key,
+            )
+
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         stream_failed = False
         stream_had_body = False
         outbound_holder: dict[str, Any] = {"msg": None}
+        first_content_event = asyncio.Event()
+        first_model_chunk_logged = False
+        ttft_warn_s = _env_float_api("UNIFLO_STREAM_TTFT_WARN_S", 30.0)
 
         async def _on_stream(token: str) -> None:
-            await queue.put(token)
+            nonlocal first_model_chunk_logged
+            if token:
+                if not first_model_chunk_logged:
+                    first_model_chunk_logged = True
+                    dt_s = time.monotonic() - request_t0
+                    if stream_debug:
+                        logger.info(
+                            "UNIFLO_STREAM_DEBUG first_model_chunk dt_ms={:.1f} session_key={}",
+                            dt_s * 1000,
+                            session_key,
+                        )
+                    elif ttft_warn_s > 0 and dt_s > ttft_warn_s:
+                        logger.warning(
+                            "First model content chunk slow: {:.1f}s (threshold {}s) session_key={}",
+                            dt_s,
+                            ttft_warn_s,
+                            session_key,
+                        )
+                await queue.put({"content": token})
 
-        async def _on_stream_end(*_a: Any, **_kw: Any) -> None:
+        async def _on_reasoning_token(delta: str) -> None:
+            if delta:
+                await queue.put({"uniflo_thinking": delta})
+
+        async def _sse_on_progress(
+            content: str,
+            *,
+            tool_hint: bool = False,
+            tool_events: list[dict[str, Any]] | None = None,
+        ) -> None:
+            lines: list[str] = []
+            text_value = (content or "").strip()
+            if text_value:
+                lines.append(text_value)
+            for ev in tool_events or []:
+                if not isinstance(ev, dict):
+                    continue
+                phase = ev.get("phase", "")
+                name = ev.get("name") or "?"
+                if phase == "start":
+                    lines.append(f"调用工具：{name}")
+                elif phase == "end":
+                    err = ev.get("error")
+                    lines.append(f"工具结束：{name}（失败）" if err else f"工具结束：{name}（完成）")
+            if lines:
+                await queue.put({"uniflo_progress": "\n".join(lines)})
+
+        async def _on_stream_end(*_a: Any, **kw: Any) -> None:
+            if kw.get("resuming"):
+                return
             await queue.put(None)
+
+        lock_wait_max = _env_float_api("UNIFLO_SESSION_LOCK_WAIT_MAX_S", 300.0)
+        lock_poll = _env_float_api("UNIFLO_SESSION_LOCK_POLL_S", 1.5)
+        wait_msg = (
+            os.environ.get(
+                "UNIFLO_SESSION_LOCK_WAIT_MESSAGE",
+                "当前会话正在处理上一轮请求，排队中…",
+            ).strip()
+            or "当前会话正在处理上一轮请求，排队中…"
+        )
 
         async def _run() -> None:
             nonlocal stream_failed
+            deadline = time.monotonic() + max(5.0, lock_wait_max)
+            acquired = False
             try:
-                async with session_lock:
-                    outbound_holder["msg"] = await asyncio.wait_for(
-                        agent_loop.process_direct(
-                            content=text,
-                            media=media_paths if media_paths else None,
-                            session_key=session_key,
-                            channel="api",
-                            chat_id=API_CHAT_ID,
-                            on_stream=_on_stream,
-                            on_stream_end=_on_stream_end,
-                            workspace_id=workspace_id,
-                        ),
-                        timeout=timeout_s,
-                    )
+                while True:
+                    try:
+                        await asyncio.wait_for(session_lock.acquire(), timeout=lock_poll)
+                        acquired = True
+                        break
+                    except asyncio.TimeoutError:
+                        if time.monotonic() >= deadline:
+                            stream_failed = True
+                            await queue.put(
+                                {
+                                    "uniflo_progress": "排队等待超时，请稍后再试。",
+                                    "uniflo_heartbeat": True,
+                                }
+                            )
+                            await queue.put(None)
+                            return
+                        await queue.put(
+                            {
+                                "uniflo_progress": wait_msg,
+                                "uniflo_heartbeat": True,
+                            }
+                        )
+                await queue.put({"uniflo_progress": "校验会话与上下文…"})
+                await queue.put({"uniflo_progress": "已就绪，正在调用模型…"})
+                outbound_holder["msg"] = await asyncio.wait_for(
+                    agent_loop.process_direct(
+                        content=text,
+                        media=media_paths if media_paths else None,
+                        session_key=session_key,
+                        channel="api",
+                        chat_id=API_CHAT_ID,
+                        on_stream=_on_stream,
+                        on_reasoning_stream=_on_reasoning_token,
+                        on_stream_end=_on_stream_end,
+                        on_progress=_sse_on_progress,
+                        disabled_tool_names=disabled_tools,
+                        workspace_id=workspace_id,
+                    ),
+                    timeout=stream_total_s,
+                )
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 stream_failed = True
                 logger.exception("Streaming error for session {}", session_key)
                 await queue.put(None)
+            finally:
+                if acquired:
+                    session_lock.release()
 
         task = asyncio.create_task(_run())
+        hb_interval = _env_float_api("UNIFLO_SSE_HEARTBEAT_INTERVAL_S", 1.5)
+
+        async def _ttft_heartbeat() -> None:
+            try:
+                while not task.done():
+                    await asyncio.sleep(hb_interval)
+                    if task.done() or first_content_event.is_set():
+                        break
+                    await queue.put({"uniflo_heartbeat": True})
+            except asyncio.CancelledError:
+                pass
+
+        hb_task = asyncio.create_task(_ttft_heartbeat())
         try:
             while True:
-                token = await queue.get()
-                if token is None:
+                part = await queue.get()
+                if part is None:
                     break
-                if isinstance(token, str) and token.strip():
-                    stream_had_body = True
-                await resp.write(_sse_chunk(token, model_name, chunk_id))
+                if isinstance(part, dict):
+                    content_value = (part.get("content") or "").strip()
+                    progress_value = (part.get("uniflo_progress") or "").strip()
+                    thinking_value = (part.get("uniflo_thinking") or "").strip()
+                    heartbeat_raw = part.get("uniflo_heartbeat")
+                    if content_value:
+                        first_content_event.set()
+                    if content_value or progress_value or thinking_value or heartbeat_raw is not None:
+                        stream_had_body = True
+                    await resp.write(
+                        _sse_chunk(
+                            model_name,
+                            chunk_id,
+                            content=part.get("content") or "",
+                            uniflo_progress=part.get("uniflo_progress"),
+                            uniflo_thinking=part.get("uniflo_thinking"),
+                            uniflo_heartbeat=(
+                                True
+                                if heartbeat_raw is True
+                                else (heartbeat_raw if isinstance(heartbeat_raw, str) else None)
+                            ),
+                        )
+                    )
         finally:
+            hb_task.cancel()
+            try:
+                await hb_task
+            except asyncio.CancelledError:
+                pass
             if not task.done():
                 task.cancel()
             try:
@@ -319,18 +566,34 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         if not stream_failed and not stream_had_body:
             tail = _response_text(outbound_holder.get("msg")).strip()
             if tail:
-                await resp.write(_sse_chunk(tail, model_name, chunk_id))
+                await resp.write(_sse_chunk(model_name, chunk_id, content=tail))
 
         if not stream_failed:
-            await resp.write(_sse_chunk("", model_name, chunk_id, finish_reason="stop"))
+            await resp.write(_sse_chunk(model_name, chunk_id, finish_reason="stop"))
             await resp.write(_SSE_DONE)
         return resp
 
-    # -- non-streaming path (original logic) --
+    # -- non-streaming path --
     _FALLBACK = EMPTY_FINAL_RESPONSE_MESSAGE
+    ns_deadline = time.monotonic() + max(5.0, _env_float_api("UNIFLO_SESSION_LOCK_WAIT_MAX_S", 300.0))
+    ns_poll = _env_float_api("UNIFLO_SESSION_LOCK_POLL_S", 1.5)
+    acquired_ns = False
+    response_text = ""
 
     try:
-        async with session_lock:
+        while True:
+            try:
+                await asyncio.wait_for(session_lock.acquire(), timeout=ns_poll)
+                acquired_ns = True
+                break
+            except asyncio.TimeoutError:
+                if time.monotonic() >= ns_deadline:
+                    return _error_json(
+                        503,
+                        "会话繁忙：等待同会话锁超时，请稍后再试。",
+                        err_type="session_busy",
+                    )
+        try:
             try:
                 response = await asyncio.wait_for(
                     agent_loop.process_direct(
@@ -339,6 +602,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         session_key=session_key,
                         channel="api",
                         chat_id=API_CHAT_ID,
+                        disabled_tool_names=disabled_tools,
                         workspace_id=workspace_id,
                     ),
                     timeout=timeout_s,
@@ -354,6 +618,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             session_key=session_key,
                             channel="api",
                             chat_id=API_CHAT_ID,
+                            disabled_tool_names=disabled_tools,
                             workspace_id=workspace_id,
                         ),
                         timeout=timeout_s,
@@ -362,17 +627,125 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                     if not response_text or not response_text.strip():
                         logger.warning("Empty response after retry, using fallback")
                         response_text = _FALLBACK
-
             except asyncio.TimeoutError:
                 return _error_json(504, f"Request timed out after {timeout_s}s")
             except Exception:
                 logger.exception("Error processing request for session {}", session_key)
                 return _error_json(500, "Internal server error", err_type="server_error")
+        finally:
+            if acquired_ns:
+                session_lock.release()
     except Exception:
         logger.exception("Unexpected API lock error for session {}", session_key)
         return _error_json(500, "Internal server error", err_type="server_error")
 
-    return web.json_response(_chat_completion_response(response_text, model_name))
+    uniflo_html: str | None = None
+    if uniflo_render == "fancy_html":
+        try:
+            from uniflo.utils.fancy_markdown import markdown_to_fancy_html
+
+            uniflo_html = markdown_to_fancy_html(response_text)
+        except ImportError as exc:
+            logger.warning("uniflo_html skipped (missing optional deps): {}", exc)
+        except Exception:
+            logger.exception("uniflo_html render failed")
+
+    return web.json_response(
+        _chat_completion_response(response_text, model_name, uniflo_html=uniflo_html)
+    )
+
+
+async def handle_render_markdown(request: web.Request) -> web.Response:
+    """POST /api/render/markdown — return rendered HTML for markdown input."""
+    ct = request.content_type or ""
+    if "json" not in ct:
+        return _error_json(400, "Content-Type must be application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        return _error_json(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        return _error_json(400, "Body must be a JSON object")
+    text = body.get("markdown")
+    if text is None:
+        text = body.get("text", "")
+    if not isinstance(text, str):
+        return _error_json(400, "markdown must be a string")
+    try:
+        from uniflo.utils.fancy_markdown import markdown_to_fancy_html
+
+        html = markdown_to_fancy_html(text)
+    except ImportError as exc:
+        logger.warning("POST /api/render/markdown: missing deps: {}", exc)
+        return _error_json(
+            503,
+            "Fancy render unavailable: install API extras (markdown-it-py, mdit-py-plugins, beautifulsoup4, bleach)",
+        )
+    except Exception:
+        logger.exception("POST /api/render/markdown failed")
+        return _error_json(500, "Render failed", err_type="server_error")
+    return web.json_response({"html": html})
+
+
+async def handle_fancy_download(request: web.Request) -> web.Response:
+    """GET /api/fancy/download?id=<token> — CSV blob or proxied http(s) file."""
+    if request.method != "GET":
+        return _error_json(405, "Method not allowed")
+    token = request.query.get("id") or request.query.get("token")
+    if not token:
+        return _error_json(400, "Missing id")
+    from urllib.parse import unquote, urlparse
+
+    from uniflo.utils.fancy_store import get_entry
+    from uniflo.utils.url_safe import is_safe_http_url
+
+    entry = get_entry(token)
+    if not entry:
+        return _error_json(404, "Invalid or expired download")
+
+    kind = entry.get("kind")
+    if kind == "csv":
+        blob = entry.get("blob") or b""
+        filename = entry.get("filename") or "table.csv"
+        return web.Response(
+            body=blob,
+            headers={
+                "Content-Type": "text/csv; charset=utf-8",
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
+        )
+
+    if kind in ("image", "file"):
+        url = (entry.get("url") or "").strip()
+        if not is_safe_http_url(url):
+            return _error_json(400, "Invalid URL")
+        timeout = aiohttp.ClientTimeout(total=90, sock_read=60)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url) as resp:
+                    if resp.status >= 400:
+                        return _error_json(502, f"Upstream HTTP {resp.status}")
+                    content_type = resp.headers.get("Content-Type", "application/octet-stream")
+                    content_type = content_type.split(";")[0].strip() if content_type else "application/octet-stream"
+                    data = await resp.read()
+        except asyncio.TimeoutError:
+            return _error_json(504, "Download timed out")
+        except aiohttp.ClientError as exc:
+            return _error_json(502, str(exc) or "Download failed")
+
+        if len(data) > 25 * 1024 * 1024:
+            return _error_json(413, "File too large")
+        path = urlparse(url).path
+        name = unquote(path.rsplit("/", 1)[-1] or "download")
+        return web.Response(
+            body=data,
+            headers={
+                "Content-Type": content_type,
+                "Content-Disposition": f'attachment; filename="{name}"',
+            },
+        )
+
+    return _error_json(400, "Unknown asset kind")
 
 
 async def handle_models(request: web.Request) -> web.Response:
@@ -1221,14 +1594,14 @@ def _mount_web_ui(app: web.Application, root: Path) -> None:
 
 
 def create_app(
-    agent_loop, model_name: str = "uniflo", request_timeout: float = 120.0
+    agent_loop, model_name: str = "uniflo", request_timeout: float = 480.0
 ) -> web.Application:
     """Create the aiohttp application.
 
     Args:
         agent_loop: An initialized AgentLoop instance.
         model_name: Model name reported in responses.
-        request_timeout: Per-request timeout in seconds.
+        request_timeout: Non-stream and base cap in seconds.
     """
     app = web.Application(
         middlewares=[_cors_allow_browser_middleware],
@@ -1257,6 +1630,8 @@ def create_app(
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_get("/v1/models", handle_models)
     app.router.add_get("/health", handle_health)
+    app.router.add_post("/api/render/markdown", handle_render_markdown)
+    app.router.add_get("/api/fancy/download", handle_fancy_download)
     app.router.add_get("/api/runtime/status", handle_runtime_status)
     app.router.add_get("/api/workspace/roots", handle_workspace_roots)
     app.router.add_get("/api/workspace/list", handle_workspace_list)

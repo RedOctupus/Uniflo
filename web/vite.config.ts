@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
   /** 与仓库根目录 `.env` 共用（在 web/ 下执行 npm 时也能读到 `VITE_API_PROXY_TARGET`） */
   const envDir = path.resolve(__dirname, "..");
   const env = loadEnv(mode, envDir, "");
+  /** 默认直连 uniflo serve；加速层见 .env.development 中 VITE_API_PROXY_TARGET=http://127.0.0.1:8001 */
   const target = env.VITE_API_PROXY_TARGET || "http://127.0.0.1:8900";
 
   return {
@@ -18,15 +19,41 @@ export default defineConfig(({ mode }) => {
       host: "127.0.0.1",
       port: 5173,
       proxy: {
-        // LLM 非流式请求可能接近 120s，避免开发时代理提前断连导致浏览器一直挂起
+        // /v1 含 SSE 流式 chat/completions：代理默认 180s 会中途掐断，浏览器报 AbortError / Fetch is aborted
+        // 与 accel-proxy ACCEL_SOCK_READ_STREAM_S（默认 300s）及长对话对齐，设为一小时量级
         "/v1": {
           target,
           changeOrigin: true,
-          timeout: 180_000,
-          proxyTimeout: 180_000,
+          timeout: 3_600_000,
+          proxyTimeout: 3_600_000,
+          // Vite 走 node-http-proxy 时可能缓冲 SSE，导致浏览器长时间收不到首包、界面卡在「等待」
+          configure: (proxy) => {
+            proxy.on("proxyRes", (proxyRes, req, res) => {
+              const ct = String(proxyRes.headers["content-type"] || "");
+              const accept = String(req.headers.accept || "");
+              if (ct.includes("text/event-stream") || accept.includes("text/event-stream")) {
+                res.setHeader("X-Accel-Buffering", "no");
+                res.setHeader("Cache-Control", "no-cache, no-transform");
+              }
+            });
+          },
         },
-        "/api": { target, changeOrigin: true, timeout: 60_000, proxyTimeout: 60_000 },
-        "/health": { target, changeOrigin: true },
+        "/api": {
+          target,
+          changeOrigin: true,
+          timeout: 600_000,
+          proxyTimeout: 600_000,
+          configure: (proxy) => {
+            proxy.on("proxyRes", (proxyRes, req, res) => {
+              const ct = String(proxyRes.headers["content-type"] || "");
+              if (ct.includes("text/event-stream")) {
+                res.setHeader("X-Accel-Buffering", "no");
+                res.setHeader("Cache-Control", "no-cache, no-transform");
+              }
+            });
+          },
+        },
+        "/health": { target, changeOrigin: true, timeout: 30_000, proxyTimeout: 30_000 },
       },
     },
   };
