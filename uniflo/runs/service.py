@@ -47,7 +47,13 @@ class RunStore:
     def _write_all(self, records: list[RunRecord]) -> None:
         write_json(self.path, [record.to_dict() for record in records])
 
-    def create(self, input_text: str) -> RunRecord:
+    def create(
+        self,
+        input_text: str,
+        *,
+        workspace_id: str | None = None,
+        session_key: str | None = None,
+    ) -> RunRecord:
         now = utc_now()
         record = RunRecord(
             id=new_run_id(),
@@ -55,6 +61,8 @@ class RunStore:
             input=input_text,
             output=None,
             error=None,
+            workspace_id=workspace_id,
+            session_key=session_key,
             created_at=now,
             updated_at=now,
         )
@@ -80,6 +88,34 @@ class RunStore:
                     input=record.input,
                     output=output,
                     error=error,
+                    workspace_id=record.workspace_id,
+                    session_key=record.session_key,
+                    created_at=record.created_at,
+                    updated_at=utc_now(),
+                )
+                records[index] = updated
+                self._write_all(records)
+                return updated
+        raise KeyError(run_id)
+
+    def set_workspace(
+        self,
+        run_id: str,
+        *,
+        workspace_id: str | None,
+        session_key: str | None = None,
+    ) -> RunRecord:
+        records = self._read_all()
+        for index, record in enumerate(records):
+            if record.id == run_id:
+                updated = RunRecord(
+                    id=record.id,
+                    status=record.status,
+                    input=record.input,
+                    output=record.output,
+                    error=record.error,
+                    workspace_id=workspace_id,
+                    session_key=session_key if session_key is not None else record.session_key,
                     created_at=record.created_at,
                     updated_at=utc_now(),
                 )
@@ -112,9 +148,18 @@ class RunService:
         input_text: str,
         timeout_s: float,
         extra_context: str | None = None,
+        workspace_id: str | None = None,
     ) -> RunRecord:
-        record = self.store.create(input_text)
-        self.trace_store.append(record.id, "run_created", {"input": input_text})
+        record = self.store.create(
+            input_text,
+            workspace_id=workspace_id,
+            session_key=f"run:{workspace_id}" if workspace_id else None,
+        )
+        self.trace_store.append(
+            record.id,
+            "run_created",
+            {"input": input_text, "workspace_id": workspace_id},
+        )
 
         prompt = input_text
         if extra_context:
@@ -135,6 +180,7 @@ class RunService:
                     session_key=f"run:{record.id}",
                     channel="api",
                     chat_id=record.id,
+                    workspace_id=workspace_id,
                 ),
                 timeout=timeout_s,
             )

@@ -13,6 +13,7 @@ from uniflo.assets.service import AssetService
 from uniflo.assets.store import AssetStore
 from uniflo.utils.helpers import build_assistant_message, current_time_str, detect_image_mime, truncate_text
 from uniflo.utils.prompt_templates import render_template
+from uniflo.workspaces.service import TaskWorkspaceService
 
 
 class ContextBuilder:
@@ -30,11 +31,13 @@ class ContextBuilder:
         self.memory = MemoryStore(workspace)
         self.skills = SkillsLoader(workspace, disabled_skills=set(disabled_skills) if disabled_skills else None)
         self.assets = AssetService(AssetStore(workspace / "assets" / "assets.json"))
+        self.task_workspaces = TaskWorkspaceService.for_runtime_workspace(workspace)
 
     def build_system_prompt(
         self,
         skill_names: list[str] | None = None,
         channel: str | None = None,
+        task_workspace_id: str | None = None,
     ) -> str:
         """Build the system prompt from identity, bootstrap files, memory, and skills."""
         parts = [self._get_identity(channel=channel)]
@@ -67,6 +70,16 @@ class ContextBuilder:
                 f"{asset_summary}"
             )
 
+        workspace_summary = self._build_task_workspace_summary(task_workspace_id)
+        if workspace_summary:
+            parts.append(
+                "# Workspace Context\n\n"
+                "This task workspace is the control record for the current complex task. "
+                "Only confirmed context references are included here. Recommended or rejected "
+                "references must not be used unless the user confirms them first.\n\n"
+                f"{workspace_summary}"
+            )
+
         entries = self.memory.read_unprocessed_history(since_cursor=self.memory.get_last_dream_cursor())
         if entries:
             capped = entries[-self._MAX_RECENT_HISTORY:]
@@ -77,6 +90,24 @@ class ContextBuilder:
             parts.append("# Recent History\n\n" + history_text)
 
         return "\n\n---\n\n".join(parts)
+
+    def _build_task_workspace_summary(self, task_workspace_id: str | None) -> str:
+        if not task_workspace_id:
+            return ""
+        record = self.task_workspaces.get(task_workspace_id)
+        if record is None:
+            return ""
+        lines = [
+            f"- workspace_id={record.id}",
+            f"- status={record.status}",
+        ]
+        if record.goal:
+            lines.append(f"- goal={record.goal}")
+        confirmed = self.task_workspaces.build_confirmed_context_summary(task_workspace_id)
+        if confirmed:
+            lines.append("- confirmed_context_refs:")
+            lines.extend(f"  {line}" for line in confirmed.splitlines())
+        return "\n".join(lines)
 
     def _get_identity(self, channel: str | None = None) -> str:
         """Get the core identity section."""
@@ -152,6 +183,7 @@ class ContextBuilder:
         chat_id: str | None = None,
         current_role: str = "user",
         session_summary: str | None = None,
+        task_workspace_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Build the complete message list for an LLM call."""
         runtime_ctx = self._build_runtime_context(channel, chat_id, self.timezone, session_summary=session_summary)
@@ -164,7 +196,14 @@ class ContextBuilder:
         else:
             merged = [{"type": "text", "text": runtime_ctx}] + user_content
         messages = [
-            {"role": "system", "content": self.build_system_prompt(skill_names, channel=channel)},
+            {
+                "role": "system",
+                "content": self.build_system_prompt(
+                    skill_names,
+                    channel=channel,
+                    task_workspace_id=task_workspace_id,
+                ),
+            },
             *history,
         ]
         if messages[-1].get("role") == current_role:

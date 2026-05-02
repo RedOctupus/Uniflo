@@ -28,6 +28,7 @@ from uniflo.utils.media_decode import (
     save_base64_data_url as _save_base64_data_url,
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
+from uniflo.workspaces.service import TaskWorkspaceService
 
 __all__ = (
     "MAX_FILE_SIZE",
@@ -149,13 +150,16 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
     return text, media_paths
 
 
-async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | None, str | None]:
-    """Parse multipart/form-data. Returns (text, media_paths, session_id, model)."""
+async def _parse_multipart(
+    request: web.Request,
+) -> tuple[str, list[str], str | None, str | None, str | None]:
+    """Parse multipart/form-data. Returns (text, media_paths, session_id, model, workspace_id)."""
     media_dir = get_media_dir("api")
     reader = await request.multipart()
     text = ""
     session_id = None
     model = None
+    workspace_id = None
     media_paths: list[str] = []
 
     while True:
@@ -168,6 +172,8 @@ async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | 
             session_id = (await part.read()).decode("utf-8").strip()
         elif part.name == "model":
             model = (await part.read()).decode("utf-8").strip()
+        elif part.name == "workspace_id":
+            workspace_id = (await part.read()).decode("utf-8").strip()
         elif part.name == "files":
             raw = await part.read()
             if len(raw) > MAX_FILE_SIZE:
@@ -183,7 +189,7 @@ async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | 
     if not text:
         text = "请分析上传的文件"
 
-    return text, media_paths, session_id, model
+    return text, media_paths, session_id, model, workspace_id
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +210,9 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     stream = False
     try:
         if content_type.startswith("multipart/"):
-            text, media_paths, session_id, requested_model = await _parse_multipart(request)
+            text, media_paths, session_id, requested_model, workspace_id = await _parse_multipart(
+                request
+            )
         else:
             try:
                 body = await request.json()
@@ -214,6 +222,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             requested_model = body.get("model")
             text, media_paths = _parse_json_content(body)
             session_id = body.get("session_id")
+            workspace_id = body.get("workspace_id") or body.get("workspaceId")
     except ValueError as e:
         return _error_json(400, str(e))
     except _FileSizeExceeded as e:
@@ -225,7 +234,20 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     if requested_model and requested_model != model_name:
         return _error_json(400, f"Only configured model '{model_name}' is available")
 
-    session_key = f"api:{session_id}" if session_id else API_SESSION_KEY
+    if workspace_id is not None and not isinstance(workspace_id, str):
+        return _error_json(400, "Field 'workspace_id' must be a string when provided")
+    workspace_id = workspace_id.strip() if isinstance(workspace_id, str) else None
+    if workspace_id:
+        if _workspace_service(request).get(workspace_id) is None:
+            return _error_json(404, f"Workspace not found: {workspace_id}")
+
+    session_key = (
+        f"workspace:{workspace_id}"
+        if workspace_id
+        else f"api:{session_id}"
+        if session_id
+        else API_SESSION_KEY
+    )
     session_locks: dict[str, asyncio.Lock] = request.app["session_locks"]
     session_lock = session_locks.setdefault(session_key, asyncio.Lock())
 
@@ -265,6 +287,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             chat_id=API_CHAT_ID,
                             on_stream=_on_stream,
                             on_stream_end=_on_stream_end,
+                            workspace_id=workspace_id,
                         ),
                         timeout=timeout_s,
                     )
@@ -301,6 +324,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         session_key=session_key,
                         channel="api",
                         chat_id=API_CHAT_ID,
+                        workspace_id=workspace_id,
                     ),
                     timeout=timeout_s,
                 )
@@ -315,6 +339,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             session_key=session_key,
                             channel="api",
                             chat_id=API_CHAT_ID,
+                            workspace_id=workspace_id,
                         ),
                         timeout=timeout_s,
                     )
@@ -387,6 +412,10 @@ def _second_level_service(request: web.Request) -> SecondLevelSkillService:
 
 def _asset_store(request: web.Request) -> AssetStore:
     return request.app["asset_store"]
+
+
+def _workspace_service(request: web.Request) -> TaskWorkspaceService:
+    return request.app["workspace_service"]
 
 
 async def handle_create_run(request: web.Request) -> web.Response:
@@ -489,6 +518,176 @@ async def handle_get_asset(request: web.Request) -> web.Response:
     return web.json_response(record.to_dict())
 
 
+async def handle_create_workspace(request: web.Request) -> web.Response:
+    """POST /api/workspaces."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    title = body.get("title")
+    goal = body.get("goal")
+    user_input = body.get("user_input") or body.get("userInput") or goal
+    if not isinstance(goal, str) or not goal.strip():
+        return _error_json(400, "Field 'goal' must be a non-empty string")
+    if title is not None and not isinstance(title, str):
+        return _error_json(400, "Field 'title' must be a string when provided")
+    if user_input is not None and not isinstance(user_input, str):
+        return _error_json(400, "Field 'user_input' must be a string when provided")
+    status = body.get("status") or "active"
+    if not isinstance(status, str):
+        return _error_json(400, "Field 'status' must be a string when provided")
+    record = _workspace_service(request).create(
+        title=title or goal[:80],
+        goal=goal,
+        user_input=user_input or goal,
+        status=status,
+        session_key=body.get("session_key") if isinstance(body.get("session_key"), str) else None,
+    )
+    return web.json_response(record.to_dict(), status=201)
+
+
+async def handle_list_workspaces(request: web.Request) -> web.Response:
+    """GET /api/workspaces."""
+    return web.json_response(
+        {"data": [record.to_dict() for record in _workspace_service(request).list()]}
+    )
+
+
+async def handle_get_workspace(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}."""
+    workspace_id = request.match_info["workspace_id"]
+    record = _workspace_service(request).get(workspace_id)
+    if record is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_update_workspace(request: web.Request) -> web.Response:
+    """PATCH /api/workspaces/{workspace_id}."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    workspace_id = request.match_info["workspace_id"]
+    try:
+        record = _workspace_service(request).update_fields(
+            workspace_id,
+            title=body.get("title"),
+            goal=body.get("goal"),
+            user_input=body.get("user_input") or body.get("userInput"),
+            status=body.get("status"),
+            session_key=body.get("session_key") or body.get("sessionKey"),
+            metadata=body.get("metadata"),
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_add_workspace_context(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    workspace_id = request.match_info["workspace_id"]
+    kind = body.get("kind")
+    ref_id = body.get("ref_id") or body.get("refId")
+    if kind not in {"asset", "memory", "run"}:
+        return _error_json(400, "Field 'kind' must be one of asset, memory, run")
+    if not isinstance(ref_id, str) or not ref_id.strip():
+        return _error_json(400, "Field 'ref_id' must be a non-empty string")
+    status_value = body.get("status") or "recommended"
+    if status_value not in {"recommended", "confirmed", "rejected"}:
+        return _error_json(400, "Field 'status' must be recommended, confirmed, or rejected")
+    metadata = body.get("metadata")
+    try:
+        record = _workspace_service(request).add_context_ref(
+            workspace_id,
+            kind=kind,
+            ref_id=ref_id,
+            status=status_value,
+            title=body.get("title") if isinstance(body.get("title"), str) else None,
+            description=(
+                body.get("description") if isinstance(body.get("description"), str) else None
+            ),
+            metadata=metadata if isinstance(metadata, dict) else None,
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_set_workspace_context_status(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context/{context_ref_id}/confirm|reject."""
+    workspace_id = request.match_info["workspace_id"]
+    context_ref_id = request.match_info["context_ref_id"]
+    action = request.match_info["action"]
+    if action not in {"confirm", "reject"}:
+        return _error_json(404, "Unknown context action")
+    status_value = "confirmed" if action == "confirm" else "rejected"
+    try:
+        record = _workspace_service(request).set_context_status(
+            workspace_id,
+            context_ref_id,
+            status_value,
+        )
+    except KeyError:
+        return _error_json(404, "Workspace or context reference not found")
+    return web.json_response(record.to_dict())
+
+
+async def handle_add_workspace_todo(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/todos."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    title = body.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return _error_json(400, "Field 'title' must be a non-empty string")
+    metadata = body.get("metadata")
+    try:
+        record = _workspace_service(request).add_todo(
+            request.match_info["workspace_id"],
+            title=title,
+            status=body.get("status") if isinstance(body.get("status"), str) else "pending",
+            source=body.get("source") if isinstance(body.get("source"), str) else None,
+            metadata=metadata if isinstance(metadata, dict) else None,
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {request.match_info['workspace_id']}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_update_workspace_todo(request: web.Request) -> web.Response:
+    """PATCH /api/workspaces/{workspace_id}/todos/{todo_id}."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        record = _workspace_service(request).update_todo(
+            request.match_info["workspace_id"],
+            request.match_info["todo_id"],
+            title=body.get("title"),
+            status=body.get("status"),
+            metadata=body.get("metadata"),
+        )
+    except KeyError:
+        return _error_json(404, "Workspace or todo not found")
+    return web.json_response(record.to_dict())
+
+
+async def handle_get_workspace_runs(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}/runs."""
+    workspace_id = request.match_info["workspace_id"]
+    record = _workspace_service(request).get(workspace_id)
+    if record is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    runs = [
+        run.to_dict()
+        for run in _run_service(request).store.list()
+        if run.workspace_id == workspace_id or run.id in record.run_ids
+    ]
+    return web.json_response({"data": runs})
+
+
 async def handle_run_second_level_skill(request: web.Request) -> web.Response:
     """POST /api/second-level-skills/{skill_id}/run.
 
@@ -532,6 +731,7 @@ def create_app(
     app["trace_store"] = trace_store
     app["asset_store"] = asset_store
     app["run_service"] = RunService(store=run_store, trace_store=trace_store)
+    app["workspace_service"] = TaskWorkspaceService.for_runtime_workspace(workspace)
     app["second_level_skill_service"] = SecondLevelSkillService(
         root=workspace / "skills" / "second_level",
         run_store=run_store,
@@ -546,6 +746,21 @@ def create_app(
     app.router.add_get("/api/runs/{run_id}", handle_get_run)
     app.router.add_get("/api/assets", handle_list_assets)
     app.router.add_get("/api/assets/{asset_id}", handle_get_asset)
+    app.router.add_post("/api/workspaces", handle_create_workspace)
+    app.router.add_get("/api/workspaces", handle_list_workspaces)
+    app.router.add_get("/api/workspaces/{workspace_id}", handle_get_workspace)
+    app.router.add_patch("/api/workspaces/{workspace_id}", handle_update_workspace)
+    app.router.add_post("/api/workspaces/{workspace_id}/context", handle_add_workspace_context)
+    app.router.add_post(
+        "/api/workspaces/{workspace_id}/context/{context_ref_id}/{action}",
+        handle_set_workspace_context_status,
+    )
+    app.router.add_post("/api/workspaces/{workspace_id}/todos", handle_add_workspace_todo)
+    app.router.add_patch(
+        "/api/workspaces/{workspace_id}/todos/{todo_id}",
+        handle_update_workspace_todo,
+    )
+    app.router.add_get("/api/workspaces/{workspace_id}/runs", handle_get_workspace_runs)
     app.router.add_post(
         "/api/second-level-skills/from-run",
         handle_create_second_level_skill_from_run,

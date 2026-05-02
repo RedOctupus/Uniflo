@@ -23,6 +23,9 @@ TraceEventType = Literal[
     "skill_read_planned",
     "workflow_planned",
     "workflow_app_rendered",
+    "workspace_created",
+    "workspace_run_attached",
+    "workspace_context_resolved",
 ]
 
 

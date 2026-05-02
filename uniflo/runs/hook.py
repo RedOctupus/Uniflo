@@ -97,10 +97,19 @@ def _parse_json_object(value: Any) -> dict[str, Any] | None:
 class RunTrackingHook(AgentHook):
     """Create one Run per user request when the agent first executes tools."""
 
-    def __init__(self, *, run_store: RunStore, trace_store: TraceStore) -> None:
+    def __init__(
+        self,
+        *,
+        run_store: RunStore,
+        trace_store: TraceStore,
+        workspace_id: str | None = None,
+        session_key: str | None = None,
+    ) -> None:
         super().__init__(reraise=False)
         self.run_store = run_store
         self.trace_store = trace_store
+        self.workspace_id = workspace_id
+        self.session_key = session_key
         self.run_id: str | None = None
         self._finalized = False
 
@@ -108,10 +117,22 @@ class RunTrackingHook(AgentHook):
         if self.run_id is not None:
             return self.run_id
         input_text = _extract_latest_user_input(context.messages)
-        record = self.run_store.create(input_text)
+        record = self.run_store.create(
+            input_text,
+            workspace_id=self.workspace_id,
+            session_key=self.session_key,
+        )
         self.run_id = record.id
         self.run_store.update(record.id, status="running")
-        self.trace_store.append(record.id, "run_created", {"input": input_text})
+        self.trace_store.append(
+            record.id,
+            "run_created",
+            {
+                "input": input_text,
+                "workspace_id": self.workspace_id,
+                "session_key": self.session_key,
+            },
+        )
         return record.id
 
     async def before_execute_tools(self, context: AgentHookContext) -> None:

@@ -62,6 +62,8 @@ from uniflo.utils.progress_events import (
     on_progress_accepts_tool_events,
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
+from uniflo.workspaces.hook import TaskWorkspaceHook
+from uniflo.workspaces.service import TaskWorkspaceService
 
 if TYPE_CHECKING:
     from uniflo.config.schema import ChannelsConfig, ExecToolConfig, ToolsConfig, WebToolsConfig
@@ -493,6 +495,7 @@ class AgentLoop:
         metadata: dict[str, Any] | None = None,
         session_key: str | None = None,
         pending_queue: asyncio.Queue | None = None,
+        task_workspace_id: str | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -517,6 +520,16 @@ class AgentLoop:
         run_tracking_hook = RunTrackingHook(
             run_store=RunStore(self.workspace / "runs" / "runs.json"),
             trace_store=TraceStore(self.workspace / "trace" / "events.jsonl"),
+            workspace_id=task_workspace_id,
+            session_key=session_key,
+        )
+        workspace_hook = TaskWorkspaceHook(
+            workspace_service=TaskWorkspaceService.for_runtime_workspace(self.workspace),
+            run_store=run_tracking_hook.run_store,
+            trace_store=run_tracking_hook.trace_store,
+            run_id_getter=lambda: run_tracking_hook.run_id,
+            workspace_id=task_workspace_id,
+            session_key=session_key,
         )
         asset_hook = ApplicationAssetHook(
             workspace=self.workspace,
@@ -526,7 +539,9 @@ class AgentLoop:
             ),
             run_id_getter=lambda: run_tracking_hook.run_id,
         )
-        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook, asset_hook] + self._extra_hooks)
+        hook: AgentHook = CompositeHook(
+            [loop_hook, run_tracking_hook, workspace_hook, asset_hook] + self._extra_hooks
+        )
 
         async def _checkpoint(payload: dict[str, Any]) -> None:
             if session is None:
@@ -841,11 +856,13 @@ class AgentLoop:
         on_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         pending_queue: asyncio.Queue | None = None,
+        task_workspace_id: str | None = None,
     ) -> OutboundMessage | None:
         """Process a single inbound message and return the response."""
         self._refresh_provider_snapshot()
         # System messages: parse origin from chat_id ("channel:chat_id")
         if msg.channel == "system":
+            task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
             channel, chat_id = (
                 msg.chat_id.split(":", 1) if ":" in msg.chat_id else ("cli", msg.chat_id)
             )
@@ -887,6 +904,7 @@ class AgentLoop:
                 chat_id=chat_id,
                 session_summary=pending,
                 current_role=current_role,
+                task_workspace_id=task_workspace_id,
             )
             final_content, _, all_msgs, stop_reason, _ = await self._run_agent_loop(
                 messages, session=session, channel=channel, chat_id=chat_id,
@@ -894,6 +912,7 @@ class AgentLoop:
                 metadata=msg.metadata,
                 session_key=key,
                 pending_queue=pending_queue,
+                task_workspace_id=task_workspace_id,
             )
             self._save_turn(session, all_msgs, 1 + len(history))
             self._clear_runtime_checkpoint(session)
@@ -922,6 +941,7 @@ class AgentLoop:
         logger.info("Processing message from {}:{}: {}", msg.channel, msg.sender_id, preview)
 
         key = session_key or msg.session_key
+        task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
         session = self.sessions.get_or_create(key)
         if self._restore_runtime_checkpoint(session):
             self.sessions.save(session)
@@ -954,7 +974,10 @@ class AgentLoop:
         pending_ask_id = pending_ask_user_id(history)
         if pending_ask_id:
             initial_messages = ask_user_tool_result_messages(
-                self.context.build_system_prompt(channel=msg.channel),
+                self.context.build_system_prompt(
+                    channel=msg.channel,
+                    task_workspace_id=task_workspace_id,
+                ),
                 history,
                 pending_ask_id,
                 msg.content,
@@ -967,6 +990,7 @@ class AgentLoop:
                 media=msg.media if msg.media else None,
                 channel=msg.channel,
                 chat_id=msg.chat_id,
+                task_workspace_id=task_workspace_id,
             )
 
         async def _bus_progress(
@@ -1029,6 +1053,7 @@ class AgentLoop:
             metadata=msg.metadata,
             session_key=key,
             pending_queue=pending_queue,
+            task_workspace_id=task_workspace_id,
         )
 
         if final_content is None or not final_content.strip():
@@ -1291,12 +1316,14 @@ class AgentLoop:
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
+        workspace_id: str | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
         msg = InboundMessage(
             channel=channel, sender_id="user", chat_id=chat_id,
             content=content, media=media or [],
+            metadata={"_workspace_id": workspace_id} if workspace_id else {},
         )
         return await self._process_message(
             msg,
@@ -1304,4 +1331,5 @@ class AgentLoop:
             on_progress=on_progress,
             on_stream=on_stream,
             on_stream_end=on_stream_end,
+            task_workspace_id=workspace_id,
         )
