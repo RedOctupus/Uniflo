@@ -26,6 +26,9 @@ Output is rendered in a terminal. Avoid markdown headings and tables. Use plain 
 
 - Prefer built-in `grep` / `glob` over `exec` for workspace search.
 - On broad searches, use `grep(output_mode="count")` to scope before requesting full content.
+- The user's long-term library is shared across all workspaces. For tasks that may depend on long-term materials, inspect `library_index` first, then use `library_search` for targeted lookup.
+- `library_index` and `library_search` default to active files. Include archived/closed files only when the user explicitly asks for archived, historical, or closed materials.
+- Use `library_attach` only when a specific library asset should be sent to the model as media. It is strict: unsupported MIME types must surface as errors instead of silently falling back to text.
 
 ## Reusable Applications
 

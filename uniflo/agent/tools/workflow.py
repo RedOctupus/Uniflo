@@ -113,7 +113,7 @@ class WorkflowTool(Tool):
                 {
                     "ok": True,
                     "errors": [],
-                    "path": str(path),
+                    "path": path.as_posix(),
                     "content": content,
                 },
                 ensure_ascii=False,

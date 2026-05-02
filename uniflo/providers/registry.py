@@ -63,6 +63,10 @@ class ProviderSpec:
     # Provider supports cache_control on content blocks (e.g. Anthropic prompt caching)
     supports_prompt_caching: bool = False
 
+    # MIME patterns this provider can receive as model media via Uniflo content blocks.
+    # The asset library uses these declarations before attaching files as media.
+    supported_media_mimes: tuple[str, ...] = ()
+
     # How to inject the thinking on/off toggle into extra_body.
     # ""              — no extra_body needed (default)
     # "thinking_type" — {"thinking": {"type": "enabled"/"disabled"}}
@@ -119,6 +123,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         detect_by_base_keyword="openrouter",
         default_api_base="https://openrouter.ai/api/v1",
         supports_prompt_caching=True,
+        supported_media_mimes=("image/*",),
     ),
     # AiHubMix: global gateway, OpenAI-compatible interface.
     # strip_model_prefix=True: doesn't understand "anthropic/claude-3",
@@ -209,6 +214,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         display_name="Anthropic",
         backend="anthropic",
         supports_prompt_caching=True,
+        supported_media_mimes=("image/*",),
     ),
     # OpenAI: SDK default base URL (no override needed)
     ProviderSpec(
@@ -218,6 +224,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         display_name="OpenAI",
         backend="openai_compat",
         supports_max_completion_tokens=True,
+        supported_media_mimes=("image/*",),
     ),
     # OpenAI Codex: OAuth-based, dedicated provider
     ProviderSpec(
@@ -241,6 +248,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         strip_model_prefix=True,
         is_oauth=True,
         supports_max_completion_tokens=True,
+        supported_media_mimes=("image/*",),
     ),
     # DeepSeek: OpenAI-compatible at api.deepseek.com
     ProviderSpec(
@@ -250,6 +258,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         display_name="DeepSeek",
         backend="openai_compat",
         default_api_base="https://api.deepseek.com",
+        supported_media_mimes=("image/*",),
         thinking_style="thinking_type",
     ),
     # Gemini: Google's OpenAI-compatible endpoint
@@ -260,6 +269,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         display_name="Gemini",
         backend="openai_compat",
         default_api_base="https://generativelanguage.googleapis.com/v1beta/openai/",
+        supported_media_mimes=("image/*",),
     ),
     # Zhipu (智谱): OpenAI-compatible at open.bigmodel.cn
     ProviderSpec(

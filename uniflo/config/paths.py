@@ -24,6 +24,16 @@ def get_media_dir(channel: str | None = None) -> Path:
     return ensure_dir(base / channel) if channel else base
 
 
+def get_user_assets_dir() -> Path:
+    """Return the user-level shared assets directory."""
+    return ensure_dir(Path.home() / ".uniflo" / "assets")
+
+
+def get_assets_library_dir() -> Path:
+    """Return the user-level long-term asset library directory."""
+    return ensure_dir(get_user_assets_dir() / "library")
+
+
 def get_cron_dir() -> Path:
     """Return the cron storage directory."""
     return get_runtime_subdir("cron")

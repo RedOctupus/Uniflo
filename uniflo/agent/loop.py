@@ -40,8 +40,9 @@ from uniflo.agent.tools.spawn import SpawnTool
 from uniflo.agent.tools.web import WebFetchTool, WebSearchTool
 from uniflo.agent.tools.workflow import WorkflowTool
 from uniflo.assets.hook import ApplicationAssetHook
-from uniflo.assets.service import AssetService
+from uniflo.assets.service import AssetLibraryService, AssetService
 from uniflo.assets.store import AssetStore
+from uniflo.assets.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.bus.events import InboundMessage, OutboundMessage
 from uniflo.bus.queue import MessageBus
 from uniflo.command import CommandContext, CommandRouter, register_builtin_commands
@@ -103,6 +104,14 @@ class _LoopHook(AgentHook):
         return self._on_stream is not None
 
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
+        # OpenAI-compatible HTTP API streams must mirror visible model output;
+        # strip_think() can remove whole prefixes while a `<think>` block is
+        # still unclosed, which makes the SSE body look empty to web clients.
+        if self._channel == "api":
+            if delta and self._on_stream:
+                await self._on_stream(delta)
+            return
+
         from uniflo.utils.helpers import strip_think
 
         prev_clean = strip_think(self._stream_buf)
@@ -305,6 +314,7 @@ class AgentLoop:
             provider=provider,
             model=self.model,
         )
+        self.asset_library = AssetLibraryService()
         self._register_default_tools()
         if _tc.my.enable:
             self.tools.register(MyTool(loop=self, modify_allowed=_tc.my.allow_set))
@@ -345,27 +355,54 @@ class AgentLoop:
 
     def _register_default_tools(self) -> None:
         """Register the default set of tools."""
-        allowed_dir = (
-            self.workspace if (self.restrict_to_workspace or self.exec_config.sandbox) else None
-        )
-        extra_read = [BUILTIN_SKILLS_DIR] if allowed_dir else None
+        # The user-level library lives outside the workspace and is exposed only
+        # through read-only tools. Enabling it requires a workspace write boundary
+        # even when the legacy config did not opt into restrict_to_workspace.
+        enforce_workspace_boundary = True
+        allowed_dir = self.workspace if (
+            self.restrict_to_workspace or self.exec_config.sandbox or enforce_workspace_boundary
+        ) else None
+        extra_read = None
+        if allowed_dir:
+            extra_read = [BUILTIN_SKILLS_DIR, self.asset_library.root]
         self.tools.register(AskUserTool())
         self.tools.register(
             ReadFileTool(
                 workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read
             )
         )
-        for cls in (WriteFileTool, EditFileTool, ListDirTool):
+        for cls in (WriteFileTool, EditFileTool):
             self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(
+            ListDirTool(
+                workspace=self.workspace,
+                allowed_dir=allowed_dir,
+                extra_allowed_dirs=extra_read,
+            )
+        )
         for cls in (GlobTool, GrepTool):
-            self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+            self.tools.register(
+                cls(
+                    workspace=self.workspace,
+                    allowed_dir=allowed_dir,
+                    extra_allowed_dirs=extra_read,
+                )
+            )
         self.tools.register(NotebookEditTool(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(LibraryIndexTool(service=self.asset_library))
+        self.tools.register(LibrarySearchTool(service=self.asset_library))
+        self.tools.register(
+            LibraryAttachTool(
+                service=self.asset_library,
+                provider_getter=lambda: self.provider,
+            )
+        )
         if self.exec_config.enable:
             self.tools.register(
                 ExecTool(
                     working_dir=str(self.workspace),
                     timeout=self.exec_config.timeout,
-                    restrict_to_workspace=self.restrict_to_workspace,
+                    restrict_to_workspace=self.restrict_to_workspace or enforce_workspace_boundary,
                     sandbox=self.exec_config.sandbox,
                     path_append=self.exec_config.path_append,
                     allowed_env_keys=self.exec_config.allowed_env_keys,

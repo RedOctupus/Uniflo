@@ -1,0 +1,242 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+type ThemeMode = "light" | "dark" | "system";
+
+export type MemoryKey =
+  | "behavior"
+  | "fileLinks"
+  | "sortPreference"
+  | "searchHabits"
+  | "editPreference";
+
+type OrganizeRuleKey = "byTopic" | "byTime" | "autoTag";
+
+const LS = {
+  theme: "uniflo.theme",
+  memory: "uniflo.memorySwitches",
+  organize: "uniflo.organizeRules",
+  proactive: "uniflo.proactiveSuggestions",
+  voice: "uniflo.voiceInput",
+  desktopAlerts: "uniflo.desktopAlerts",
+  sidebarCollapsed: "uniflo.sidebarCollapsed",
+  recentSearches: "uniflo.recentSearches",
+  apiConnected: "uniflo.apiConnected",
+};
+
+function loadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+type AppStateValue = {
+  theme: ThemeMode;
+  setTheme: (t: ThemeMode) => void;
+  resolvedDark: boolean;
+  memorySwitches: Record<MemoryKey, boolean>;
+  setMemorySwitch: (k: MemoryKey, v: boolean) => void;
+  organizeRules: Record<OrganizeRuleKey, boolean>;
+  setOrganizeRule: (k: OrganizeRuleKey, v: boolean) => void;
+  proactiveSuggestions: boolean;
+  setProactiveSuggestions: (v: boolean) => void;
+  voiceInput: boolean;
+  setVoiceInput: (v: boolean) => void;
+  desktopAlerts: boolean;
+  setDesktopAlerts: (v: boolean) => void;
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: (v: boolean) => void;
+  recentSearches: string[];
+  addRecentSearch: (q: string) => void;
+  apiConnected: boolean | null;
+  setApiConnected: (v: boolean | null) => void;
+};
+
+const Ctx = createContext<AppStateValue | null>(null);
+
+const defaultMemory: Record<MemoryKey, boolean> = {
+  behavior: true,
+  fileLinks: true,
+  sortPreference: true,
+  searchHabits: true,
+  editPreference: true,
+};
+
+const defaultOrganize: Record<OrganizeRuleKey, boolean> = {
+  byTopic: true,
+  byTime: true,
+  autoTag: true,
+};
+
+export function AppStateProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setThemeState] = useState<ThemeMode>(() => {
+    const raw = localStorage.getItem(LS.theme);
+    return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
+  });
+  const [memorySwitches, setMemorySwitches] = useState(() =>
+    loadJson(LS.memory, defaultMemory),
+  );
+  const [organizeRules, setOrganizeRulesState] = useState(() =>
+    loadJson(LS.organize, defaultOrganize),
+  );
+  const [proactiveSuggestions, setProactiveSuggestionsState] = useState(
+    () => localStorage.getItem(LS.proactive) !== "false",
+  );
+  const [voiceInput, setVoiceInputState] = useState(
+    () => localStorage.getItem(LS.voice) !== "false",
+  );
+  const [desktopAlerts, setDesktopAlertsState] = useState(
+    () => localStorage.getItem(LS.desktopAlerts) !== "false",
+  );
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState(
+    () => localStorage.getItem(LS.sidebarCollapsed) === "true",
+  );
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    loadJson(LS.recentSearches, ["Canton Tower", "Meeting notes", "Contract", "Budget"]),
+  );
+  const [apiConnected, setApiConnectedState] = useState<boolean | null>(() => {
+    const v = localStorage.getItem(LS.apiConnected);
+    if (v === "1") return true;
+    if (v === "0") return false;
+    return null;
+  });
+
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const fn = () => setSystemDark(mq.matches);
+    mq.addEventListener("change", fn);
+    return () => mq.removeEventListener("change", fn);
+  }, []);
+
+  const resolvedDark =
+    theme === "dark" || (theme === "system" && systemDark);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", resolvedDark);
+  }, [resolvedDark]);
+
+  const setTheme = useCallback((t: ThemeMode) => {
+    setThemeState(t);
+    localStorage.setItem(LS.theme, t);
+  }, []);
+
+  const setMemorySwitch = useCallback((k: MemoryKey, v: boolean) => {
+    setMemorySwitches((prev) => {
+      const next = { ...prev, [k]: v };
+      localStorage.setItem(LS.memory, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const setOrganizeRule = useCallback((k: OrganizeRuleKey, v: boolean) => {
+    setOrganizeRulesState((prev) => {
+      const next = { ...prev, [k]: v };
+      localStorage.setItem(LS.organize, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const setProactiveSuggestions = useCallback((v: boolean) => {
+    setProactiveSuggestionsState(v);
+    localStorage.setItem(LS.proactive, v ? "true" : "false");
+  }, []);
+
+  const setVoiceInput = useCallback((v: boolean) => {
+    setVoiceInputState(v);
+    localStorage.setItem(LS.voice, v ? "true" : "false");
+  }, []);
+
+  const setDesktopAlerts = useCallback((v: boolean) => {
+    setDesktopAlertsState(v);
+    localStorage.setItem(LS.desktopAlerts, v ? "true" : "false");
+  }, []);
+
+  const setSidebarCollapsed = useCallback((v: boolean) => {
+    setSidebarCollapsedState(v);
+    localStorage.setItem(LS.sidebarCollapsed, v ? "true" : "false");
+  }, []);
+
+  const addRecentSearch = useCallback((q: string) => {
+    const t = q.trim();
+    if (!t) return;
+    setRecentSearches((prev) => {
+      const next = [t, ...prev.filter((x) => x !== t)].slice(0, 12);
+      localStorage.setItem(LS.recentSearches, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const setApiConnected = useCallback((v: boolean | null) => {
+    setApiConnectedState(v);
+    if (v === true) localStorage.setItem(LS.apiConnected, "1");
+    else if (v === false) localStorage.setItem(LS.apiConnected, "0");
+    else localStorage.removeItem(LS.apiConnected);
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      theme,
+      setTheme,
+      resolvedDark,
+      memorySwitches,
+      setMemorySwitch,
+      organizeRules,
+      setOrganizeRule,
+      proactiveSuggestions,
+      setProactiveSuggestions,
+      voiceInput,
+      setVoiceInput,
+      desktopAlerts,
+      setDesktopAlerts,
+      sidebarCollapsed,
+      setSidebarCollapsed,
+      recentSearches,
+      addRecentSearch,
+      apiConnected,
+      setApiConnected,
+    }),
+    [
+      theme,
+      setTheme,
+      resolvedDark,
+      memorySwitches,
+      setMemorySwitch,
+      organizeRules,
+      setOrganizeRule,
+      proactiveSuggestions,
+      setProactiveSuggestions,
+      voiceInput,
+      setVoiceInput,
+      desktopAlerts,
+      setDesktopAlerts,
+      sidebarCollapsed,
+      setSidebarCollapsed,
+      recentSearches,
+      addRecentSearch,
+      apiConnected,
+      setApiConnected,
+    ],
+  );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useAppState() {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useAppState outside provider");
+  return v;
+}

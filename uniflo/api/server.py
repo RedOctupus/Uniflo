@@ -16,6 +16,8 @@ from typing import Any
 from aiohttp import web
 from loguru import logger
 
+from uniflo.assets.api import register_asset_routes
+from uniflo.assets.service import AssetLibraryService
 from uniflo.assets.store import AssetStore
 from uniflo.config.paths import get_media_dir
 from uniflo.runs.second_level_skills import SecondLevelSkillService
@@ -239,12 +241,15 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         resp.content_type = "text/event-stream"
         resp.headers["Cache-Control"] = "no-cache"
         resp.headers["Connection"] = "keep-alive"
-        resp.enable_compression()
+        # Do not gzip SSE: small chunks stay buffered and clients see an empty
+        # stream until disconnect, which breaks fetch()-based parsers.
         await resp.prepare(request)
 
         chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         queue: asyncio.Queue[str | None] = asyncio.Queue()
         stream_failed = False
+        stream_had_body = False
+        outbound_holder: dict[str, Any] = {"msg": None}
 
         async def _on_stream(token: str) -> None:
             await queue.put(token)
@@ -256,7 +261,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             nonlocal stream_failed
             try:
                 async with session_lock:
-                    await asyncio.wait_for(
+                    outbound_holder["msg"] = await asyncio.wait_for(
                         agent_loop.process_direct(
                             content=text,
                             media=media_paths if media_paths else None,
@@ -279,9 +284,21 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 token = await queue.get()
                 if token is None:
                     break
+                if isinstance(token, str) and token.strip():
+                    stream_had_body = True
                 await resp.write(_sse_chunk(token, model_name, chunk_id))
         finally:
-            task.cancel()
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        if not stream_failed and not stream_had_body:
+            tail = _response_text(outbound_holder.get("msg")).strip()
+            if tail:
+                await resp.write(_sse_chunk(tail, model_name, chunk_id))
 
         if not stream_failed:
             await resp.write(_sse_chunk("", model_name, chunk_id, finish_reason="stop"))
@@ -356,6 +373,38 @@ async def handle_models(request: web.Request) -> web.Response:
 async def handle_health(request: web.Request) -> web.Response:
     """GET /health"""
     return web.json_response({"status": "ok"})
+
+
+async def handle_chat_completions_get(request: web.Request) -> web.Response:
+    """GET /v1/chat/completions — browsers default to GET; return JSON instead of a bare 405 page."""
+    return web.json_response(
+        {
+            "error": {
+                "message": (
+                    "HTTP GET is not supported on /v1/chat/completions. "
+                    "Use HTTP POST with Content-Type: application/json (OpenAI chat completions format: "
+                    "model, messages, optional stream/session_id)."
+                ),
+                "type": "invalid_request_error",
+                "code": 405,
+            }
+        },
+        status=405,
+        headers={"Allow": "POST, OPTIONS"},
+    )
+
+
+async def handle_chat_completions_options(request: web.Request) -> web.Response:
+    """OPTIONS /v1/chat/completions — CORS preflight when the browser calls the API origin directly."""
+    return web.Response(
+        status=204,
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+            "Access-Control-Max-Age": "86400",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -520,7 +569,7 @@ def create_app(
         model_name: Model name reported in responses.
         request_timeout: Per-request timeout in seconds.
     """
-    app = web.Application(client_max_size=20 * 1024 * 1024)  # 20MB for base64 images
+    app = web.Application(client_max_size=25 * 1024 * 1024)  # 20MB files plus multipart overhead
     app["agent_loop"] = agent_loop
     app["model_name"] = model_name
     app["request_timeout"] = request_timeout
@@ -536,7 +585,10 @@ def create_app(
         root=workspace / "skills" / "second_level",
         run_store=run_store,
     )
+    app["asset_library_service"] = AssetLibraryService()
 
+    app.router.add_get("/v1/chat/completions", handle_chat_completions_get)
+    app.router.add_options("/v1/chat/completions", handle_chat_completions_options)
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_get("/v1/models", handle_models)
     app.router.add_get("/health", handle_health)
@@ -559,4 +611,5 @@ def create_app(
         "/api/second-level-skills/{skill_id}",
         handle_get_second_level_skill,
     )
+    register_asset_routes(app)
     return app

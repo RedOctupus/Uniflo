@@ -1186,6 +1186,7 @@ class OpenAICompatProvider(LLMProvider):
             stream = await self._client.chat.completions.create(**kwargs)
             chunks: list[Any] = []
             stream_iter = stream.__aiter__()
+            streamed_content = False
             while True:
                 try:
                     chunk = await asyncio.wait_for(
@@ -1198,10 +1199,14 @@ class OpenAICompatProvider(LLMProvider):
                 if on_content_delta and chunk.choices:
                     text = getattr(chunk.choices[0].delta, "content", None)
                     if text:
+                        streamed_content = True
                         await on_content_delta(text)
-            return self._parse_chunks(chunks)
+            result = self._parse_chunks(chunks)
+            if on_content_delta and not streamed_content and result.content:
+                await on_content_delta(result.content)
+            return result
         except asyncio.TimeoutError:
-            return LLMResponse(
+            err = LLMResponse(
                 content=(
                     f"Error calling LLM: stream stalled for more than "
                     f"{idle_timeout_s} seconds"
@@ -1209,8 +1214,14 @@ class OpenAICompatProvider(LLMProvider):
                 finish_reason="error",
                 error_kind="timeout",
             )
+            if on_content_delta and err.content:
+                await on_content_delta(err.content)
+            return err
         except Exception as e:
-            return self._handle_error(e, spec=self._spec, api_base=self.api_base)
+            err = self._handle_error(e, spec=self._spec, api_base=self.api_base)
+            if on_content_delta and err.content:
+                await on_content_delta(err.content)
+            return err
 
     def get_default_model(self) -> str:
         return self.default_model

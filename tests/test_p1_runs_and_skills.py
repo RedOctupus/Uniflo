@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 import sys
 import warnings
@@ -302,7 +303,7 @@ def test_skill_creator_init_script_creates_workspace_user_skill(tmp_path: Path):
     content = skill_file.read_text(encoding="utf-8")
     assert "name: customer-call-qa" in content
     assert "<workspace>" not in str(skill_file)
-    assert "skills/user/customer-call-qa/SKILL.md" in str(skill_file)
+    assert "skills/user/customer-call-qa/SKILL.md" in skill_file.as_posix()
 
 
 def test_exec_tool_unix_env_preserves_parent_path(monkeypatch: pytest.MonkeyPatch):
@@ -321,6 +322,8 @@ def test_exec_tool_path_append_supplements_parent_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    if sys.platform == "win32" and shutil.which("bash") is None:
+        pytest.skip("Unix-style PATH append execution requires bash on Windows")
     monkeypatch.setattr("uniflo.agent.tools.shell._IS_WINDOWS", False)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     tool_bin = tmp_path / "bin"
