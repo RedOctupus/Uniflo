@@ -89,3 +89,22 @@ class TraceStore:
                 if event.run_id == run_id:
                     events.append(event)
         return events
+
+    def list_for_run_ids(self, run_ids: list[str] | set[str]) -> list[TraceEvent]:
+        wanted = {run_id for run_id in run_ids if run_id}
+        if not wanted or not self.path.exists():
+            return []
+        events: list[TraceEvent] = []
+        with self.path.open(encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    raw = json.loads(line)
+                    event = TraceEvent.from_dict(raw)
+                except (KeyError, TypeError, json.JSONDecodeError):
+                    continue
+                if event.run_id in wanted:
+                    events.append(event)
+        return events

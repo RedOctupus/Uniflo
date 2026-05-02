@@ -542,6 +542,8 @@ async def handle_create_workspace(request: web.Request) -> web.Response:
         status=status,
         session_key=body.get("session_key") if isinstance(body.get("session_key"), str) else None,
     )
+    _workspace_service(request).bootstrap_workspace(record.id, user_input or goal)
+    record = _workspace_service(request).get(record.id) or record
     return web.json_response(record.to_dict(), status=201)
 
 
@@ -612,6 +614,50 @@ async def handle_add_workspace_context(request: web.Request) -> web.Response:
         )
     except KeyError:
         return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response(record.to_dict())
+
+
+def _context_id_list(body: dict[str, Any]) -> list[str] | None:
+    raw = body.get("context_ref_ids") or body.get("contextRefIds")
+    if not isinstance(raw, list):
+        return None
+    values = [str(item).strip() for item in raw if str(item).strip()]
+    return values or None
+
+
+async def handle_list_recommended_workspace_context(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}/context/recommended."""
+    workspace_id = request.match_info["workspace_id"]
+    try:
+        refs = _workspace_service(request).list_context_refs(
+            workspace_id,
+            status="recommended",
+            enrich=True,
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response({"data": refs})
+
+
+async def handle_batch_workspace_context_status(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context/confirm|reject."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    context_ref_ids = _context_id_list(body)
+    if not context_ref_ids:
+        return _error_json(400, "Field 'context_ref_ids' must be a non-empty array")
+    action = request.match_info["action"]
+    if action not in {"confirm", "reject"}:
+        return _error_json(404, "Unknown context action")
+    try:
+        record = _workspace_service(request).batch_set_context_status(
+            request.match_info["workspace_id"],
+            context_ref_ids,
+            status="confirmed" if action == "confirm" else "rejected",
+        )
+    except KeyError:
+        return _error_json(404, "Workspace or context reference not found")
     return web.json_response(record.to_dict())
 
 
@@ -688,6 +734,16 @@ async def handle_get_workspace_runs(request: web.Request) -> web.Response:
     return web.json_response({"data": runs})
 
 
+async def handle_get_workspace_ledger(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}/ledger."""
+    workspace_id = request.match_info["workspace_id"]
+    try:
+        payload = _workspace_service(request).build_execution_ledger(workspace_id)
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response(payload)
+
+
 async def handle_run_second_level_skill(request: web.Request) -> web.Response:
     """POST /api/second-level-skills/{skill_id}/run.
 
@@ -751,6 +807,14 @@ def create_app(
     app.router.add_get("/api/workspaces/{workspace_id}", handle_get_workspace)
     app.router.add_patch("/api/workspaces/{workspace_id}", handle_update_workspace)
     app.router.add_post("/api/workspaces/{workspace_id}/context", handle_add_workspace_context)
+    app.router.add_get(
+        "/api/workspaces/{workspace_id}/context/recommended",
+        handle_list_recommended_workspace_context,
+    )
+    app.router.add_post(
+        "/api/workspaces/{workspace_id}/context/{action}",
+        handle_batch_workspace_context_status,
+    )
     app.router.add_post(
         "/api/workspaces/{workspace_id}/context/{context_ref_id}/{action}",
         handle_set_workspace_context_status,
@@ -761,6 +825,7 @@ def create_app(
         handle_update_workspace_todo,
     )
     app.router.add_get("/api/workspaces/{workspace_id}/runs", handle_get_workspace_runs)
+    app.router.add_get("/api/workspaces/{workspace_id}/ledger", handle_get_workspace_ledger)
     app.router.add_post(
         "/api/second-level-skills/from-run",
         handle_create_second_level_skill_from_run,

@@ -47,6 +47,7 @@ class TaskWorkspaceHook(AgentHook):
         self.session_key = session_key
         self._attached = False
         self._result_recorded = False
+        self._context_snapshot_recorded = False
 
     async def before_execute_tools(self, context: AgentHookContext) -> None:
         try:
@@ -68,6 +69,13 @@ class TaskWorkspaceHook(AgentHook):
                 return
             self.workspace_service.add_run(workspace_id, run_id)
             self.run_store.set_workspace(run_id, workspace_id=workspace_id, session_key=self.session_key)
+            if not self._context_snapshot_recorded:
+                self.trace_store.append(
+                    run_id,
+                    "workspace_context_resolved",
+                    {"workspace_id": workspace_id, "context_refs": self.workspace_service.build_context_snapshot(workspace_id)},
+                )
+                self._context_snapshot_recorded = True
             self.trace_store.append(
                 run_id,
                 "workspace_run_attached",
@@ -85,12 +93,11 @@ class TaskWorkspaceHook(AgentHook):
             if context.final_content and not self._result_recorded:
                 run_id = self._run_id_getter()
                 if run_id is not None:
-                    self.workspace_service.add_result_ref(
+                    self.workspace_service.record_result(
                         self.workspace_id,
-                        kind="run",
-                        ref_id=run_id,
-                        title="Run result",
-                        description=context.final_content[:500],
+                        run_id=run_id,
+                        content=context.final_content,
+                        user_input=self._latest_user_input(context.messages),
                     )
                     self._result_recorded = True
         except Exception:

@@ -942,6 +942,14 @@ class AgentLoop:
 
         key = session_key or msg.session_key
         task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
+        if task_workspace_id is None:
+            auto_workspace = self.context.task_workspaces.ensure_for_task(
+                user_input=msg.content,
+                session_key=key,
+                media_count=len(msg.media or []),
+            )
+            if auto_workspace is not None:
+                task_workspace_id = auto_workspace.id
         session = self.sessions.get_or_create(key)
         if self._restore_runtime_checkpoint(session):
             self.sessions.save(session)
