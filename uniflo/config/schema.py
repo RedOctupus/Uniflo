@@ -196,6 +196,7 @@ class ExecToolConfig(Base):
     """Shell exec tool configuration."""
 
     enable: bool = True
+    allow_exec_for_file_ops: bool = True  # When False, block common rm/mv/del-style shell file ops (use file_manage).
     timeout: int = 60
     path_append: str = ""
     sandbox: str = ""  # sandbox backend: "" (none) or "bwrap"

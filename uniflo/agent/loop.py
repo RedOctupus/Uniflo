@@ -28,6 +28,8 @@ from uniflo.agent.tools.ask import (
     pending_ask_user_id,
 )
 from uniflo.agent.tools.cron import CronTool
+from uniflo.agent.tools.chinese_document import WriteChineseDocumentTool
+from uniflo.agent.tools.file_manage import FileManageTool
 from uniflo.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from uniflo.agent.tools.message import MessageTool
 from uniflo.agent.tools.notebook import NotebookEditTool
@@ -99,6 +101,14 @@ class _LoopHook(AgentHook):
         return self._on_stream is not None
 
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
+        # OpenAI-compatible HTTP API streams must mirror visible model output;
+        # strip_think() can remove whole prefixes while a `<think>` block is
+        # still unclosed, which makes the SSE body look empty to web clients.
+        if self._channel == "api":
+            if delta and self._on_stream:
+                await self._on_stream(delta)
+            return
+
         from uniflo.utils.helpers import strip_think
 
         prev_clean = strip_think(self._stream_buf)
@@ -353,6 +363,8 @@ class AgentLoop:
         )
         for cls in (WriteFileTool, EditFileTool, ListDirTool):
             self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(WriteChineseDocumentTool(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(FileManageTool(workspace=self.workspace, allowed_dir=allowed_dir))
         for cls in (GlobTool, GrepTool):
             self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
         self.tools.register(NotebookEditTool(workspace=self.workspace, allowed_dir=allowed_dir))
@@ -365,6 +377,7 @@ class AgentLoop:
                     sandbox=self.exec_config.sandbox,
                     path_append=self.exec_config.path_append,
                     allowed_env_keys=self.exec_config.allowed_env_keys,
+                    allow_exec_for_file_ops=self.exec_config.allow_exec_for_file_ops,
                 )
             )
         if self.web_config.enable:
