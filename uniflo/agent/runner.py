@@ -77,6 +77,7 @@ class AgentRunSpec:
     checkpoint_callback: Any | None = None
     injection_callback: Any | None = None
     llm_timeout_s: float | None = None
+    disabled_tool_names: frozenset[str] | None = None
 
 
 @dataclass(slots=True)
@@ -98,6 +99,13 @@ class AgentRunner:
 
     def __init__(self, provider: LLMProvider):
         self.provider = provider
+
+    @staticmethod
+    def _tool_definitions_for_spec(spec: AgentRunSpec) -> list[dict[str, Any]]:
+        excl = spec.disabled_tool_names
+        if excl:
+            return spec.tools.get_definitions_excluding(excl)
+        return spec.tools.get_definitions()
 
     @staticmethod
     def _merge_message_content(left: Any, right: Any) -> str | list[dict[str, Any]]:
@@ -617,15 +625,19 @@ class AgentRunner:
         kwargs = self._build_request_kwargs(
             spec,
             messages,
-            tools=spec.tools.get_definitions(),
+            tools=self._tool_definitions_for_spec(spec),
         )
         if hook.wants_streaming():
             async def _stream(delta: str) -> None:
                 await hook.on_stream(context, delta)
 
+            async def _stream_reasoning(delta: str) -> None:
+                await hook.on_reasoning_stream(context, delta)
+
             coro = self.provider.chat_stream_with_retry(
                 **kwargs,
                 on_content_delta=_stream,
+                on_reasoning_delta=_stream_reasoning,
             )
         else:
             coro = self.provider.chat_with_retry(**kwargs)
@@ -718,6 +730,17 @@ class AgentRunner:
         external_lookup_counts: dict[str, int],
     ) -> tuple[Any, dict[str, str], BaseException | None]:
         hint = "\n\n[Analyze the error above and try a different approach.]"
+        if spec.disabled_tool_names and tool_call.name in spec.disabled_tool_names:
+            msg = (
+                f"Error: Tool '{tool_call.name}' is disabled for this request "
+                "(user turned off web or workspace search in the UI)."
+            )
+            event = {
+                "name": tool_call.name,
+                "status": "error",
+                "detail": "disabled by request",
+            }
+            return msg + hint, event, None
         lookup_error = repeated_external_lookup_error(
             tool_call.name,
             tool_call.arguments,
@@ -983,7 +1006,7 @@ class AgentRunner:
             self.provider,
             spec.model,
             messages,
-            spec.tools.get_definitions(),
+            self._tool_definitions_for_spec(spec),
         )
         if estimate <= budget:
             return messages

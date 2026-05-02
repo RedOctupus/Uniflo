@@ -161,7 +161,7 @@ class ApiConfig(Base):
 
     host: str = "127.0.0.1"  # Safer default: local-only bind.
     port: int = 8900
-    timeout: float = 120.0  # Per-request timeout in seconds.
+    timeout: float = 480.0  # Per-request timeout in seconds (default 8 min).
 
 
 class GatewayConfig(Base):

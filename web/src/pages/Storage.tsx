@@ -419,7 +419,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
     setOrganizeBusy(true);
     setLastReply(null);
     try {
-      const text = await chatCompletionNonStream(model, prompt, sessionId);
+      const { content: text } = await chatCompletionNonStream(model, prompt, sessionId);
       setLastReply(text?.trim() ? text : "（空回复）");
       toast("已获取整理建议", "ok");
     } catch (e) {

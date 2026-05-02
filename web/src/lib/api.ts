@@ -1,6 +1,6 @@
 /** 与 `uniflo serve` 默认端口一致。
- * 开发：`npm run dev` 时请求同源 `/api`，由 Vite 代理到 `VITE_API_PROXY_TARGET`。
- * 生产/直连：构建时设置 `VITE_API_BASE_URL=http://主机:8900`，浏览器将请求该后端（需后端 CORS）。
+ * 开发：`npm run dev` 时由 Vite 代理到 `VITE_API_PROXY_TARGET`（默认直连 :8900）。
+ * 生产/直连：设置 `VITE_API_BASE_URL` 指向后端（需 CORS）。
  */
 function normalizeApiBase(): string {
   const raw = import.meta.env.VITE_API_BASE_URL;
@@ -12,7 +12,16 @@ function normalizeApiBase(): string {
 
 const API_PREFIX = normalizeApiBase();
 
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string; html?: string };
+
+/** Assistant reply from non-stream chat (Markdown + optional server-rendered HTML). */
+export type ChatAssistantPayload = { content: string; html?: string };
+
+/** 与后端 `enable_web_search` / `enable_workspace_search` 对应；缺省由服务端视为开启 */
+export type ChatSearchOptions = {
+  enableWebSearch?: boolean;
+  enableWorkspaceSearch?: boolean;
+};
 
 export type HealthInfo = {
   status: string;
@@ -31,10 +40,32 @@ export async function fetchHealth(): Promise<HealthInfo | null> {
   }
 }
 
+/**
+ * 解析当前可用模型 id：优先读 /health（与 liveness 一致，经代理时更稳），再回退 /v1/models。
+ */
 export async function fetchModelId(): Promise<string> {
-  const r = await fetch(`${API_PREFIX}/v1/models`);
-  if (!r.ok) throw new Error(`models: ${r.status}`);
-  const j = (await r.json()) as { data?: { id: string }[] };
+  const fromHealth = await fetchHealth();
+  const hm = fromHealth?.model;
+  if (typeof hm === "string" && hm.trim().length > 0) {
+    return hm.trim();
+  }
+
+  let r: Response;
+  try {
+    r = await fetch(`${API_PREFIX}/v1/models`);
+  } catch (e) {
+    const err = e instanceof Error ? e.message : String(e);
+    throw new Error(`无法连接 API（${err}）。请确认已运行 uniflo serve，开发时另开终端执行 npm run dev。`);
+  }
+  if (!r.ok) {
+    throw new Error(`models: HTTP ${r.status}`);
+  }
+  let j: { data?: { id: string }[] };
+  try {
+    j = (await r.json()) as { data?: { id: string }[] };
+  } catch {
+    throw new Error("/v1/models 返回非 JSON，请确认代理指向 uniflo serve");
+  }
   const id = j.data?.[0]?.id;
   if (!id) throw new Error("No model in /v1/models");
   return id;
@@ -44,16 +75,19 @@ export async function chatCompletionNonStream(
   model: string,
   userText: string,
   sessionId?: string,
-  opts?: { timeoutMs?: number },
-): Promise<string> {
-  /** 与 uniflo serve 默认 request_timeout（通常 120s）对齐，避免界面永久「请求中」 */
-  const timeoutMs = opts?.timeoutMs ?? 130_000;
+  opts?: { timeoutMs?: number; fancyHtml?: boolean } & ChatSearchOptions,
+): Promise<ChatAssistantPayload> {
+  /** 与 uniflo serve 默认 request_timeout（默认 480s / 8min）+ 余量对齐；过短易触发 AbortSignal 误判 */
+  const timeoutMs = opts?.timeoutMs ?? 520_000;
   const body: Record<string, unknown> = {
     model,
     stream: false,
     messages: [{ role: "user", content: userText }],
   };
   if (sessionId) body.session_id = sessionId;
+  if (opts?.fancyHtml) body.uniflo_render = "fancy_html";
+  if (opts?.enableWebSearch !== undefined) body.enable_web_search = opts.enableWebSearch;
+  if (opts?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = opts.enableWorkspaceSearch;
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -65,9 +99,28 @@ export async function chatCompletionNonStream(
     throw new Error(t || `HTTP ${r.status}`);
   }
   const j = (await r.json()) as {
-    choices?: { message?: { content?: string } }[];
+    choices?: { message?: { content?: string; uniflo_html?: string } }[];
   };
-  return j.choices?.[0]?.message?.content ?? "";
+  const msg = j.choices?.[0]?.message;
+  const content = msg?.content ?? "";
+  const html = typeof msg?.uniflo_html === "string" ? msg.uniflo_html : undefined;
+  return { content, html };
+}
+
+/** 将完整 Markdown 交给后端渲染为安全 HTML（供流式结束或多轮展示）。 */
+export async function renderMarkdownToHtml(markdown: string): Promise<string | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/render/markdown`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown }),
+    });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { html?: string };
+    return typeof j.html === "string" ? j.html : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 根据对话摘录生成会话标题；不传 session_id，避免与主对话会话链混淆 */
@@ -83,7 +136,7 @@ export async function generateSessionTitle(
     "\n---\n",
     trimmed.slice(0, 8000),
   ].join("\n");
-  const raw = await chatCompletionNonStream(model, prompt, undefined, { timeoutMs: 35_000 });
+  const { content: raw } = await chatCompletionNonStream(model, prompt, undefined, { timeoutMs: 35_000 });
   return sanitizeSessionTitle(raw);
 }
 
@@ -100,40 +153,120 @@ function sanitizeSessionTitle(raw: string): string | null {
   return s;
 }
 
-function* yieldSseDataLine(payload: string): Generator<string, boolean, unknown> {
+/** 单条 SSE data 行解析结果（可与正文并行流式） */
+export type StreamDelta = {
+  content?: string;
+  progress?: string;
+  thinking?: string;
+  /** 后端 keep-alive；用于刷新加载动画，避免界面静止 */
+  heartbeat?: boolean | string;
+  finishReason?: string | null;
+  rawPayload?: string;
+};
+
+const _SSE_RAW_MAX = 12_000;
+
+function _clipRaw(s: string): string {
+  if (s.length <= _SSE_RAW_MAX) return s;
+  return `${s.slice(0, _SSE_RAW_MAX)}\n…[truncated ${s.length - _SSE_RAW_MAX} chars]…`;
+}
+
+function* yieldSseDataLine(
+  payload: string,
+  includeRawPayload: boolean,
+): Generator<StreamDelta, boolean, unknown> {
   if (payload === "[DONE]") return true;
+  const rawPayload = includeRawPayload ? _clipRaw(payload) : undefined;
   try {
     const obj = JSON.parse(payload) as {
-      choices?: { delta?: { content?: string } }[];
+      choices?: Array<{
+        delta?: {
+          content?: string;
+          uniflo_progress?: string;
+          uniflo_thinking?: string;
+          uniflo_heartbeat?: boolean | string;
+        };
+        finish_reason?: string | null;
+      }>;
       error?: { message?: string };
     };
     if (obj.error?.message) {
-      yield `Error: ${obj.error.message}`;
+      yield { content: `Error: ${obj.error.message}`, ...(rawPayload ? { rawPayload } : {}) };
       return false;
     }
-    const piece = obj.choices?.[0]?.delta?.content;
-    if (piece) yield piece;
+    const ch0 = obj.choices?.[0];
+    const delta = ch0?.delta;
+    const finishReason = ch0?.finish_reason;
+
+    const out: StreamDelta = {};
+    if (rawPayload) out.rawPayload = rawPayload;
+    if (finishReason != null && finishReason !== "") {
+      out.finishReason = finishReason;
+    }
+
+    if (delta && typeof delta === "object") {
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        out.content = delta.content;
+      }
+      if (typeof delta.uniflo_progress === "string" && delta.uniflo_progress.length > 0) {
+        out.progress = delta.uniflo_progress;
+      }
+      if (typeof delta.uniflo_thinking === "string" && delta.uniflo_thinking.length > 0) {
+        out.thinking = delta.uniflo_thinking;
+      }
+      if ("uniflo_heartbeat" in delta && delta.uniflo_heartbeat !== undefined && delta.uniflo_heartbeat !== null) {
+        const hb = delta.uniflo_heartbeat;
+        out.heartbeat = typeof hb === "boolean" ? hb : hb;
+      }
+    }
+
+    const hasSignal =
+      out.content ||
+      out.progress ||
+      out.thinking ||
+      out.heartbeat !== undefined ||
+      (out.finishReason != null && out.finishReason !== "");
+
+    if (hasSignal || rawPayload) {
+      yield out;
+    }
   } catch {
-    /* ignore parse errors for partial chunks */
+    if (includeRawPayload && payload.trim().length > 0) {
+      yield { rawPayload: _clipRaw(payload) };
+    }
   }
   return false;
 }
+
+export type ChatStreamOptions = ChatSearchOptions & {
+  /** 为 false 时不附带 rawPayload，略减内存（默认附带，便于前端展示原始 SSE） */
+  includeRawPayload?: boolean;
+};
 
 export async function* chatCompletionStream(
   model: string,
   userText: string,
   sessionId?: string,
-): AsyncGenerator<string, void, unknown> {
+  search?: ChatStreamOptions,
+): AsyncGenerator<StreamDelta, void, unknown> {
   const body: Record<string, unknown> = {
     model,
     stream: true,
     messages: [{ role: "user", content: userText }],
   };
   if (sessionId) body.session_id = sessionId;
+  const includeRaw = search?.includeRawPayload !== false;
+  if (search?.enableWebSearch !== undefined) body.enable_web_search = search.enableWebSearch;
+  if (search?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = search.enableWorkspaceSearch;
+  // 清单要求「EventSource」仅适用于 GET 长连接。OpenAI 兼容 chat 为 POST，浏览器标准做法是
+  // fetch + ReadableStream.getReader() 分段读；与 EventSource 一样不会把整段 body 攒完再解析，
+  // 前提是服务端逐块写入且代理不缓冲（见 vite 代理与后端 SSE 头）。
+  // cache:no-store 减轻中间层把响应当作可缓存整包的行为。
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(body),
+    cache: "no-store",
   });
   if (!r.ok || !r.body) {
     const t = await r.text();
@@ -143,12 +276,12 @@ export async function* chatCompletionStream(
   const dec = new TextDecoder();
   let buffer = "";
 
-  const emitBlock = function* (block: string): Generator<string, boolean, unknown> {
+  const emitBlock = function* (block: string): Generator<StreamDelta, boolean, unknown> {
     for (const line of block.split("\n")) {
       const trimmed = line.trim();
       if (!trimmed.startsWith("data:")) continue;
       const payload = trimmed.slice(5).trim();
-      const done = yield* yieldSseDataLine(payload);
+      const done = yield* yieldSseDataLine(payload, includeRaw);
       if (done) return true;
     }
     return false;
@@ -171,7 +304,7 @@ export async function* chatCompletionStream(
         const trimmed = line.trim();
         if (!trimmed.startsWith("data:")) continue;
         const payload = trimmed.slice(5).trim();
-        const ended = yield* yieldSseDataLine(payload);
+        const ended = yield* yieldSseDataLine(payload, includeRaw);
         if (ended) return;
       }
       break;
@@ -197,10 +330,17 @@ export async function chatMultipart(
   message: string,
   files: File[],
   sessionId?: string,
-): Promise<string> {
+  search?: ChatSearchOptions,
+): Promise<ChatAssistantPayload> {
   const fd = new FormData();
   fd.append("message", message);
   if (sessionId) fd.append("session_id", sessionId);
+  if (search?.enableWebSearch !== undefined) {
+    fd.append("enable_web_search", search.enableWebSearch ? "true" : "false");
+  }
+  if (search?.enableWorkspaceSearch !== undefined) {
+    fd.append("enable_workspace_search", search.enableWorkspaceSearch ? "true" : "false");
+  }
   for (const f of files) fd.append("files", f);
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, { method: "POST", body: fd });
   if (!r.ok) {
@@ -208,9 +348,17 @@ export async function chatMultipart(
     throw new Error(t || `HTTP ${r.status}`);
   }
   const j = (await r.json()) as {
-    choices?: { message?: { content?: string } }[];
+    choices?: { message?: { content?: string; uniflo_html?: string } }[];
   };
-  return j.choices?.[0]?.message?.content ?? "";
+  const msg = j.choices?.[0]?.message;
+  const content = msg?.content ?? "";
+  let html: string | undefined =
+    typeof msg?.uniflo_html === "string" ? msg.uniflo_html : undefined;
+  if (!html && content.trim()) {
+    const rendered = await renderMarkdownToHtml(content);
+    if (rendered) html = rendered;
+  }
+  return { content, html };
 }
 
 export async function fileToDataUrl(file: File): Promise<string> {

@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import json
 import os
+import re
 import time
 from contextlib import AsyncExitStack, nullcontext
 from pathlib import Path
@@ -77,6 +78,7 @@ class _LoopHook(AgentHook):
         agent_loop: AgentLoop,
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         *,
         channel: str = "cli",
@@ -89,6 +91,7 @@ class _LoopHook(AgentHook):
         self._loop = agent_loop
         self._on_progress = on_progress
         self._on_stream = on_stream
+        self._on_reasoning_stream = on_reasoning_stream
         self._on_stream_end = on_stream_end
         self._channel = channel
         self._chat_id = chat_id
@@ -117,6 +120,12 @@ class _LoopHook(AgentHook):
         incremental = new_clean[len(prev_clean) :]
         if incremental and self._on_stream:
             await self._on_stream(incremental)
+
+    async def on_reasoning_stream(self, context: AgentHookContext, delta: str) -> None:
+        if self._channel != "api" or not delta:
+            return
+        if self._on_reasoning_stream:
+            await self._on_reasoning_stream(delta)
 
     async def on_stream_end(self, context: AgentHookContext, *, resuming: bool) -> None:
         if self._on_stream_end:
@@ -435,6 +444,22 @@ class AgentLoop:
                         tool.set_context(channel, chat_id)
 
     @staticmethod
+    def _disabled_tools_from_metadata(metadata: dict[str, Any] | None) -> frozenset[str] | None:
+        """Parse ``_uniflo_disabled_tools`` from API/UI (list or comma-separated string)."""
+        if not metadata:
+            return None
+        raw = metadata.get("_uniflo_disabled_tools")
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            names = frozenset(x.strip() for x in raw.split(",") if x.strip())
+            return names or None
+        if isinstance(raw, (list, tuple, set, frozenset)):
+            names = frozenset(str(x) for x in raw if x)
+            return names or None
+        return None
+
+    @staticmethod
     def _strip_think(text: str | None) -> str | None:
         """Remove <think>…</think> blocks that some models embed in content."""
         if not text:
@@ -442,6 +467,14 @@ class AgentLoop:
         from uniflo.utils.helpers import strip_think
 
         return strip_think(text) or None
+
+    @staticmethod
+    def _strip_api_debug_prefixes(text: str, channel: str | None) -> str:
+        """Strip ``[Message Time: …]`` from assistant text for Web API (avoid frontend leak)."""
+        # 修复：自动返回结果路径下不向用户界面透出 session 调试前缀（见 Session._annotate_message_time）
+        if channel != "api" or not text:
+            return text
+        return re.sub(r"\[Message Time:[^\]]+\]\s*", "", text)
 
     @staticmethod
     def _tool_hint(tool_calls: list) -> str:
@@ -491,6 +524,7 @@ class AgentLoop:
         initial_messages: list[dict],
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         on_retry_wait: Callable[[str], Awaitable[None]] | None = None,
         *,
@@ -501,6 +535,7 @@ class AgentLoop:
         metadata: dict[str, Any] | None = None,
         session_key: str | None = None,
         pending_queue: asyncio.Queue | None = None,
+        disabled_tool_names: frozenset[str] | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -515,6 +550,7 @@ class AgentLoop:
             self,
             on_progress=on_progress,
             on_stream=on_stream,
+            on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
             channel=channel,
             chat_id=chat_id,
@@ -611,6 +647,7 @@ class AgentLoop:
             retry_wait_callback=on_retry_wait,
             checkpoint_callback=_checkpoint,
             injection_callback=_drain_pending,
+            disabled_tool_names=disabled_tool_names,
         ))
         self._last_usage = result.usage
         if result.stop_reason == "max_iterations":
@@ -839,6 +876,7 @@ class AgentLoop:
         session_key: str | None = None,
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         pending_queue: asyncio.Queue | None = None,
     ) -> OutboundMessage | None:
@@ -875,7 +913,8 @@ class AgentLoop:
                 channel, chat_id, msg.metadata.get("message_id"),
                 msg.metadata, session_key=key,
             )
-            history = session.get_history(max_messages=0, include_timestamps=True)
+            # 修复：Web API 不向 prompt 注入 Message Time，避免模型照抄进可见回复
+            history = session.get_history(max_messages=0, include_timestamps=(channel != "api"))
             current_role = "assistant" if is_subagent else "user"
 
             # Subagent content is already in `history` above; passing it again
@@ -889,19 +928,25 @@ class AgentLoop:
                 current_role=current_role,
             )
             final_content, _, all_msgs, stop_reason, _ = await self._run_agent_loop(
-                messages, session=session, channel=channel, chat_id=chat_id,
+                messages,
+                session=session,
+                channel=channel,
+                chat_id=chat_id,
                 message_id=msg.metadata.get("message_id"),
                 metadata=msg.metadata,
                 session_key=key,
                 pending_queue=pending_queue,
+                disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
             )
             self._save_turn(session, all_msgs, 1 + len(history))
             self._clear_runtime_checkpoint(session)
             self.sessions.save(session)
             self._schedule_background(self.consolidator.maybe_consolidate_by_tokens(session))
             options = ask_user_options_from_messages(all_msgs) if stop_reason == "ask_user" else []
+            fc = final_content or "Background task completed."
+            fc = AgentLoop._strip_api_debug_prefixes(fc, channel)
             content, buttons = ask_user_outbound(
-                final_content or "Background task completed.",
+                fc,
                 options,
                 channel,
             )
@@ -949,7 +994,8 @@ class AgentLoop:
             if isinstance(message_tool, MessageTool):
                 message_tool.start_turn()
 
-        history = session.get_history(max_messages=0, include_timestamps=True)
+        # 修复：Web API 不向 prompt 注入 Message Time，避免模型照抄进可见回复
+        history = session.get_history(max_messages=0, include_timestamps=(msg.channel != "api"))
 
         pending_ask_id = pending_ask_user_id(history)
         if pending_ask_id:
@@ -1020,6 +1066,7 @@ class AgentLoop:
             initial_messages,
             on_progress=on_progress or _bus_progress,
             on_stream=on_stream,
+            on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
             on_retry_wait=_on_retry_wait,
             session=session,
@@ -1029,10 +1076,13 @@ class AgentLoop:
             metadata=msg.metadata,
             session_key=key,
             pending_queue=pending_queue,
+            disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
         )
 
         if final_content is None or not final_content.strip():
             final_content = EMPTY_FINAL_RESPONSE_MESSAGE
+
+        final_content = AgentLoop._strip_api_debug_prefixes(final_content, msg.channel)
 
         # Skip the already-persisted user message when saving the turn
         save_skip = 1 + len(history) + (1 if user_persisted_early else 0)
@@ -1290,18 +1340,29 @@ class AgentLoop:
         media: list[str] | None = None,
         on_progress: Callable[..., Awaitable[None]] | None = None,
         on_stream: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
+        disabled_tool_names: frozenset[str] | list[str] | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
+        meta: dict[str, Any] = {}
+        if disabled_tool_names:
+            meta["_uniflo_disabled_tools"] = (
+                list(disabled_tool_names)
+                if isinstance(disabled_tool_names, frozenset)
+                else list(disabled_tool_names)
+            )
         msg = InboundMessage(
             channel=channel, sender_id="user", chat_id=chat_id,
             content=content, media=media or [],
+            metadata=meta,
         )
         return await self._process_message(
             msg,
             session_key=session_key,
             on_progress=on_progress,
             on_stream=on_stream,
+            on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
         )

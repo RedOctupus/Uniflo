@@ -28,6 +28,8 @@ const LS = {
   sidebarCollapsed: "uniflo.sidebarCollapsed",
   recentSearches: "uniflo.recentSearches",
   apiConnected: "uniflo.apiConnected",
+  aiWebSearch: "uniflo.aiWebSearch",
+  aiWorkspaceSearch: "uniflo.aiWorkspaceSearch",
 };
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -62,6 +64,12 @@ type AppStateValue = {
   addRecentSearch: (q: string) => void;
   apiConnected: boolean | null;
   setApiConnected: (v: boolean | null) => void;
+  /** 是否在对话中允许联网搜索（web_search / web_fetch） */
+  aiWebSearch: boolean;
+  setAiWebSearch: (v: boolean) => void;
+  /** 是否允许在工作区/用户文件夹内检索（grep / glob / list_dir） */
+  aiWorkspaceSearch: boolean;
+  setAiWorkspaceSearch: (v: boolean) => void;
 };
 
 const Ctx = createContext<AppStateValue | null>(null);
@@ -110,6 +118,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     if (v === "0") return false;
     return null;
   });
+  const [aiWebSearch, setAiWebSearchState] = useState(
+    () => localStorage.getItem(LS.aiWebSearch) !== "false",
+  );
+  const [aiWorkspaceSearch, setAiWorkspaceSearchState] = useState(
+    () => localStorage.getItem(LS.aiWorkspaceSearch) !== "false",
+  );
 
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -199,6 +213,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     else localStorage.removeItem(LS.apiConnected);
   }, []);
 
+  const setAiWebSearch = useCallback((v: boolean) => {
+    setAiWebSearchState(v);
+    localStorage.setItem(LS.aiWebSearch, v ? "true" : "false");
+  }, []);
+
+  const setAiWorkspaceSearch = useCallback((v: boolean) => {
+    setAiWorkspaceSearchState(v);
+    localStorage.setItem(LS.aiWorkspaceSearch, v ? "true" : "false");
+  }, []);
+
   const value = useMemo(
     () => ({
       theme,
@@ -221,6 +245,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addRecentSearch,
       apiConnected,
       setApiConnected,
+      aiWebSearch,
+      setAiWebSearch,
+      aiWorkspaceSearch,
+      setAiWorkspaceSearch,
     }),
     [
       theme,
@@ -243,6 +271,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addRecentSearch,
       apiConnected,
       setApiConnected,
+      aiWebSearch,
+      setAiWebSearch,
+      aiWorkspaceSearch,
+      setAiWorkspaceSearch,
     ],
   );
 

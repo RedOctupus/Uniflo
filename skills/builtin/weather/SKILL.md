@@ -37,6 +37,12 @@ Tips:
 - Today only: `?1` · Current only: `?0`
 - PNG: `curl -s "wttr.in/Berlin.png" -o /tmp/weather.png`
 
+## Delivery rules (Web / one-shot tasks)
+
+- Fetch data, build any Markdown **table**, and write files (e.g. `.xlsx` via tools) **in the same turn**.
+- After the table or file is ready, **do not** call `ask_user` to wait for replies like 「好的」— deliver the full Markdown table, file path(s), and how to open them in one answer.
+- Use `ask_user` only when you genuinely cannot proceed without missing user input (e.g. ambiguous location).
+
 ## Open-Meteo (fallback, JSON)
 
 Free, no key, good for programmatic use:
