@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from uniflo.config.loader import get_config_path
@@ -24,14 +25,20 @@ def get_media_dir(channel: str | None = None) -> Path:
     return ensure_dir(base / channel) if channel else base
 
 
-def get_user_assets_dir() -> Path:
-    """Return the user-level shared assets directory."""
-    return ensure_dir(Path.home() / ".uniflo" / "assets")
+def get_library_dir() -> Path:
+    """Return the user-level long-term library directory.
 
-
-def get_assets_library_dir() -> Path:
-    """Return the user-level long-term asset library directory."""
-    return ensure_dir(get_user_assets_dir() / "library")
+    Previous builds stored this data under ``~/.uniflo/assets/library``.
+    Move that directory once when the new location is empty so local libraries
+    survive the naming cleanup without keeping ``asset`` in the runtime path.
+    """
+    root = Path.home() / ".uniflo"
+    current = root / "library"
+    legacy = root / "assets" / "library"
+    if not current.exists() and legacy.exists():
+        ensure_dir(current.parent)
+        shutil.move(str(legacy), str(current))
+    return ensure_dir(current)
 
 
 def get_cron_dir() -> Path:

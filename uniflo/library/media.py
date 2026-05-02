@@ -1,4 +1,4 @@
-"""Provider media capability helpers for asset attachments."""
+"""Provider media capability helpers for library attachments."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Agent tools for the user-level asset library."""
+"""Agent tools for the user-level library."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from uniflo.agent.tools.schema import (
     StringSchema,
     tool_parameters_schema,
 )
-from uniflo.assets.media import mime_matches, provider_supported_media_mimes
-from uniflo.assets.service import AssetLibraryService
+from uniflo.library.media import mime_matches, provider_supported_media_mimes
+from uniflo.library.service import LibraryService
 from uniflo.utils.helpers import build_image_content_blocks, detect_image_mime
 
 
@@ -24,9 +24,9 @@ def _json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
-class _AssetTool(Tool):
-    def __init__(self, service: AssetLibraryService | None = None) -> None:
-        self._service = service or AssetLibraryService()
+class _LibraryTool(Tool):
+    def __init__(self, service: LibraryService | None = None) -> None:
+        self._service = service or LibraryService()
 
 
 @tool_parameters(
@@ -46,7 +46,7 @@ class _AssetTool(Tool):
         offset=IntegerSchema(0, description="Records to skip", minimum=0, maximum=100000),
     )
 )
-class LibraryIndexTool(_AssetTool):
+class LibraryIndexTool(_LibraryTool):
     """Return the lightweight active library index."""
 
     @property
@@ -73,7 +73,7 @@ class LibraryIndexTool(_AssetTool):
         **kwargs: Any,
     ) -> str:
         records = [
-            self._service.get_payload(record.asset_id, include_absolute_paths=True)
+            self._service.get_payload(record.file_id, include_absolute_paths=True)
             for record in self._service.list_records(
                 include_archived=include_archived,
                 include_deleted=include_deleted,
@@ -106,7 +106,7 @@ class LibraryIndexTool(_AssetTool):
         offset=IntegerSchema(0, description="Records to skip", minimum=0, maximum=100000),
     )
 )
-class LibrarySearchTool(_AssetTool):
+class LibrarySearchTool(_LibraryTool):
     """Search library metadata and extracted text."""
 
     @property
@@ -150,16 +150,16 @@ class LibrarySearchTool(_AssetTool):
 
 @tool_parameters(
     tool_parameters_schema(
-        asset_id=StringSchema("Asset id returned by library_index or library_search"),
-        required=["asset_id"],
+        file_id=StringSchema("File id returned by library_index or library_search"),
+        required=["file_id"],
     )
 )
-class LibraryAttachTool(_AssetTool):
-    """Attach an asset as provider media for the next model turn."""
+class LibraryAttachTool(_LibraryTool):
+    """Attach a library file as provider media for the next model turn."""
 
     def __init__(
         self,
-        service: AssetLibraryService | None = None,
+        service: LibraryService | None = None,
         *,
         provider_getter: Callable[[], Any] | None = None,
         supported_media_mimes: tuple[str, ...] | None = None,
@@ -177,8 +177,8 @@ class LibraryAttachTool(_AssetTool):
     @property
     def description(self) -> str:
         return (
-            "Attach one library asset as model media. This is strict: if the active provider "
-            "does not declare support for the asset MIME, the tool returns an error instead "
+            "Attach one library file as model media. This is strict: if the active provider "
+            "does not declare support for the file MIME, the tool returns an error instead "
             "of falling back to extracted text."
         )
 
@@ -186,19 +186,19 @@ class LibraryAttachTool(_AssetTool):
     def read_only(self) -> bool:
         return True
 
-    async def execute(self, asset_id: str, **kwargs: Any) -> Any:
+    async def execute(self, file_id: str, **kwargs: Any) -> Any:
         try:
-            record = self._service.get(asset_id)
+            record = self._service.get(file_id)
         except KeyError:
-            return f"Error: Asset not found: {asset_id}"
+            return f"Error: Library file not found: {file_id}"
         if record.status == "deleted":
-            return f"Error: Asset is deleted: {asset_id}"
+            return f"Error: Library file is deleted: {file_id}"
         path = self._service.resolve_library_path(record.path)
         if not path or not path.is_file():
-            return f"Error: Asset file not found: {asset_id}"
+            return f"Error: Library file not found: {file_id}"
         if record.size > self._max_media_bytes:
             limit = self._max_media_bytes // (1024 * 1024)
-            return f"Error: Asset exceeds media attachment limit ({limit}MB): {asset_id}"
+            return f"Error: Library file exceeds media attachment limit ({limit}MB): {file_id}"
 
         supported = self._supported_media_mimes
         if supported is None and self._provider_getter is not None:
@@ -217,13 +217,13 @@ class LibraryAttachTool(_AssetTool):
                 raw,
                 mime,
                 str(path),
-                f"(Attached library asset: {record.display_name} / {record.asset_id})",
+                f"(Attached library file: {record.display_name} / {record.file_id})",
             )
             if blocks and isinstance(blocks[0], dict):
                 meta = blocks[0].setdefault("_meta", {})
                 if isinstance(meta, dict):
                     meta["strict_media"] = True
-                    meta["asset_id"] = record.asset_id
+                    meta["file_id"] = record.file_id
             return blocks
         return (
             "Error: The active provider declares this MIME, but Uniflo has no media adapter "

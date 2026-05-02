@@ -1,12 +1,12 @@
-"""Models for the user-level long-term asset library."""
+"""Models for the user-level long-term library."""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
-AssetStatus = Literal["active", "archived", "deleted"]
-AssetChangeType = Literal[
+LibraryStatus = Literal["active", "archived", "deleted"]
+LibraryChangeType = Literal[
     "created",
     "metadata_updated",
     "file_replaced",
@@ -19,10 +19,10 @@ AssetChangeType = Literal[
 
 
 @dataclass(slots=True)
-class AssetRecord:
+class LibraryRecord:
     """One file stored in the user's shared long-term library."""
 
-    asset_id: str
+    file_id: str
     filename: str
     display_name: str
     path: str
@@ -35,7 +35,7 @@ class AssetRecord:
     category: str | None = None
     source: str | None = None
     notes: str | None = None
-    status: AssetStatus = "active"
+    status: LibraryStatus = "active"
     archived_at: str | None = None
     deleted_at: str | None = None
     purge_after: str | None = None
@@ -46,13 +46,16 @@ class AssetRecord:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "AssetRecord":
+    def from_dict(cls, data: dict[str, Any]) -> "LibraryRecord":
         status = data.get("status") if data.get("status") in {"active", "archived", "deleted"} else "active"
         tags = data.get("tags")
         if not isinstance(tags, list):
             tags = []
+        file_id = data.get("file_id") or data.get("asset_id")
+        if not file_id:
+            raise KeyError("file_id")
         return cls(
-            asset_id=str(data["asset_id"]),
+            file_id=str(file_id),
             filename=str(data.get("filename") or ""),
             display_name=str(data.get("display_name") or data.get("filename") or ""),
             path=str(data.get("path") or ""),
@@ -79,12 +82,12 @@ class AssetRecord:
 
 
 @dataclass(slots=True)
-class AssetChangeEvent:
+class LibraryChangeEvent:
     """Append-only audit event for library mutations."""
 
     event_id: str
-    asset_id: str
-    type: AssetChangeType
+    file_id: str
+    type: LibraryChangeType
     timestamp: str
     data: dict[str, Any] = field(default_factory=dict)
 
@@ -92,10 +95,13 @@ class AssetChangeEvent:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "AssetChangeEvent":
+    def from_dict(cls, data: dict[str, Any]) -> "LibraryChangeEvent":
+        file_id = data.get("file_id") or data.get("asset_id")
+        if not file_id:
+            raise KeyError("file_id")
         return cls(
             event_id=str(data["event_id"]),
-            asset_id=str(data["asset_id"]),
+            file_id=str(file_id),
             type=data["type"],
             timestamp=str(data["timestamp"]),
             data=data.get("data") if isinstance(data.get("data"), dict) else {},

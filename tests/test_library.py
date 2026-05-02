@@ -17,17 +17,18 @@ from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.agent.tools.filesystem import ReadFileTool, WriteFileTool
 from uniflo.agent.tools.shell import ExecTool
 from uniflo.api.server import create_app
-from uniflo.assets.service import AssetLibraryService
-from uniflo.assets.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
+from uniflo.config.paths import get_library_dir
+from uniflo.library.service import LibraryService
+from uniflo.library.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 
 
 class _MediaCaptureProvider(LLMProvider):
     supported_media_mimes = ("image/*",)
 
-    def __init__(self, asset_id: str) -> None:
+    def __init__(self, file_id: str) -> None:
         super().__init__()
-        self.asset_id = asset_id
+        self.file_id = file_id
         self.calls: list[list[dict[str, Any]]] = []
 
     def get_default_model(self) -> str:
@@ -51,7 +52,7 @@ class _MediaCaptureProvider(LLMProvider):
                     ToolCallRequest(
                         id="call_attach",
                         name="library_attach",
-                        arguments={"asset_id": self.asset_id},
+                        arguments={"file_id": self.file_id},
                     )
                 ],
                 finish_reason="tool_calls",
@@ -59,8 +60,8 @@ class _MediaCaptureProvider(LLMProvider):
         return LLMResponse(content="saw media", finish_reason="stop")
 
 
-def test_asset_service_indexes_archives_deletes_and_purges(tmp_path: Path):
-    service = AssetLibraryService(tmp_path / "library", retention_days=0)
+def test_library_service_indexes_archives_deletes_and_purges(tmp_path: Path):
+    service = LibraryService(tmp_path / "library", retention_days=0)
 
     record = service.ingest_bytes(
         filename="notes.md",
@@ -71,33 +72,33 @@ def test_asset_service_indexes_archives_deletes_and_purges(tmp_path: Path):
         notes="seed file",
     )
 
-    assert record.asset_id.startswith("asset_")
+    assert record.file_id.startswith("file_")
     assert record.status == "active"
     assert service.resolve_library_path(record.path).is_file()
     assert service.resolve_library_path(record.extracted_text_path).is_file()
-    assert service.search(query="Important library fact")[0]["asset_id"] == record.asset_id
+    assert service.search(query="Important library fact")[0]["file_id"] == record.file_id
 
-    archived = service.archive(record.asset_id)
+    archived = service.archive(record.file_id)
     assert archived.status == "archived"
     assert service.list_records() == []
-    assert service.list_records(include_archived=True)[0].asset_id == record.asset_id
-    assert service.unarchive(record.asset_id).status == "active"
+    assert service.list_records(include_archived=True)[0].file_id == record.file_id
+    assert service.unarchive(record.file_id).status == "active"
 
-    deleted = service.soft_delete(record.asset_id)
+    deleted = service.soft_delete(record.file_id)
     assert deleted.status == "deleted"
     assert deleted.path.startswith("trash/")
-    assert service.list_records(include_deleted=True)[0].asset_id == record.asset_id
+    assert service.list_records(include_deleted=True)[0].file_id == record.file_id
 
     purged = service.purge_deleted(now=datetime.now(timezone.utc) + timedelta(seconds=1))
-    assert purged == [record.asset_id]
+    assert purged == [record.file_id]
     assert service.list_records(include_deleted=True) == []
 
     event_types = [event["type"] for event in service.read_changelog(limit=0)]
     assert event_types[:5] == ["purged", "deleted", "unarchived", "archived", "created"]
 
 
-def test_asset_service_reconcile_marks_missing_files_deleted_and_reports_orphans(tmp_path: Path):
-    service = AssetLibraryService(tmp_path / "library")
+def test_library_service_reconcile_marks_missing_files_deleted_and_reports_orphans(tmp_path: Path):
+    service = LibraryService(tmp_path / "library")
     missing = service.ingest_bytes(filename="missing.txt", data=b"missing source file")
     reindexed = service.ingest_bytes(filename="reindex.txt", data=b"reindex me")
 
@@ -115,46 +116,46 @@ def test_asset_service_reconcile_marks_missing_files_deleted_and_reports_orphans
 
     result = service.reconcile()
 
-    assert missing.asset_id in result["deleted"]
-    assert reindexed.asset_id in result["reindexed"]
+    assert missing.file_id in result["deleted"]
+    assert reindexed.file_id in result["reindexed"]
     assert "files/orphan_asset/orphan.txt" in result["orphaned_files"]
-    assert service.get(missing.asset_id).status == "deleted"
-    assert service.resolve_library_path(service.get(reindexed.asset_id).extracted_text_path).is_file()
+    assert service.get(missing.file_id).status == "deleted"
+    assert service.resolve_library_path(service.get(reindexed.file_id).extracted_text_path).is_file()
 
 
 def test_library_agent_tools_hide_archived_by_default_and_attach_images(tmp_path: Path):
-    service = AssetLibraryService(tmp_path / "library")
+    service = LibraryService(tmp_path / "library")
     active = service.ingest_bytes(filename="active.txt", data=b"active search text")
     archived = service.ingest_bytes(filename="closed.txt", data=b"closed search text")
-    service.archive(archived.asset_id)
+    service.archive(archived.file_id)
 
     index_payload = json.loads(asyncio.run(LibraryIndexTool(service).execute()))
-    assert [item["asset_id"] for item in index_payload["data"]] == [active.asset_id]
+    assert [item["file_id"] for item in index_payload["data"]] == [active.file_id]
 
     archived_payload = json.loads(
         asyncio.run(LibrarySearchTool(service).execute(query="closed", include_archived=True))
     )
-    assert archived_payload["data"][0]["asset_id"] == archived.asset_id
+    assert archived_payload["data"][0]["file_id"] == archived.file_id
 
     png = service.ingest_bytes(filename="diagram.png", data=b"\x89PNG\r\n\x1a\nfake")
     attached = asyncio.run(
-        LibraryAttachTool(service, supported_media_mimes=("image/*",)).execute(png.asset_id)
+        LibraryAttachTool(service, supported_media_mimes=("image/*",)).execute(png.file_id)
     )
     assert isinstance(attached, list)
     assert attached[0]["type"] == "image_url"
     assert attached[0]["_meta"]["strict_media"] is True
 
     unsupported = asyncio.run(
-        LibraryAttachTool(service, supported_media_mimes=()).execute(png.asset_id)
+        LibraryAttachTool(service, supported_media_mimes=()).execute(png.file_id)
     )
     assert unsupported.startswith("Error: Current provider does not declare media support")
 
 
 @pytest.mark.asyncio
 async def test_library_attach_media_is_injected_into_next_model_request(tmp_path: Path):
-    service = AssetLibraryService(tmp_path / "library")
+    service = LibraryService(tmp_path / "library")
     record = service.ingest_bytes(filename="diagram.png", data=b"\x89PNG\r\n\x1a\nfake")
-    provider = _MediaCaptureProvider(record.asset_id)
+    provider = _MediaCaptureProvider(record.file_id)
     tools = ToolRegistry()
     tools.register(LibraryAttachTool(service, provider_getter=lambda: provider))
 
@@ -192,11 +193,11 @@ async def test_library_attach_media_is_injected_into_next_model_request(tmp_path
     ]
     assert media_blocks
     assert media_blocks[0]["_meta"]["strict_media"] is True
-    assert media_blocks[0]["_meta"]["asset_id"] == record.asset_id
+    assert media_blocks[0]["_meta"]["file_id"] == record.file_id
 
 
 def test_library_path_is_read_only_to_write_and_exec_tools(tmp_path: Path):
-    service = AssetLibraryService(tmp_path / "library")
+    service = LibraryService(tmp_path / "library")
     record = service.ingest_bytes(filename="readonly.txt", data=b"read only")
     library_file = service.resolve_library_path(record.path)
     assert library_file is not None
@@ -225,10 +226,10 @@ def test_library_path_is_read_only_to_write_and_exec_tools(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_asset_api_lifecycle(tmp_path: Path):
+async def test_library_api_lifecycle(tmp_path: Path):
     workspace = tmp_path / "workspace"
     app = create_app(SimpleNamespace(workspace=workspace))
-    app["asset_library_service"] = AssetLibraryService(tmp_path / "library", retention_days=0)
+    app["library_service"] = LibraryService(tmp_path / "library", retention_days=0)
 
     client = TestClient(TestServer(app))
     await client.start_server()
@@ -237,68 +238,121 @@ async def test_asset_api_lifecycle(tmp_path: Path):
         form.add_field("files", b"hello api asset", filename="api.txt", content_type="text/plain")
         form.add_field("tags", "api,docs")
         form.add_field("category", "examples")
-        response = await client.post("/api/assets/library", data=form)
+        response = await client.post("/api/library", data=form)
         assert response.status == 201
         payload = await response.json()
-        asset_id = payload["data"][0]["asset_id"]
+        file_id = payload["data"][0]["file_id"]
 
-        response = await client.get("/api/assets/library")
+        response = await client.get("/api/library")
         assert response.status == 200
         payload = await response.json()
-        assert payload["data"][0]["asset_id"] == asset_id
+        assert payload["data"][0]["file_id"] == file_id
 
-        response = await client.post("/api/assets/library/search", json={"query": "hello api"})
+        response = await client.post("/api/library/search", json={"query": "hello api"})
         assert response.status == 200
         payload = await response.json()
-        assert payload["data"][0]["asset_id"] == asset_id
+        assert payload["data"][0]["file_id"] == file_id
 
         response = await client.patch(
-            f"/api/assets/library/{asset_id}",
+            f"/api/library/{file_id}",
             json={"tags": ["api", "updated"], "notes": "patched"},
         )
         assert response.status == 200
         payload = await response.json()
         assert payload["tags"] == ["api", "updated"]
 
-        response = await client.get(f"/api/assets/library/{asset_id}/content")
+        response = await client.get(f"/api/library/{file_id}/content")
         assert response.status == 200
         payload = await response.json()
         assert "hello api asset" in payload["content"]
 
         replace = FormData()
         replace.add_field("file", b"replacement text", filename="api2.txt", content_type="text/plain")
-        response = await client.put(f"/api/assets/library/{asset_id}/file", data=replace)
+        response = await client.put(f"/api/library/{file_id}/file", data=replace)
         assert response.status == 200
         payload = await response.json()
         assert payload["filename"] == "api2.txt"
 
-        response = await client.post(f"/api/assets/library/{asset_id}/archive")
+        response = await client.post(f"/api/library/{file_id}/archive")
         assert response.status == 200
-        response = await client.get("/api/assets/library")
+        response = await client.get("/api/library")
         payload = await response.json()
         assert payload["data"] == []
 
-        response = await client.post(f"/api/assets/library/{asset_id}/unarchive")
+        response = await client.post(f"/api/library/{file_id}/unarchive")
         assert response.status == 200
 
-        response = await client.delete(f"/api/assets/library/{asset_id}")
+        response = await client.delete(f"/api/library/{file_id}")
         assert response.status == 200
         payload = await response.json()
         assert payload["status"] == "deleted"
 
-        response = await client.post("/api/assets/library/reconcile")
+        response = await client.post("/api/library/reconcile")
         assert response.status == 200
         payload = await response.json()
         assert payload["total_deleted"] == 0
 
-        response = await client.post("/api/assets/library/purge")
+        response = await client.post("/api/library/purge")
         assert response.status == 200
         payload = await response.json()
-        assert payload["data"] == [asset_id]
+        assert payload["data"] == [file_id]
 
-        response = await client.get("/api/assets/library/changelog")
+        response = await client.get("/api/library/changelog")
         assert response.status == 200
         payload = await response.json()
         assert payload["data"][0]["type"] == "purged"
     finally:
         await client.close()
+
+
+def test_library_dir_migrates_legacy_assets_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    legacy = tmp_path / ".uniflo" / "assets" / "library"
+    legacy_file = legacy / "files" / "asset_legacy" / "legacy.txt"
+    legacy_file.parent.mkdir(parents=True)
+    legacy_file.write_text("legacy", encoding="utf-8")
+    (legacy / "index.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "assets": [
+                    {
+                        "asset_id": "asset_legacy",
+                        "filename": "legacy.txt",
+                        "display_name": "legacy.txt",
+                        "path": "files/asset_legacy/legacy.txt",
+                        "mime": "text/plain",
+                        "size": 6,
+                        "sha256": "legacy",
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-01-01T00:00:00Z",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    root = get_library_dir()
+    service = LibraryService()
+
+    assert root == tmp_path / ".uniflo" / "library"
+    assert not legacy.exists()
+    assert service.get("asset_legacy").file_id == "asset_legacy"
+    assert service.resolve_library_path("files/asset_legacy/legacy.txt").read_text(encoding="utf-8") == "legacy"
+
+
+def test_library_dir_keeps_current_when_legacy_also_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    current = tmp_path / ".uniflo" / "library"
+    legacy = tmp_path / ".uniflo" / "assets" / "library"
+    current.mkdir(parents=True)
+    legacy.mkdir(parents=True)
+    (current / "marker.txt").write_text("current", encoding="utf-8")
+    (legacy / "marker.txt").write_text("legacy", encoding="utf-8")
+
+    root = get_library_dir()
+
+    assert root == current
+    assert (current / "marker.txt").read_text(encoding="utf-8") == "current"
+    assert (legacy / "marker.txt").read_text(encoding="utf-8") == "legacy"

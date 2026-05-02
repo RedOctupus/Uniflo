@@ -1,4 +1,4 @@
-"""HTTP handlers for the user-level asset library."""
+"""HTTP handlers for the user-level library."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
-from uniflo.assets.service import AssetLibraryService
+from uniflo.library.service import LibraryService
 
 
 def _error_json(status: int, message: str, err_type: str = "invalid_request_error") -> web.Response:
@@ -17,8 +17,8 @@ def _error_json(status: int, message: str, err_type: str = "invalid_request_erro
     )
 
 
-def _asset_service(request: web.Request) -> AssetLibraryService:
-    return request.app["asset_library_service"]
+def _library_service(request: web.Request) -> LibraryService:
+    return request.app["library_service"]
 
 
 def _bool_query(request: web.Request, name: str, default: bool = False) -> bool:
@@ -111,12 +111,12 @@ def _field_json_or_text(fields: dict[str, str], name: str) -> Any:
     return raw
 
 
-async def handle_create_asset(request: web.Request) -> web.Response:
+async def handle_create_file(request: web.Request) -> web.Response:
     parsed = await _multipart_upload(request)
     if isinstance(parsed, web.Response):
         return parsed
     files, fields = parsed
-    service = _asset_service(request)
+    service = _library_service(request)
     created = []
     try:
         for filename, data in files:
@@ -135,8 +135,8 @@ async def handle_create_asset(request: web.Request) -> web.Response:
     return web.json_response({"data": created}, status=201)
 
 
-async def handle_list_assets(request: web.Request) -> web.Response:
-    service = _asset_service(request)
+async def handle_list_files(request: web.Request) -> web.Response:
+    service = _library_service(request)
     include_archived = _bool_query(request, "include_archived")
     include_deleted = _bool_query(request, "include_deleted")
     limit = _int_query(request, "limit", 100, minimum=0)
@@ -153,11 +153,11 @@ async def handle_list_assets(request: web.Request) -> web.Response:
     return web.json_response({"data": data, "total": total, "limit": limit, "offset": offset})
 
 
-async def handle_search_assets(request: web.Request) -> web.Response:
+async def handle_search_files(request: web.Request) -> web.Response:
     body = await _json_body(request)
     if isinstance(body, web.Response):
         return body
-    service = _asset_service(request)
+    service = _library_service(request)
     data = service.search(
         query=body.get("query") if isinstance(body.get("query"), str) else None,
         tags=_parse_tags(body.get("tags")),
@@ -170,38 +170,38 @@ async def handle_search_assets(request: web.Request) -> web.Response:
     return web.json_response({"data": data, "total": len(data)})
 
 
-async def handle_get_asset(request: web.Request) -> web.Response:
+async def handle_get_file(request: web.Request) -> web.Response:
     try:
-        return web.json_response(_asset_service(request).get_payload(request.match_info["asset_id"]))
+        return web.json_response(_library_service(request).get_payload(request.match_info["file_id"]))
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
 
 
-async def handle_get_asset_content(request: web.Request) -> web.Response:
+async def handle_get_file_content(request: web.Request) -> web.Response:
     try:
-        content = _asset_service(request).get_content(request.match_info["asset_id"])
+        content = _library_service(request).get_content(request.match_info["file_id"])
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
-    return web.json_response({"asset_id": request.match_info["asset_id"], "content": content})
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
+    return web.json_response({"file_id": request.match_info["file_id"], "content": content})
 
 
-async def handle_download_asset(request: web.Request) -> web.StreamResponse:
+async def handle_download_file(request: web.Request) -> web.StreamResponse:
     try:
-        path = _asset_service(request).get_download_path(request.match_info["asset_id"])
+        path = _library_service(request).get_download_path(request.match_info["file_id"])
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
     except FileNotFoundError:
-        return _error_json(404, f"Asset file not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
     return web.FileResponse(path)
 
 
-async def handle_patch_asset(request: web.Request) -> web.Response:
+async def handle_patch_file(request: web.Request) -> web.Response:
     body = await _json_body(request)
     if isinstance(body, web.Response):
         return body
     try:
-        record = _asset_service(request).update_metadata(
-            request.match_info["asset_id"],
+        record = _library_service(request).update_metadata(
+            request.match_info["file_id"],
             tags=_parse_tags(body.get("tags")) if "tags" in body else None,
             category=body.get("category") if "category" in body else None,
             source=body.get("source") if "source" in body else None,
@@ -209,86 +209,86 @@ async def handle_patch_asset(request: web.Request) -> web.Response:
             display_name=body.get("display_name") if "display_name" in body else None,
         )
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
     return web.json_response(record.to_dict())
 
 
-async def handle_replace_asset_file(request: web.Request) -> web.Response:
+async def handle_replace_library_file(request: web.Request) -> web.Response:
     parsed = await _multipart_upload(request)
     if isinstance(parsed, web.Response):
         return parsed
     files, _fields = parsed
     filename, data = files[0]
     try:
-        record = _asset_service(request).replace_file(
-            request.match_info["asset_id"],
+        record = _library_service(request).replace_file(
+            request.match_info["file_id"],
             filename=filename,
             data=data,
         )
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
     except ValueError as exc:
         return _error_json(400, str(exc))
     return web.json_response(record.to_dict())
 
 
-async def handle_archive_asset(request: web.Request) -> web.Response:
+async def handle_archive_file(request: web.Request) -> web.Response:
     try:
-        record = _asset_service(request).archive(request.match_info["asset_id"])
+        record = _library_service(request).archive(request.match_info["file_id"])
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
     return web.json_response(record.to_dict())
 
 
-async def handle_unarchive_asset(request: web.Request) -> web.Response:
+async def handle_unarchive_file(request: web.Request) -> web.Response:
     try:
-        record = _asset_service(request).unarchive(request.match_info["asset_id"])
+        record = _library_service(request).unarchive(request.match_info["file_id"])
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
     return web.json_response(record.to_dict())
 
 
-async def handle_delete_asset(request: web.Request) -> web.Response:
+async def handle_delete_file(request: web.Request) -> web.Response:
     try:
-        record = _asset_service(request).soft_delete(request.match_info["asset_id"])
+        record = _library_service(request).soft_delete(request.match_info["file_id"])
     except KeyError:
-        return _error_json(404, f"Asset not found: {request.match_info['asset_id']}")
+        return _error_json(404, f"Library file not found: {request.match_info['file_id']}")
     return web.json_response(record.to_dict())
 
 
-async def handle_purge_assets(request: web.Request) -> web.Response:
-    purged = _asset_service(request).purge_deleted()
+async def handle_purge_files(request: web.Request) -> web.Response:
+    purged = _library_service(request).purge_deleted()
     return web.json_response({"data": purged, "total": len(purged)})
 
 
-async def handle_reconcile_assets(request: web.Request) -> web.Response:
-    result = _asset_service(request).reconcile()
+async def handle_reconcile_files(request: web.Request) -> web.Response:
+    result = _library_service(request).reconcile()
     return web.json_response(result)
 
 
-async def handle_asset_changelog(request: web.Request) -> web.Response:
-    service = _asset_service(request)
+async def handle_library_changelog(request: web.Request) -> web.Response:
+    service = _library_service(request)
     data = service.read_changelog(
-        asset_id=request.query.get("asset_id") or None,
+        file_id=request.query.get("file_id") or None,
         limit=_int_query(request, "limit", 100, minimum=0),
         offset=_int_query(request, "offset", 0, minimum=0, maximum=100000),
     )
     return web.json_response({"data": data, "total": len(data)})
 
 
-def register_asset_routes(app: web.Application) -> None:
-    """Register user-level asset library routes on an aiohttp app."""
-    app.router.add_post("/api/assets/library", handle_create_asset)
-    app.router.add_get("/api/assets/library", handle_list_assets)
-    app.router.add_post("/api/assets/library/search", handle_search_assets)
-    app.router.add_post("/api/assets/library/reconcile", handle_reconcile_assets)
-    app.router.add_post("/api/assets/library/purge", handle_purge_assets)
-    app.router.add_get("/api/assets/library/changelog", handle_asset_changelog)
-    app.router.add_get("/api/assets/library/{asset_id}/content", handle_get_asset_content)
-    app.router.add_get("/api/assets/library/{asset_id}/download", handle_download_asset)
-    app.router.add_put("/api/assets/library/{asset_id}/file", handle_replace_asset_file)
-    app.router.add_post("/api/assets/library/{asset_id}/archive", handle_archive_asset)
-    app.router.add_post("/api/assets/library/{asset_id}/unarchive", handle_unarchive_asset)
-    app.router.add_delete("/api/assets/library/{asset_id}", handle_delete_asset)
-    app.router.add_patch("/api/assets/library/{asset_id}", handle_patch_asset)
-    app.router.add_get("/api/assets/library/{asset_id}", handle_get_asset)
+def register_library_routes(app: web.Application) -> None:
+    """Register user-level library routes on an aiohttp app."""
+    app.router.add_post("/api/library", handle_create_file)
+    app.router.add_get("/api/library", handle_list_files)
+    app.router.add_post("/api/library/search", handle_search_files)
+    app.router.add_post("/api/library/reconcile", handle_reconcile_files)
+    app.router.add_post("/api/library/purge", handle_purge_files)
+    app.router.add_get("/api/library/changelog", handle_library_changelog)
+    app.router.add_get("/api/library/{file_id}/content", handle_get_file_content)
+    app.router.add_get("/api/library/{file_id}/download", handle_download_file)
+    app.router.add_put("/api/library/{file_id}/file", handle_replace_library_file)
+    app.router.add_post("/api/library/{file_id}/archive", handle_archive_file)
+    app.router.add_post("/api/library/{file_id}/unarchive", handle_unarchive_file)
+    app.router.add_delete("/api/library/{file_id}", handle_delete_file)
+    app.router.add_patch("/api/library/{file_id}", handle_patch_file)
+    app.router.add_get("/api/library/{file_id}", handle_get_file)

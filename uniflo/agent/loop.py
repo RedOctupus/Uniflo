@@ -40,9 +40,10 @@ from uniflo.agent.tools.spawn import SpawnTool
 from uniflo.agent.tools.web import WebFetchTool, WebSearchTool
 from uniflo.agent.tools.workflow import WorkflowTool
 from uniflo.assets.hook import ApplicationAssetHook
-from uniflo.assets.service import AssetLibraryService, AssetService
+from uniflo.assets.service import AssetService
 from uniflo.assets.store import AssetStore
-from uniflo.assets.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
+from uniflo.library.service import LibraryService
+from uniflo.library.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.bus.events import InboundMessage, OutboundMessage
 from uniflo.bus.queue import MessageBus
 from uniflo.command import CommandContext, CommandRouter, register_builtin_commands
@@ -314,7 +315,7 @@ class AgentLoop:
             provider=provider,
             model=self.model,
         )
-        self.asset_library = AssetLibraryService()
+        self.library = LibraryService()
         self._register_default_tools()
         if _tc.my.enable:
             self.tools.register(MyTool(loop=self, modify_allowed=_tc.my.allow_set))
@@ -364,7 +365,7 @@ class AgentLoop:
         ) else None
         extra_read = None
         if allowed_dir:
-            extra_read = [BUILTIN_SKILLS_DIR, self.asset_library.root]
+            extra_read = [BUILTIN_SKILLS_DIR, self.library.root]
         self.tools.register(AskUserTool())
         self.tools.register(
             ReadFileTool(
@@ -389,11 +390,11 @@ class AgentLoop:
                 )
             )
         self.tools.register(NotebookEditTool(workspace=self.workspace, allowed_dir=allowed_dir))
-        self.tools.register(LibraryIndexTool(service=self.asset_library))
-        self.tools.register(LibrarySearchTool(service=self.asset_library))
+        self.tools.register(LibraryIndexTool(service=self.library))
+        self.tools.register(LibrarySearchTool(service=self.library))
         self.tools.register(
             LibraryAttachTool(
-                service=self.asset_library,
+                service=self.library,
                 provider_getter=lambda: self.provider,
             )
         )

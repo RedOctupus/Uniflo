@@ -16,8 +16,8 @@ from typing import Any
 from aiohttp import web
 from loguru import logger
 
-from uniflo.assets.api import register_asset_routes
-from uniflo.assets.service import AssetLibraryService
+from uniflo.library.api import register_library_routes
+from uniflo.library.service import LibraryService
 from uniflo.assets.store import AssetStore
 from uniflo.config.paths import get_media_dir
 from uniflo.runs.second_level_skills import SecondLevelSkillService
@@ -585,7 +585,7 @@ def create_app(
         root=workspace / "skills" / "second_level",
         run_store=run_store,
     )
-    app["asset_library_service"] = AssetLibraryService()
+    app["library_service"] = LibraryService()
 
     app.router.add_get("/v1/chat/completions", handle_chat_completions_get)
     app.router.add_options("/v1/chat/completions", handle_chat_completions_options)
@@ -611,5 +611,5 @@ def create_app(
         "/api/second-level-skills/{skill_id}",
         handle_get_second_level_skill,
     )
-    register_asset_routes(app)
+    register_library_routes(app)
     return app

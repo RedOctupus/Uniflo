@@ -19,8 +19,8 @@ from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.agent.tools.search import GlobTool, GrepTool
 from uniflo.agent.tools.shell import ExecTool
 from uniflo.agent.tools.web import WebFetchTool, WebSearchTool
-from uniflo.assets.service import AssetLibraryService
-from uniflo.assets.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
+from uniflo.library.service import LibraryService
+from uniflo.library.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.bus.events import InboundMessage
 from uniflo.bus.queue import MessageBus
 from uniflo.config.schema import ExecToolConfig, WebToolsConfig
@@ -94,7 +94,7 @@ class SubagentManager:
         self.restrict_to_workspace = restrict_to_workspace
         self.disabled_skills = set(disabled_skills or [])
         self.runner = AgentRunner(provider)
-        self.asset_library = AssetLibraryService()
+        self.library = LibraryService()
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
         self._task_statuses: dict[str, SubagentStatus] = {}
         self._session_tasks: dict[str, set[str]] = {}  # session_key -> {task_id, ...}
@@ -169,7 +169,7 @@ class SubagentManager:
             ) else None
             extra_read = None
             if allowed_dir:
-                extra_read = [BUILTIN_SKILLS_DIR, self.asset_library.root]
+                extra_read = [BUILTIN_SKILLS_DIR, self.library.root]
             tools.register(ReadFileTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
             tools.register(WriteFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
             tools.register(EditFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
@@ -182,11 +182,11 @@ class SubagentManager:
             )
             tools.register(GlobTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
             tools.register(GrepTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
-            tools.register(LibraryIndexTool(service=self.asset_library))
-            tools.register(LibrarySearchTool(service=self.asset_library))
+            tools.register(LibraryIndexTool(service=self.library))
+            tools.register(LibrarySearchTool(service=self.library))
             tools.register(
                 LibraryAttachTool(
-                    service=self.asset_library,
+                    service=self.library,
                     provider_getter=lambda: self.provider,
                 )
             )
