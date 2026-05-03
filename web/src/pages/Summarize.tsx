@@ -23,7 +23,7 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     setBusy(true);
     try {
       const msg = `请总结附件，期望输出格式：${fmt}（以后端模型与工具能力为准）`;
-      const text = await chatMultipart(msg, [...files], sessionId);
+      const { content: text } = await chatMultipart(msg, [...files], sessionId);
       setLastSummary(text?.trim() ? text : "（空回复）");
       toast("处理完成", "ok");
     } catch (e) {

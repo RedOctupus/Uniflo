@@ -9,11 +9,81 @@ from typing import Any
 import pydantic
 from loguru import logger
 from pydantic import BaseModel
+from pydantic.alias_generators import to_camel
 
 from uniflo.config.schema import Config
 
 # Global variable to store current config path (for multi-instance support)
 _current_config_path: Path | None = None
+
+_DBMS_ENV_PREFIX = "UNIFLO_DBMS__"
+# Must stay plain strings (``off`` is a valid ``ui_auth_scope``, not boolean false).
+_DBMS_ENV_STRING_FIELDS = frozenset({"ui_auth_scope", "chat_run_store", "database_url", "jwt_secret"})
+_DBMS_ENV_BOOL_FIELDS = frozenset(
+    {
+        "enabled",
+        "require_auth_for_chat",
+        "allow_public_registration",
+        "workspace_write_requires_admin",
+        "audit_dbms_requests",
+    }
+)
+
+
+def _dbms_env_override_dict() -> dict[str, Any]:
+    """Parse ``UNIFLO_DBMS__*`` from the environment into a ``dbms`` dict (snake_case keys).
+
+    Used so `.env` / shell exports override values from ``config.json`` for DBMS toggles
+    (``Config.model_validate(json)`` alone does not re-read nested env vars).
+    """
+    out: dict[str, Any] = {}
+    plen = len(_DBMS_ENV_PREFIX)
+    for key, raw in os.environ.items():
+        if not key.startswith(_DBMS_ENV_PREFIX):
+            continue
+        tail = key[plen:]
+        if not tail:
+            continue
+        field = tail.lower()
+        val = (raw or "").strip()
+        if val == "":
+            continue
+        if field in _DBMS_ENV_STRING_FIELDS:
+            out[field] = val
+            continue
+        low = val.lower()
+        if field in _DBMS_ENV_BOOL_FIELDS:
+            if low in ("true", "1", "yes", "on"):
+                out[field] = True
+            elif low in ("false", "0", "no", "off"):
+                out[field] = False
+            else:
+                out[field] = val
+            continue
+        try:
+            out[field] = int(val)
+        except ValueError:
+            try:
+                out[field] = float(val)
+            except ValueError:
+                out[field] = val
+    return out
+
+
+def _merge_dbms_env_over_file(data: dict[str, Any]) -> dict[str, Any]:
+    """Overlay ``UNIFLO_DBMS__*`` onto the ``dbms`` section of a config dict."""
+    overrides = _dbms_env_override_dict()
+    if not overrides:
+        return data
+    merged = dict(data)
+    dbms = dict(merged.get("dbms") or {})
+    for k in overrides:
+        dbms.pop(k, None)
+        dbms.pop(to_camel(k), None)
+    for k, v in overrides.items():
+        dbms[k] = v
+    merged["dbms"] = dbms
+    return merged
 
 
 def set_config_path(path: Path) -> None:
@@ -47,6 +117,7 @@ def load_config(config_path: Path | None = None) -> Config:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             data = _migrate_config(data)
+            data = _merge_dbms_env_over_file(data)
             config = Config.model_validate(data)
         except (json.JSONDecodeError, ValueError, pydantic.ValidationError) as e:
             logger.warning(f"Failed to load config from {path}: {e}")

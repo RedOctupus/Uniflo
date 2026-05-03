@@ -1,9 +1,14 @@
+import { useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { ChatSessionProvider } from "@/context/ChatSessionContext";
 import { AppStateProvider, useAppState } from "@/context/AppState";
 import { Layout } from "@/components/Layout";
+import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { ToastHost } from "@/components/ToastHost";
 import { useToast } from "@/hooks/useToast";
+import { fetchRuntimeStatus } from "@/lib/api";
+import { resolveDbmsUiAuthScope } from "@/lib/dbmsUiScope";
+import type { DbmsUiAuthScope } from "@/types/dbms";
 import { AIHome } from "@/pages/AIHome";
 import { Storage } from "@/pages/Storage";
 import { SmartSearch } from "@/pages/SmartSearch";
@@ -13,6 +18,12 @@ import { DriveHealth } from "@/pages/DriveHealth";
 import { Memory } from "@/pages/Memory";
 import { SettingsLayout } from "@/pages/SettingsLayout";
 import { SettingsIndex } from "@/pages/SettingsIndex";
+import { Register } from "@/pages/Register";
+import { SessionDetail } from "@/pages/SessionDetail";
+import { Sessions } from "@/pages/Sessions";
+import { SettingsAccount } from "@/pages/SettingsAccount";
+import { StorageDevices } from "@/pages/StorageDevices";
+import { Login } from "@/pages/Login";
 import { Integrations } from "@/pages/Integrations";
 
 function ApiBanner() {
@@ -36,13 +47,32 @@ function ApiBanner() {
 function Shell() {
   const toast = useToast();
   const push = (m: string, t?: "ok" | "err" | "info") => toast.push(m, t);
+  const [uiScope, setUiScope] = useState<DbmsUiAuthScope>("off");
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const st = await fetchRuntimeStatus();
+      if (!alive) return;
+      const merged = resolveDbmsUiAuthScope(import.meta.env.VITE_DBMS_AUTH_SCOPE, st?.dbms?.ui_auth_scope);
+      setUiScope(merged);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const layout = <Layout onNotify={push} />;
+  const layoutEl = uiScope === "full" ? <ProtectedRoute>{layout}</ProtectedRoute> : layout;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ApiBanner />
       <div className="min-h-0 flex-1">
         <Routes>
-          <Route element={<Layout onNotify={push} />}>
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route element={layoutEl}>
             <Route path="/" element={<AIHome toast={push} />} />
             <Route path="/storage" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
@@ -51,10 +81,58 @@ function Shell() {
             <Route path="/summarize" element={<Summarize toast={push} />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>
               <Route index element={<SettingsIndex />} />
+              <Route
+                path="account"
+                element={
+                  uiScope === "settings" ? (
+                    <ProtectedRoute>
+                      <SettingsAccount />
+                    </ProtectedRoute>
+                  ) : (
+                    <SettingsAccount />
+                  )
+                }
+              />
               <Route path="edit" element={<SafeEdit />} />
               <Route path="health" element={<DriveHealth />} />
               <Route path="memory" element={<Memory />} />
               <Route path="integrations" element={<Integrations />} />
+              <Route
+                path="devices"
+                element={
+                  uiScope === "settings" ? (
+                    <ProtectedRoute>
+                      <StorageDevices />
+                    </ProtectedRoute>
+                  ) : (
+                    <StorageDevices />
+                  )
+                }
+              />
+              <Route
+                path="sessions"
+                element={
+                  uiScope === "settings" ? (
+                    <ProtectedRoute>
+                      <Sessions />
+                    </ProtectedRoute>
+                  ) : (
+                    <Sessions />
+                  )
+                }
+              />
+              <Route
+                path="sessions/:sessionId"
+                element={
+                  uiScope === "settings" ? (
+                    <ProtectedRoute>
+                      <SessionDetail />
+                    </ProtectedRoute>
+                  ) : (
+                    <SessionDetail />
+                  )
+                }
+              />
             </Route>
             <Route path="/safe-edit" element={<Navigate to="/settings/edit" replace />} />
             <Route path="/health" element={<Navigate to="/settings/health" replace />} />

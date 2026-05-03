@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useAppState } from "@/context/AppState";
 import { useChatSession } from "@/context/ChatSessionContext";
 
 function formatTime(ts: number): string {
@@ -18,6 +19,7 @@ function formatTime(ts: number): string {
 export function RightSidebar() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const { rightSidebarCollapsed, setRightSidebarCollapsed } = useAppState();
   const { sessionId, sessions, newConversation, switchSession, removeSession } = useChatSession();
 
   const ordered = useMemo(
@@ -27,18 +29,63 @@ export function RightSidebar() {
 
   const onChatHome = pathname === "/";
 
+  const onNewChat = () => {
+    newConversation();
+    if (!onChatHome) navigate("/");
+  };
+
+  if (rightSidebarCollapsed) {
+    return (
+      <aside className="hidden w-[52px] shrink-0 flex-col items-center gap-3 border-l border-surface-border bg-white py-4 dark:bg-ink md:flex">
+        <button
+          type="button"
+          title="展开会话栏"
+          aria-label="展开会话栏"
+          onClick={() => setRightSidebarCollapsed(false)}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-surface-border text-sm text-ink-muted transition hover:border-brand hover:text-brand"
+        >
+          ◀
+        </button>
+        <button
+          type="button"
+          title="新建对话"
+          aria-label="新建对话"
+          onClick={onNewChat}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90"
+        >
+          +
+        </button>
+        {!onChatHome && (
+          <Link
+            to="/"
+            title="打开 AI 对话页"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-surface-border text-sm text-brand transition hover:bg-brand/5"
+          >
+            ◆
+          </Link>
+        )}
+      </aside>
+    );
+  }
+
   return (
     <aside className="hidden w-[220px] shrink-0 flex-col border-l border-surface-border bg-white py-4 pl-3 pr-2 dark:bg-ink md:flex">
-      <div className="mb-3 px-1">
+      <div className="mb-3 flex items-center justify-between gap-1 px-1">
         <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">对话</p>
+        <button
+          type="button"
+          title="收起会话栏"
+          aria-label="收起会话栏"
+          onClick={() => setRightSidebarCollapsed(true)}
+          className="shrink-0 rounded-lg p-1.5 text-xs text-ink-muted transition hover:bg-surface-card hover:text-brand"
+        >
+          ▶
+        </button>
       </div>
 
       <button
         type="button"
-        onClick={() => {
-          newConversation();
-          if (!onChatHome) navigate("/");
-        }}
+        onClick={onNewChat}
         className="mb-4 w-full rounded-xl bg-brand px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90"
       >
         + 新建对话

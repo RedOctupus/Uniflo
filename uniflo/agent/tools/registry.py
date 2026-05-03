@@ -70,6 +70,12 @@ class ToolRegistry:
         self._cached_definitions = builtins + mcp_tools
         return self._cached_definitions
 
+    def get_definitions_excluding(self, exclude: frozenset[str] | set[str]) -> list[dict[str, Any]]:
+        """Return tool schemas omitting names in *exclude* (for per-request policy)."""
+        if not exclude:
+            return self.get_definitions()
+        return [s for s in self.get_definitions() if self._schema_name(s) not in exclude]
+
     def prepare_call(
         self,
         name: str,

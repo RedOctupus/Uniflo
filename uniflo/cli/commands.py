@@ -639,7 +639,22 @@ def serve(
             raise typer.Exit(br.returncode)
         console.print("[green]✓[/green] 已生成 web/dist\n")
 
-    api_app = create_app(agent_loop, model_name=model_name, request_timeout=timeout)
+    if runtime_config.dbms.enabled:
+        try:
+            import asyncpg  # noqa: F401
+        except ImportError:
+            console.print(
+                "[red]已启用 DBMS（config / UNIFLO_DBMS__ENABLED），但未安装 asyncpg。[/red]请执行："
+                "[cyan]pip install 'uniflo[dbms]'[/cyan]"
+            )
+            raise typer.Exit(1)
+
+    api_app = create_app(
+        agent_loop,
+        model_name=model_name,
+        request_timeout=timeout,
+        runtime_config=runtime_config,
+    )
     if api_app.get("web_dist"):
         console.print(
             f"  [cyan]Web UI[/cyan]   : http://{host}:{port}/  "
@@ -662,6 +677,91 @@ def serve(
     api_app.on_cleanup.append(on_cleanup)
 
     web.run_app(api_app, host=host, port=port, print=lambda msg: logger.info(msg))
+
+
+@app.command("dbms-migrate")
+def dbms_migrate(
+    revision: str = typer.Option("head", "--revision", "-r", help="Alembic target revision"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to uniflo config.json"),
+):
+    """Run Alembic migrations for the DBMS PostgreSQL schema (requires uniflo[dbms])."""
+    _load_dotenv_for_cli()
+    try:
+        from alembic import command
+        from alembic.config import Config as AlembicConfig
+    except ImportError as exc:
+        console.print(
+            "[red]未安装 Alembic。[/red]请执行：[cyan]pip install 'uniflo[dbms]'[/cyan]"
+        )
+        raise typer.Exit(1) from exc
+
+    from uniflo.config.loader import load_config
+
+    cfg_path = Path(config).expanduser().resolve() if config else None
+    rt = load_config(cfg_path)
+    if not os.environ.get("UNIFLO_DBMS__DATABASE_URL", "").strip():
+        os.environ["UNIFLO_DBMS__DATABASE_URL"] = rt.dbms.database_url
+
+    repo_root = Path(__file__).resolve().parents[2]
+    ini_path = repo_root / "alembic.ini"
+    if not ini_path.is_file():
+        console.print(f"[red]未找到 {ini_path}。[/red]")
+        raise typer.Exit(1)
+
+    alembic_cfg = AlembicConfig(str(ini_path))
+    command.upgrade(alembic_cfg, revision)
+    console.print(f"[green]✓[/green] DBMS migrations upgraded to [cyan]{revision}[/cyan]")
+
+
+@app.command("dbms-migrate-data")
+def dbms_migrate_data(
+    username: str = typer.Option(..., "--username", "-u", help="sys_users.username to own imported rows"),
+    runs_json: Path | None = typer.Option(
+        None,
+        "--runs-json",
+        help="Path to runs.json (default: <workspace>/runs/runs.json)",
+    ),
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="Workspace root"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to uniflo config.json"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report counts only; no writes"),
+    batch_size: int = typer.Option(50, "--batch-size", help="Transaction batch size"),
+):
+    """Import workspace/runs/runs.json into PostgreSQL dbms_chat_* (idempotent by source_run_id)."""
+    _load_dotenv_for_cli()
+    from uniflo.config.loader import load_config
+
+    cfg_path = Path(config).expanduser().resolve() if config else None
+    rt = load_config(cfg_path)
+    dsn = os.environ.get("UNIFLO_DBMS__DATABASE_URL", "").strip() or rt.dbms.database_url
+    if not dsn:
+        console.print("[red]缺少数据库 URL：设置 UNIFLO_DBMS__DATABASE_URL 或在配置中填写 dbms.database_url。[/red]")
+        raise typer.Exit(1)
+
+    ws = Path(workspace).expanduser().resolve() if workspace else Path(rt.workspace_path).resolve()
+    path = runs_json.expanduser().resolve() if runs_json else ws / "runs" / "runs.json"
+    if not path.is_file():
+        console.print(f"[red]未找到 runs 文件：{path}[/red]")
+        raise typer.Exit(1)
+
+    from uniflo.dbms.migrate_runs_json import run_import_sync
+
+    try:
+        sess_c, ins, skip = run_import_sync(
+            dsn,
+            user_id=username,
+            runs_path=path,
+            dry_run=dry_run,
+            batch_size=batch_size,
+        )
+    except Exception as exc:
+        console.print(f"[red]导入失败：{exc}[/red]")
+        raise typer.Exit(1) from exc
+
+    mode = "dry-run" if dry_run else "done"
+    console.print(
+        f"[green]✓[/green] dbms-migrate-data [{mode}]: "
+        f"session_created={sess_c}, to_insert_or_inserted={ins}, skipped_existing={skip}"
+    )
 
 
 # ============================================================================

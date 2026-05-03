@@ -897,6 +897,45 @@ class OpenAICompatProvider(LLMProvider):
             reasoning_content=reasoning_content,
         )
 
+    def _streaming_choice_texts(self, choice: Any) -> tuple[str | None, str | None]:
+        """从流式单个 choice 取出正文与推理增量（与 :meth:`_parse_chunks` 字段一致）。
+
+        部分 OpenAI 兼容服务（含 DeepSeek）在 ``delta.content`` 上返回 list 片段或
+        与 SDK 属性不一致；旧逻辑仅用 ``getattr(delta, 'content')`` 易导致整段流式
+        期间从未调用 ``on_content_delta``，最后在循环外一次性下发 ``result.content``。
+        """
+        if choice is None:
+            return None, None
+        ch = self._maybe_mapping(choice)
+        if ch is not None:
+            delta_obj = ch.get("delta")
+        else:
+            delta_obj = getattr(choice, "delta", None)
+
+        dm = self._maybe_mapping(delta_obj)
+        if dm is not None:
+            content = self._extract_text_content(dm.get("content"))
+            reasoning = self._extract_text_content(dm.get("reasoning_content"))
+            if not reasoning:
+                reasoning = self._extract_text_content(dm.get("reasoning"))
+            return content, reasoning
+        if delta_obj is None:
+            return None, None
+        content = self._extract_text_content(getattr(delta_obj, "content", None))
+        reasoning = self._extract_text_content(getattr(delta_obj, "reasoning_content", None))
+        if not reasoning:
+            reasoning = self._extract_text_content(getattr(delta_obj, "reasoning", None))
+        return content, reasoning
+
+    def _streaming_chunk_choices(self, chunk: Any) -> list[Any]:
+        """兼容 SDK 对象与原始 dict chunk。"""
+        cm = self._maybe_mapping(chunk)
+        if cm is not None:
+            raw = cm.get("choices")
+            return raw if isinstance(raw, list) else []
+        raw = getattr(chunk, "choices", None)
+        return list(raw) if raw else []
+
     @classmethod
     def _parse_chunks(cls, chunks: list[Any]) -> LLMResponse:
         content_parts: list[str] = []
@@ -1134,6 +1173,7 @@ class OpenAICompatProvider(LLMProvider):
         reasoning_effort: str | None = None,
         tool_choice: str | dict[str, Any] | None = None,
         on_content_delta: Callable[[str], Awaitable[None]] | None = None,
+        on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> LLMResponse:
         idle_timeout_s = int(os.environ.get("UNIFLO_STREAM_IDLE_TIMEOUT_S", "90"))
         try:
@@ -1184,7 +1224,11 @@ class OpenAICompatProvider(LLMProvider):
                 reasoning_effort, tool_choice,
             )
             kwargs["stream"] = True
-            kwargs["stream_options"] = {"include_usage": True}
+            # 少数兼容网关对 stream_options 处理异常；默认开启，可用环境变量关闭
+            if os.environ.get("UNIFLO_OPENAI_STREAM_INCLUDE_USAGE", "1").strip().lower() not in (
+                "0", "false", "no", "off",
+            ):
+                kwargs["stream_options"] = {"include_usage": True}
             stream = await self._client.chat.completions.create(**kwargs)
             chunks: list[Any] = []
             stream_iter = stream.__aiter__()
@@ -1198,12 +1242,15 @@ class OpenAICompatProvider(LLMProvider):
                 except StopAsyncIteration:
                     break
                 chunks.append(chunk)
-                if on_content_delta and chunk.choices:
-                    text = getattr(chunk.choices[0].delta, "content", None)
-                    if text:
+                for sch in self._streaming_chunk_choices(chunk):
+                    c_text, r_text = self._streaming_choice_texts(sch)
+                    if on_content_delta and c_text:
                         streamed_content = True
-                        await on_content_delta(text)
+                        await on_content_delta(c_text)
+                    if on_reasoning_delta and r_text:
+                        await on_reasoning_delta(r_text)
             result = self._parse_chunks(chunks)
+            # 仅当整段流式期间从未下发过正文时，才用聚合结果兜底（避免重复整段）
             if on_content_delta and not streamed_content and result.content:
                 await on_content_delta(result.content)
             return result

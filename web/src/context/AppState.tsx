@@ -26,8 +26,11 @@ const LS = {
   voice: "uniflo.voiceInput",
   desktopAlerts: "uniflo.desktopAlerts",
   sidebarCollapsed: "uniflo.sidebarCollapsed",
+  rightSidebarCollapsed: "uniflo.rightSidebarCollapsed",
   recentSearches: "uniflo.recentSearches",
   apiConnected: "uniflo.apiConnected",
+  aiWebSearch: "uniflo.aiWebSearch",
+  aiWorkspaceSearch: "uniflo.aiWorkspaceSearch",
 };
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -58,10 +61,19 @@ type AppStateValue = {
   setDesktopAlerts: (v: boolean) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (v: boolean) => void;
+  /** 右侧「对话 / 历史会话」栏是否收起（宽屏） */
+  rightSidebarCollapsed: boolean;
+  setRightSidebarCollapsed: (v: boolean) => void;
   recentSearches: string[];
   addRecentSearch: (q: string) => void;
   apiConnected: boolean | null;
   setApiConnected: (v: boolean | null) => void;
+  /** 是否在对话中允许联网搜索（web_search / web_fetch） */
+  aiWebSearch: boolean;
+  setAiWebSearch: (v: boolean) => void;
+  /** 是否允许在工作区/用户文件夹内检索（grep / glob / list_dir） */
+  aiWorkspaceSearch: boolean;
+  setAiWorkspaceSearch: (v: boolean) => void;
 };
 
 const Ctx = createContext<AppStateValue | null>(null);
@@ -103,6 +115,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsedState] = useState(
     () => localStorage.getItem(LS.sidebarCollapsed) === "true",
   );
+  const [rightSidebarCollapsed, setRightSidebarCollapsedState] = useState(
+    () => localStorage.getItem(LS.rightSidebarCollapsed) === "true",
+  );
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadJson(LS.recentSearches, []));
   const [apiConnected, setApiConnectedState] = useState<boolean | null>(() => {
     const v = localStorage.getItem(LS.apiConnected);
@@ -110,6 +125,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     if (v === "0") return false;
     return null;
   });
+  const [aiWebSearch, setAiWebSearchState] = useState(
+    () => localStorage.getItem(LS.aiWebSearch) !== "false",
+  );
+  const [aiWorkspaceSearch, setAiWorkspaceSearchState] = useState(
+    () => localStorage.getItem(LS.aiWorkspaceSearch) !== "false",
+  );
 
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -182,6 +203,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(LS.sidebarCollapsed, v ? "true" : "false");
   }, []);
 
+  const setRightSidebarCollapsed = useCallback((v: boolean) => {
+    setRightSidebarCollapsedState(v);
+    localStorage.setItem(LS.rightSidebarCollapsed, v ? "true" : "false");
+  }, []);
+
   const addRecentSearch = useCallback((q: string) => {
     const t = q.trim();
     if (!t) return;
@@ -197,6 +223,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     if (v === true) localStorage.setItem(LS.apiConnected, "1");
     else if (v === false) localStorage.setItem(LS.apiConnected, "0");
     else localStorage.removeItem(LS.apiConnected);
+  }, []);
+
+  const setAiWebSearch = useCallback((v: boolean) => {
+    setAiWebSearchState(v);
+    localStorage.setItem(LS.aiWebSearch, v ? "true" : "false");
+  }, []);
+
+  const setAiWorkspaceSearch = useCallback((v: boolean) => {
+    setAiWorkspaceSearchState(v);
+    localStorage.setItem(LS.aiWorkspaceSearch, v ? "true" : "false");
   }, []);
 
   const value = useMemo(
@@ -217,10 +253,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setDesktopAlerts,
       sidebarCollapsed,
       setSidebarCollapsed,
+      rightSidebarCollapsed,
+      setRightSidebarCollapsed,
       recentSearches,
       addRecentSearch,
       apiConnected,
       setApiConnected,
+      aiWebSearch,
+      setAiWebSearch,
+      aiWorkspaceSearch,
+      setAiWorkspaceSearch,
     }),
     [
       theme,
@@ -239,10 +281,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setDesktopAlerts,
       sidebarCollapsed,
       setSidebarCollapsed,
+      rightSidebarCollapsed,
+      setRightSidebarCollapsed,
       recentSearches,
       addRecentSearch,
       apiConnected,
       setApiConnected,
+      aiWebSearch,
+      setAiWebSearch,
+      aiWorkspaceSearch,
+      setAiWorkspaceSearch,
     ],
   );
 

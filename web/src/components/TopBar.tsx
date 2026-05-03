@@ -1,13 +1,19 @@
 import { useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/context/AuthContext";
 import { useAppState } from "@/context/AppState";
 import { fetchHealth } from "@/lib/api";
 
 export function TopBar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "err" | "info") => void }) {
+  const navigate = useNavigate();
+  const { user, isAuthenticated, logout } = useAuth();
   const {
     theme,
     setTheme,
     sidebarCollapsed,
     setSidebarCollapsed,
+    rightSidebarCollapsed,
+    setRightSidebarCollapsed,
     setApiConnected,
   } = useAppState();
 
@@ -44,6 +50,14 @@ export function TopBar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
         >
           侧栏
         </button>
+        <button
+          type="button"
+          className="hidden rounded-lg border border-surface-border px-2 py-1 text-xs font-medium text-ink-muted hover:border-brand hover:text-brand md:inline"
+          onClick={() => setRightSidebarCollapsed(!rightSidebarCollapsed)}
+          title={rightSidebarCollapsed ? "展开右侧会话栏" : "收起右侧会话栏"}
+        >
+          会话栏
+        </button>
         <div className="flex items-center gap-2">
           <span className="text-lg text-brand">◆</span>
           <span className="font-semibold text-ink dark:text-white">Uniflo</span>
@@ -66,12 +80,35 @@ export function TopBar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
         >
           🌓
         </button>
-        <div
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-brand/15 text-sm font-semibold text-brand"
-          title="用户"
+        {isAuthenticated ? (
+          <button
+            type="button"
+            className="inline-flex max-w-[5.5rem] shrink-0 items-center justify-center rounded-lg border border-surface-border px-2 py-1.5 text-[11px] font-medium leading-tight text-ink-muted hover:border-warn/50 hover:text-warn sm:max-w-none sm:px-2.5 sm:text-xs"
+            title="退出 DBMS 登录"
+            onClick={() => {
+              void (async () => {
+                try {
+                  await logout();
+                  onNotify("已退出登录", "ok");
+                  navigate("/login");
+                } catch {
+                  onNotify("退出失败", "err");
+                }
+              })();
+            }}
+          >
+            退出登录
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent bg-brand/15 text-sm font-semibold text-brand transition hover:border-brand/40 hover:bg-brand/25"
+          title={isAuthenticated ? `账号（${user?.username ?? ""}）` : "登录、注册与账号安全"}
+          aria-label={isAuthenticated ? "打开账号与安全" : "打开登录与账号安全"}
+          onClick={() => navigate("/settings/account")}
         >
-          U
-        </div>
+          {(user?.username?.trim().charAt(0) || "U").toUpperCase()}
+        </button>
       </div>
     </header>
   );

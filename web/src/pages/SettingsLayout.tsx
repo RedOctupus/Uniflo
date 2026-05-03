@@ -2,6 +2,9 @@ import { NavLink, Outlet } from "react-router-dom";
 
 const SUB = [
   { to: "/settings", end: true, label: "常规" },
+  { to: "/settings/account", end: false, label: "账号安全" },
+  { to: "/settings/devices", end: false, label: "存储设备" },
+  { to: "/settings/sessions", end: false, label: "会话历史" },
   { to: "/settings/edit", end: false, label: "安全编辑" },
   { to: "/settings/health", end: false, label: "磁盘健康" },
   { to: "/settings/memory", end: false, label: "记忆" },

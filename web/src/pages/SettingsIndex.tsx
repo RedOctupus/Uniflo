@@ -18,6 +18,8 @@ export function SettingsIndex() {
     setDesktopAlerts,
     sidebarCollapsed,
     setSidebarCollapsed,
+    rightSidebarCollapsed,
+    setRightSidebarCollapsed,
   } = useAppState();
 
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -64,6 +66,17 @@ export function SettingsIndex() {
         >
           <span className="font-medium text-ink dark:text-white">侧栏折叠</span>
           <span className="text-sm text-ink-muted">{sidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
+        </button>
+        <button
+          type="button"
+          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
+          onClick={() => {
+            setRightSidebarCollapsed(!rightSidebarCollapsed);
+            toast(rightSidebarCollapsed ? "右侧会话栏已展开" : "右侧会话栏已收起", "ok");
+          }}
+        >
+          <span className="font-medium text-ink dark:text-white">会话栏折叠</span>
+          <span className="text-sm text-ink-muted">{rightSidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
         </button>
       </section>
 
