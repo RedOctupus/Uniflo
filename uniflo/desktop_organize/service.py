@@ -27,6 +27,24 @@ DEFAULT_MAX_SNAPSHOTS = 20
 DEFAULT_MAX_PLANS = 20
 DEFAULT_MAX_TOP_LEVEL_ENTRIES = 120
 
+_DOCUMENT_EXTENSIONS = {
+    ".csv",
+    ".doc",
+    ".docx",
+    ".json",
+    ".md",
+    ".pdf",
+    ".ppt",
+    ".pptx",
+    ".rtf",
+    ".txt",
+    ".xls",
+    ".xlsx",
+}
+_IMAGE_EXTENSIONS = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp"}
+_MEDIA_EXTENSIONS = {".avi", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".wav", ".wmv"}
+_ARCHIVE_EXTENSIONS = {".7z", ".gz", ".rar", ".tar", ".zip"}
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -70,6 +88,19 @@ def _json_only(raw: str) -> str:
     if start >= 0 and end >= start:
         return text[start : end + 1]
     return text
+
+
+def _fallback_folder_for_entry(name: str) -> str:
+    suffix = Path(name).suffix.lower()
+    if suffix in _DOCUMENT_EXTENSIONS:
+        return "Documents"
+    if suffix in _IMAGE_EXTENSIONS:
+        return "Images"
+    if suffix in _MEDIA_EXTENSIONS:
+        return "Media"
+    if suffix in _ARCHIVE_EXTENSIONS:
+        return "Archives"
+    return "Other Files"
 
 
 @dataclass(slots=True)
@@ -302,7 +333,10 @@ class DesktopOrganizeService:
             max_tokens=2500,
         )
         raw = response.content or ""
-        payload = json.loads(_json_only(raw))
+        try:
+            payload = json.loads(_json_only(raw))
+        except json.JSONDecodeError:
+            payload = self._fallback_plan_payload(desktop_root, plan_input)
         if not isinstance(payload, dict):
             raise ValueError("Desktop organize planner returned invalid JSON")
         summary = str(payload.get("summary") or "").strip()
@@ -338,6 +372,48 @@ class DesktopOrganizeService:
                 },
             )
         return plan
+
+    def _fallback_plan_payload(
+        self,
+        desktop_root: Path,
+        plan_input: DesktopPlanInput,
+    ) -> dict[str, Any]:
+        operations: list[dict[str, str]] = []
+        folders: set[str] = set()
+        for entry in plan_input.top_level_entries:
+            if entry.get("type") != "file":
+                continue
+            name = entry.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            folder = _fallback_folder_for_entry(name)
+            destination = f"{folder}/{name}"
+            if (desktop_root / destination).exists():
+                continue
+            if folder not in folders:
+                operations.append(
+                    {
+                        "op": "mkdir",
+                        "path": folder,
+                        "reason": "Fallback folder for desktop files",
+                    }
+                )
+                folders.add(folder)
+            operations.append(
+                {
+                    "op": "move",
+                    "source": name,
+                    "destination": destination,
+                    "reason": "Fallback move after planner returned invalid JSON",
+                }
+            )
+        return {
+            "summary": (
+                "LLM planner returned invalid JSON, so Uniflo generated a conservative "
+                "local desktop organize plan."
+            ),
+            "operations": operations,
+        }
 
     def _build_plan_prompt(self, plan_input: DesktopPlanInput) -> str:
         rules = {

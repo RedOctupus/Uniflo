@@ -43,6 +43,27 @@ class _DesktopPlanProvider(LLMProvider):
         )
 
 
+class _RawDesktopPlanProvider(LLMProvider):
+    def __init__(self, content: str) -> None:
+        super().__init__()
+        self._content = content
+
+    def get_default_model(self) -> str:
+        return "fake-model"
+
+    async def chat(
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] | None = None,
+        model: str | None = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
+        tool_choice: str | dict[str, object] | None = None,
+    ) -> LLMResponse:
+        return LLMResponse(content=self._content, finish_reason="stop")
+
+
 @pytest.mark.asyncio
 async def test_desktop_organize_service_plans_applies_and_restores(tmp_path: Path):
     desktop = tmp_path / "Desktop"
@@ -80,6 +101,34 @@ async def test_desktop_organize_service_plans_applies_and_restores(tmp_path: Pat
     restored = service.restore_snapshot(result["snapshot"]["snapshot_id"])
     assert restored["snapshot"]["snapshot_id"] == result["snapshot"]["snapshot_id"]
     assert (desktop / "notes.txt").read_text(encoding="utf-8") == "notes"
+
+
+@pytest.mark.asyncio
+async def test_desktop_organize_falls_back_when_planner_returns_invalid_json(tmp_path: Path):
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    (desktop / "notes.txt").write_text("notes", encoding="utf-8")
+    (desktop / "photo.png").write_bytes(b"png")
+
+    provider = _RawDesktopPlanProvider("")
+    service = DesktopOrganizeService(
+        desktop_root=desktop,
+        state_root=tmp_path / "desktop-organize",
+        provider_getter=lambda: provider,
+        model_getter=lambda: "fake-model",
+    )
+
+    plan = await service.build_plan({"byTopic": True})
+
+    assert "invalid JSON" in plan.summary
+    destinations = {
+        operation.destination
+        for operation in plan.operations
+        if operation.op == "move"
+    }
+    assert "Documents/notes.txt" in destinations
+    assert "Images/photo.png" in destinations
+    assert (desktop / "notes.txt").is_file()
 
 
 @pytest.mark.asyncio
