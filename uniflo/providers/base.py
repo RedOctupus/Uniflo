@@ -32,7 +32,7 @@ class ToolCallRequest:
             "type": "function",
             "function": {
                 "name": self.name,
-                "arguments": json.dumps(self.arguments, ensure_ascii=False),
+                "arguments": json.dumps(self.arguments, ensure_ascii=False, default=str),
             },
         }
         if self.extra_content:
@@ -53,7 +53,7 @@ class LLMResponse:
     usage: dict[str, int] = field(default_factory=dict)
     retry_after: float | None = None  # Provider supplied retry wait in seconds.
     reasoning_content: str | None = None  # Kimi, DeepSeek-R1, MiMo etc.
-    thinking_blocks: list[dict] | None = None  # Anthropic extended thinking
+    thinking_blocks: list[dict] | None = None  # Native Messages-style extended thinking payloads
     # Structured error metadata used by retry policy when finish_reason == "error".
     error_status_code: int | None = None
     error_kind: str | None = None  # e.g. "timeout", "connection"
@@ -216,7 +216,7 @@ class LLMProvider(ABC):
 
     @staticmethod
     def _tool_name(tool: dict[str, Any]) -> str:
-        """Extract tool name from either OpenAI or Anthropic-style tool schemas."""
+        """Extract tool name from OpenAI-style or Messages-style tool schemas."""
         name = tool.get("name")
         if isinstance(name, str):
             return name

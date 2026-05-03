@@ -14,7 +14,13 @@ from uniflo.agent.hook import AgentHook, AgentHookContext
 from uniflo.utils.prompt_templates import render_template
 from uniflo.agent.runner import AgentRunSpec, AgentRunner
 from uniflo.agent.skills import BUILTIN_SKILLS_DIR
-from uniflo.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+from uniflo.agent.tools.filesystem import (
+    EditFileTool,
+    ListDirTool,
+    ReadFileTool,
+    WriteFileTool,
+    user_home_extra_read_dirs,
+)
 from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.agent.tools.search import GlobTool, GrepTool
 from uniflo.agent.tools.shell import ExecTool
@@ -51,7 +57,7 @@ class _SubagentHook(AgentHook):
 
     async def before_execute_tools(self, context: AgentHookContext) -> None:
         for tool_call in context.tool_calls:
-            args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
+            args_str = json.dumps(tool_call.arguments, ensure_ascii=False, default=str)
             logger.debug(
                 "Subagent [{}] executing: {} with arguments: {}",
                 self._task_id, tool_call.name, args_str,
@@ -160,14 +166,16 @@ class SubagentManager:
         try:
             # Build subagent tools (no message tool, no spawn tool)
             tools = ToolRegistry()
-            allowed_dir = self.workspace if (self.restrict_to_workspace or self.exec_config.sandbox) else None
-            extra_read = [BUILTIN_SKILLS_DIR] if allowed_dir else None
+            allowed_dir = self.workspace if self.restrict_to_workspace else None
+            extra_read: list[Path] | None = None
+            if allowed_dir:
+                extra_read = [BUILTIN_SKILLS_DIR, *user_home_extra_read_dirs()]
             tools.register(ReadFileTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
             tools.register(WriteFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
             tools.register(EditFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
-            tools.register(ListDirTool(workspace=self.workspace, allowed_dir=allowed_dir))
-            tools.register(GlobTool(workspace=self.workspace, allowed_dir=allowed_dir))
-            tools.register(GrepTool(workspace=self.workspace, allowed_dir=allowed_dir))
+            tools.register(ListDirTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
+            tools.register(GlobTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
+            tools.register(GrepTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
             if self.exec_config.enable:
                 tools.register(ExecTool(
                     working_dir=str(self.workspace),

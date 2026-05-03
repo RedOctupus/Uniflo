@@ -26,10 +26,13 @@ const LS = {
   voice: "uniflo.voiceInput",
   desktopAlerts: "uniflo.desktopAlerts",
   sidebarCollapsed: "uniflo.sidebarCollapsed",
+  rightSidebarCollapsed: "uniflo.rightSidebarCollapsed",
   recentSearches: "uniflo.recentSearches",
   apiConnected: "uniflo.apiConnected",
   aiWebSearch: "uniflo.aiWebSearch",
   aiWorkspaceSearch: "uniflo.aiWorkspaceSearch",
+  taskWorkspaceMode: "uniflo.taskWorkspaceMode",
+  workspaceLedgerAlerts: "uniflo.workspaceLedgerAlerts",
 };
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -60,6 +63,8 @@ type AppStateValue = {
   setDesktopAlerts: (v: boolean) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (v: boolean) => void;
+  rightSidebarCollapsed: boolean;
+  setRightSidebarCollapsed: (v: boolean) => void;
   recentSearches: string[];
   addRecentSearch: (q: string) => void;
   apiConnected: boolean | null;
@@ -70,6 +75,12 @@ type AppStateValue = {
   /** 是否允许在工作区/用户文件夹内检索（grep / glob / list_dir） */
   aiWorkspaceSearch: boolean;
   setAiWorkspaceSearch: (v: boolean) => void;
+  /** 显式「大任务 / 任务工作区」模式：每轮在未绑定已有任务时也创建/复用任务工作区（不再依赖复杂度推断） */
+  taskWorkspaceMode: boolean;
+  setTaskWorkspaceMode: (v: boolean) => void;
+  /** 轮询当前任务工作区账本，任意字段变化时用弹框提示 */
+  workspaceLedgerAlerts: boolean;
+  setWorkspaceLedgerAlerts: (v: boolean) => void;
 };
 
 const Ctx = createContext<AppStateValue | null>(null);
@@ -111,6 +122,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsedState] = useState(
     () => localStorage.getItem(LS.sidebarCollapsed) === "true",
   );
+  const [rightSidebarCollapsed, setRightSidebarCollapsedState] = useState(
+    () => localStorage.getItem(LS.rightSidebarCollapsed) === "true",
+  );
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadJson(LS.recentSearches, []));
   const [apiConnected, setApiConnectedState] = useState<boolean | null>(() => {
     const v = localStorage.getItem(LS.apiConnected);
@@ -123,6 +137,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
   const [aiWorkspaceSearch, setAiWorkspaceSearchState] = useState(
     () => localStorage.getItem(LS.aiWorkspaceSearch) !== "false",
+  );
+  const [taskWorkspaceMode, setTaskWorkspaceModeState] = useState(
+    () => localStorage.getItem(LS.taskWorkspaceMode) === "true",
+  );
+  const [workspaceLedgerAlerts, setWorkspaceLedgerAlertsState] = useState(
+    () => localStorage.getItem(LS.workspaceLedgerAlerts) !== "false",
   );
 
   const [systemDark, setSystemDark] = useState(
@@ -196,6 +216,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(LS.sidebarCollapsed, v ? "true" : "false");
   }, []);
 
+  const setRightSidebarCollapsed = useCallback((v: boolean) => {
+    setRightSidebarCollapsedState(v);
+    localStorage.setItem(LS.rightSidebarCollapsed, v ? "true" : "false");
+  }, []);
+
   const addRecentSearch = useCallback((q: string) => {
     const t = q.trim();
     if (!t) return;
@@ -223,6 +248,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(LS.aiWorkspaceSearch, v ? "true" : "false");
   }, []);
 
+  const setTaskWorkspaceMode = useCallback((v: boolean) => {
+    setTaskWorkspaceModeState(v);
+    localStorage.setItem(LS.taskWorkspaceMode, v ? "true" : "false");
+  }, []);
+
+  const setWorkspaceLedgerAlerts = useCallback((v: boolean) => {
+    setWorkspaceLedgerAlertsState(v);
+    localStorage.setItem(LS.workspaceLedgerAlerts, v ? "true" : "false");
+  }, []);
+
   const value = useMemo(
     () => ({
       theme,
@@ -241,6 +276,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setDesktopAlerts,
       sidebarCollapsed,
       setSidebarCollapsed,
+      rightSidebarCollapsed,
+      setRightSidebarCollapsed,
       recentSearches,
       addRecentSearch,
       apiConnected,
@@ -249,6 +286,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setAiWebSearch,
       aiWorkspaceSearch,
       setAiWorkspaceSearch,
+      taskWorkspaceMode,
+      setTaskWorkspaceMode,
+      workspaceLedgerAlerts,
+      setWorkspaceLedgerAlerts,
     }),
     [
       theme,
@@ -267,6 +308,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setDesktopAlerts,
       sidebarCollapsed,
       setSidebarCollapsed,
+      rightSidebarCollapsed,
+      setRightSidebarCollapsed,
       recentSearches,
       addRecentSearch,
       apiConnected,
@@ -275,6 +318,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setAiWebSearch,
       aiWorkspaceSearch,
       setAiWorkspaceSearch,
+      taskWorkspaceMode,
+      setTaskWorkspaceMode,
+      workspaceLedgerAlerts,
+      setWorkspaceLedgerAlerts,
     ],
   );
 

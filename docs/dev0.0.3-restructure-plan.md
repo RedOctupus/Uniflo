@@ -327,7 +327,7 @@ LLM provider adapters.
 Responsibilities:
 
 - OpenAI-compatible provider support
-- Anthropic, Azure, GitHub Copilot, or other provider adapters
+- Azure, GitHub Copilot, or other provider adapters
 - streaming and non-streaming request handling
 - provider error normalization
 

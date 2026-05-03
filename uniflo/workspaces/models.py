@@ -124,6 +124,7 @@ class TaskWorkspaceRecord:
     metadata: dict[str, Any]
     created_at: str
     updated_at: str
+    locked_root_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -140,6 +141,7 @@ class TaskWorkspaceRecord:
         raw_runs = data.get("run_ids")
         metadata = data.get("metadata")
         execution_plan = data.get("execution_plan")
+        locked_root_id = data.get("locked_root_id")
         return cls(
             id=str(data["id"]),
             title=str(data.get("title") or ""),
@@ -167,4 +169,5 @@ class TaskWorkspaceRecord:
             metadata=metadata if isinstance(metadata, dict) else {},
             created_at=str(data.get("created_at") or ""),
             updated_at=str(data.get("updated_at") or ""),
+            locked_root_id=locked_root_id,
         )

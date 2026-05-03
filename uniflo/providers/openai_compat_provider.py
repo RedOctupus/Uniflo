@@ -1,4 +1,4 @@
-"""OpenAI-compatible provider for all non-Anthropic LLM APIs."""
+"""OpenAI-compatible provider for gateways and HTTP endpoints using the Chat Completions schema."""
 
 from __future__ import annotations
 
@@ -69,6 +69,26 @@ _THINKING_STYLE_MAP: dict[str, Any] = {
     "enable_thinking": lambda on: {"enable_thinking": on},
     "reasoning_split": lambda on: {"reasoning_split": on},
 }
+
+
+def _model_suggests_reasoning_roundtrip(model_name: str) -> bool:
+    """Heuristic: model slugs that commonly require reasoning_content replay.
+
+    Config ``reasoning_effort`` may be unset while the hosted model still emits
+    a chain-of-thought; without replay the next request fails (e.g. DashScope,
+    OpenRouter Qwen3 thinking variants).
+    """
+    n = (model_name or "").lower()
+    if not n:
+        return False
+    if "thinking" in n or "reasoner" in n or "qwq" in n:
+        return True
+    if "qwen3" in n or "deepseek-r1" in n:
+        return True
+    for tok in ("gpt-5", "o1-", "/o1", "o3", "o4-mini", "o4-"):
+        if tok in n:
+            return True
+    return False
 
 
 def _is_kimi_thinking_model(model_name: str) -> bool:
@@ -339,10 +359,10 @@ class OpenAICompatProvider(LLMProvider):
             except Exception:
                 return "{}"
             if isinstance(parsed, dict):
-                return json.dumps(parsed, ensure_ascii=False)
+                return json.dumps(parsed, ensure_ascii=False, default=str)
             return "{}"
         if isinstance(arguments, dict):
-            return json.dumps(arguments, ensure_ascii=False)
+            return json.dumps(arguments, ensure_ascii=False, default=str)
         return "{}"
 
     def _sanitize_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -399,14 +419,17 @@ class OpenAICompatProvider(LLMProvider):
         ):
             return messages
 
+        _missing_rc = object()
         bad_idx = None
         for idx, msg in enumerate(messages):
-            if (
-                msg.get("role") == "assistant"
-                and msg.get("tool_calls")
-                and not msg.get("reasoning_content")
-            ):
+            if msg.get("role") != "assistant" or not msg.get("tool_calls"):
+                continue
+            rc = msg.get("reasoning_content", _missing_rc)
+            # 空串是合法占位（由 _build_kwargs 注入）；缺 key / JSON null 才视为不完整，
+            # 避免 `not ""` 误判导致误剪历史。
+            if rc is _missing_rc or rc is None:
                 bad_idx = idx
+                break
         if bad_idx is None:
             return messages
 
@@ -544,15 +567,36 @@ class OpenAICompatProvider(LLMProvider):
         # mid-session. Injecting an empty string satisfies the API
         # without altering semantics (the model treats it as "no
         # thinking happened on that turn").
+        #
+        # Gateways (OpenRouter, AiHubMix, custom bases) usually have no
+        # ProviderSpec.thinking_style but still route to models that require
+        # reasoning round-trip when ``reasoning_effort`` is enabled in config.
+        explicit_effort = (
+            isinstance(reasoning_effort, str)
+            and reasoning_effort.strip()
+            and reasoning_effort.strip().lower() not in ("none", "minimal", "minimum")
+        )
+        chain_has_reasoning = any(
+            isinstance(m.get("reasoning_content"), str) and m["reasoning_content"].strip()
+            for m in kwargs["messages"]
+            if m.get("role") == "assistant"
+        )
+        model_suggests = _model_suggests_reasoning_roundtrip(model_name)
         thinking_active = (
             (spec and spec.thinking_style and reasoning_effort is not None
              and semantic_effort != "minimal")
             or (reasoning_effort is not None and _is_kimi_thinking_model(model_name)
                 and semantic_effort != "minimal")
+            or explicit_effort
+            or chain_has_reasoning
+            or model_suggests
         )
         if thinking_active:
             for msg in kwargs["messages"]:
-                if msg.get("role") == "assistant" and "reasoning_content" not in msg:
+                if msg.get("role") != "assistant":
+                    continue
+                rc = msg.get("reasoning_content")
+                if not isinstance(rc, str):
                     msg["reasoning_content"] = ""
 
         return kwargs
@@ -901,6 +945,8 @@ class OpenAICompatProvider(LLMProvider):
     def _parse_chunks(cls, chunks: list[Any]) -> LLMResponse:
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
+        # DeepSeek 等会在末包给出 choices[].message.reasoning_content；若仅据此提供而 delta 无语义切片，须在聚合时采纳。
+        message_reasoning_snap: str | None = None
         tc_bufs: dict[int, dict[str, Any]] = {}
         finish_reason = "stop"
         usage: dict[str, int] = {}
@@ -950,6 +996,15 @@ class OpenAICompatProvider(LLMProvider):
                 choice = cls._maybe_mapping(choices[0]) or {}
                 if choice.get("finish_reason"):
                     finish_reason = str(choice["finish_reason"])
+                msg_snap = cls._maybe_mapping(choice.get("message")) or {}
+                if msg_snap:
+                    mr = cls._extract_text_content(msg_snap.get("reasoning_content"))
+                    if not mr:
+                        mr = cls._extract_text_content(msg_snap.get("reasoning"))
+                    if not mr:
+                        mr = cls._extract_text_content(msg_snap.get("thinking"))
+                    if mr:
+                        message_reasoning_snap = mr
                 delta = cls._maybe_mapping(choice.get("delta")) or {}
                 text = cls._extract_text_content(delta.get("content"))
                 if text:
@@ -957,6 +1012,8 @@ class OpenAICompatProvider(LLMProvider):
                 text = cls._extract_text_content(delta.get("reasoning_content"))
                 if not text:
                     text = cls._extract_text_content(delta.get("reasoning"))
+                if not text:
+                    text = cls._extract_text_content(delta.get("thinking"))
                 if text:
                     reasoning_parts.append(text)
                 for idx, tc in enumerate(delta.get("tool_calls") or []):
@@ -970,6 +1027,15 @@ class OpenAICompatProvider(LLMProvider):
             choice = chunk.choices[0]
             if choice.finish_reason:
                 finish_reason = choice.finish_reason
+            msg_obj = getattr(choice, "message", None)
+            if msg_obj is not None:
+                mr = cls._extract_text_content(getattr(msg_obj, "reasoning_content", None))
+                if not mr:
+                    mr = cls._extract_text_content(getattr(msg_obj, "reasoning", None))
+                if not mr:
+                    mr = cls._extract_text_content(getattr(msg_obj, "thinking", None))
+                if mr:
+                    message_reasoning_snap = mr
             delta = choice.delta
             if delta and delta.content:
                 content_parts.append(delta.content)
@@ -977,10 +1043,24 @@ class OpenAICompatProvider(LLMProvider):
                 reasoning = getattr(delta, "reasoning_content", None)
                 if not reasoning:
                     reasoning = getattr(delta, "reasoning", None)
+                if not reasoning:
+                    reasoning = getattr(delta, "thinking", None)
                 if reasoning:
                     reasoning_parts.append(reasoning)
             for tc in (delta.tool_calls or []) if delta else []:
                 _accum_tc(tc, getattr(tc, "index", 0))
+
+        delta_reasoning = "".join(reasoning_parts)
+        if message_reasoning_snap and delta_reasoning:
+            merged_reasoning = (
+                message_reasoning_snap
+                if len(message_reasoning_snap) >= len(delta_reasoning)
+                else delta_reasoning
+            )
+        elif message_reasoning_snap:
+            merged_reasoning = message_reasoning_snap
+        else:
+            merged_reasoning = delta_reasoning
 
         return LLMResponse(
             content="".join(content_parts) or None,
@@ -997,7 +1077,7 @@ class OpenAICompatProvider(LLMProvider):
             ],
             finish_reason=finish_reason,
             usage=usage,
-            reasoning_content="".join(reasoning_parts) or None,
+            reasoning_content=merged_reasoning or None,
         )
 
     def _streaming_choice_texts(self, choice: Any) -> tuple[str | None, str | None]:
@@ -1013,6 +1093,8 @@ class OpenAICompatProvider(LLMProvider):
             reasoning = self._extract_text_content(delta_map.get("reasoning_content"))
             if not reasoning:
                 reasoning = self._extract_text_content(delta_map.get("reasoning"))
+            if not reasoning:
+                reasoning = self._extract_text_content(delta_map.get("thinking"))
             return content, reasoning
         if delta_obj is None:
             return None, None
@@ -1020,6 +1102,8 @@ class OpenAICompatProvider(LLMProvider):
         reasoning = self._extract_text_content(getattr(delta_obj, "reasoning_content", None))
         if not reasoning:
             reasoning = self._extract_text_content(getattr(delta_obj, "reasoning", None))
+        if not reasoning:
+            reasoning = self._extract_text_content(getattr(delta_obj, "thinking", None))
         return content, reasoning
 
     def _streaming_chunk_choices(self, chunk: Any) -> list[Any]:

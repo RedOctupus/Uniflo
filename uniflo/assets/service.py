@@ -216,3 +216,65 @@ class AssetService:
             source_trace_event_id=source_trace_event_id,
             metadata=merged_metadata,
         )
+
+    def create_filesystem_asset(
+        self,
+        *,
+        title: str,
+        storage_root: str,
+        rel_path: str,
+        abs_path: str,
+        entry_type: str,
+        description: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> AssetRecord:
+        """Register a file-browser resource as a reusable file asset.
+
+        Files and directories both stay within the existing ``file`` asset type;
+        callers can distinguish folders via ``metadata.entry_type``.
+        """
+        normalized_root = str(storage_root or "workspace").strip() or "workspace"
+        normalized_rel_path = self._normalize_asset_path(rel_path)
+        normalized_entry_type = "directory" if entry_type == "directory" else "file"
+        asset_path = self._asset_path(normalized_root, normalized_rel_path)
+
+        for record in self._safe_records():
+            if record.type != "file":
+                continue
+            if record.metadata.get("kind") != "filesystem_context":
+                continue
+            if record.metadata.get("storage_root") != normalized_root:
+                continue
+            if self._normalize_asset_path(record.metadata.get("rel_path")) != normalized_rel_path:
+                continue
+            if record.metadata.get("entry_type") != normalized_entry_type:
+                continue
+            return record
+
+        merged_metadata = dict(metadata or {})
+        merged_metadata.update(
+            {
+                "kind": "filesystem_context",
+                "storage_root": normalized_root,
+                "rel_path": normalized_rel_path,
+                "abs_path": str(abs_path),
+                "entry_type": normalized_entry_type,
+            }
+        )
+        return self.store.create(
+            type="file",
+            title=title,
+            description=description,
+            path=asset_path,
+            source_run_id=None,
+            source_trace_event_id=None,
+            metadata=merged_metadata,
+        )
+
+    @staticmethod
+    def _normalize_asset_path(value: Any) -> str:
+        return "/".join(part for part in str(value or "").replace("\\", "/").split("/") if part)
+
+    @staticmethod
+    def _asset_path(storage_root: str, rel_path: str) -> str:
+        return f"{storage_root}:/{rel_path}" if rel_path else f"{storage_root}:/"

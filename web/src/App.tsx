@@ -1,10 +1,18 @@
+import { useCallback, useMemo, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { ChatSessionProvider } from "@/context/ChatSessionContext";
+import { ChatSessionProvider, useChatSession } from "@/context/ChatSessionContext";
 import { AppStateProvider, useAppState } from "@/context/AppState";
 import { Layout } from "@/components/Layout";
 import { ToastHost } from "@/components/ToastHost";
+import { WorkspaceChangeModal } from "@/components/WorkspaceChangeModal";
 import { useToast } from "@/hooks/useToast";
-import { AIHome } from "@/pages/AIHome";
+import {
+  useWorkspaceLedgerFingerprintWatch,
+  type WorkspaceLedgerNotice,
+} from "@/hooks/useWorkspaceLedgerFingerprintWatch";
+import { useGithubIssuePoll } from "@/hooks/useGithubIssuePoll";
+import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
+import { Workspace } from "@/pages/Workspace";
 import { Storage } from "@/pages/Storage";
 import { SmartSearch } from "@/pages/SmartSearch";
 import { Summarize } from "@/pages/Summarize";
@@ -15,35 +23,45 @@ import { SettingsLayout } from "@/pages/SettingsLayout";
 import { SettingsIndex } from "@/pages/SettingsIndex";
 import { Integrations } from "@/pages/Integrations";
 
-function ApiBanner() {
-  const { apiConnected } = useAppState();
-  if (apiConnected === null) return null;
-  return (
-    <div
-      className={
-        apiConnected
-          ? "border-b border-success/30 bg-success/10 px-4 py-2 text-center text-xs font-medium text-success"
-          : "border-b border-warn/40 bg-warn/15 px-4 py-2 text-center text-xs font-medium text-ink"
-      }
-    >
-      {apiConnected
-        ? "API 已连接：AI Home 可使用流式对话（uniflo serve）。"
-        : "未检测到 API：请安装 API 依赖后运行 uniflo serve（默认端口 8900）。"}
-    </div>
-  );
+/** Index route：`AIHome` 由 `Layout` 常驻挂载；此处仅占位以使 `<Outlet />` 合法。 */
+function ChatOutletAnchor() {
+  return null;
 }
 
 function Shell() {
   const toast = useToast();
   const push = (m: string, t?: "ok" | "err" | "info") => toast.push(m, t);
+  const { workspaceLedgerAlerts, desktopAlerts } = useAppState();
+  const { sessionId } = useChatSession();
+  const sessionTaskWorkspaceId = useMemo(() => getTaskWorkspaceBinding(sessionId), [sessionId]);
+  const [workspaceNotice, setWorkspaceNotice] = useState<WorkspaceLedgerNotice | null>(null);
+  const [workspaceNoticeOpen, setWorkspaceNoticeOpen] = useState(false);
+
+  const onWorkspaceLedgerNotice = useCallback((payload: WorkspaceLedgerNotice) => {
+    setWorkspaceNotice(payload);
+    setWorkspaceNoticeOpen(true);
+  }, []);
+
+  useWorkspaceLedgerFingerprintWatch({
+    enabled: workspaceLedgerAlerts,
+    pollMs: 5000,
+    sessionTaskWorkspaceId,
+    onNotice: onWorkspaceLedgerNotice,
+  });
+
+  useGithubIssuePoll({
+    sessionId,
+    toast: push,
+    desktopAlertsEnabled: desktopAlerts,
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ApiBanner />
       <div className="min-h-0 flex-1">
         <Routes>
           <Route element={<Layout onNotify={push} />}>
-            <Route path="/" element={<AIHome toast={push} />} />
+            <Route index element={<ChatOutletAnchor />} />
+            <Route path="/workspace" element={<Workspace toast={push} />} />
             <Route path="/storage" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
             <Route path="/organize" element={<Navigate to="/storage" replace />} />
@@ -63,6 +81,11 @@ function Shell() {
           </Route>
         </Routes>
       </div>
+      <WorkspaceChangeModal
+        open={workspaceNoticeOpen}
+        notice={workspaceNotice}
+        onDismiss={() => setWorkspaceNoticeOpen(false)}
+      />
       <ToastHost items={toast.items} onDismiss={toast.dismiss} />
     </div>
   );

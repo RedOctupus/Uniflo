@@ -12,9 +12,11 @@ from loguru import logger
 
 from uniflo.config.paths import get_legacy_sessions_dir
 from uniflo.utils.helpers import (
+    as_beijing,
     ensure_dir,
     find_legal_message_start,
     image_placeholder_text,
+    now_beijing,
     safe_filename,
 )
 
@@ -25,8 +27,8 @@ class Session:
 
     key: str  # channel:chat_id
     messages: list[dict[str, Any]] = field(default_factory=list)
-    created_at: datetime = field(default_factory=datetime.now)
-    updated_at: datetime = field(default_factory=datetime.now)
+    created_at: datetime = field(default_factory=now_beijing)
+    updated_at: datetime = field(default_factory=now_beijing)
     metadata: dict[str, Any] = field(default_factory=dict)
     last_consolidated: int = 0  # Number of messages already consolidated to files
 
@@ -47,11 +49,11 @@ class Session:
         msg = {
             "role": role,
             "content": content,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": now_beijing().isoformat(),
             **kwargs
         }
         self.messages.append(msg)
-        self.updated_at = datetime.now()
+        self.updated_at = now_beijing()
 
     def get_history(
         self,
@@ -97,7 +99,11 @@ class Session:
             entry: dict[str, Any] = {"role": message["role"], "content": content}
             for key in ("tool_calls", "tool_call_id", "name", "reasoning_content"):
                 if key in message:
-                    entry[key] = message[key]
+                    val = message[key]
+                    # JSON null 不应进入下游；否则 `"reasoning_content" in msg` 为 True 但不会触发占位回填。
+                    if key == "reasoning_content" and val is None:
+                        continue
+                    entry[key] = val
             out.append(entry)
         return out
 
@@ -105,7 +111,7 @@ class Session:
         """Clear all messages and reset session to initial state."""
         self.messages = []
         self.last_consolidated = 0
-        self.updated_at = datetime.now()
+        self.updated_at = now_beijing()
 
     def retain_recent_legal_suffix(self, max_messages: int) -> None:
         """Keep a legal recent suffix, mirroring get_history boundary rules."""
@@ -131,7 +137,7 @@ class Session:
         dropped = len(self.messages) - len(retained)
         self.messages = retained
         self.last_consolidated = max(0, self.last_consolidated - dropped)
-        self.updated_at = datetime.now()
+        self.updated_at = now_beijing()
 
 
 class SessionManager:
@@ -212,8 +218,16 @@ class SessionManager:
 
                     if data.get("_type") == "metadata":
                         metadata = data.get("metadata", {})
-                        created_at = datetime.fromisoformat(data["created_at"]) if data.get("created_at") else None
-                        updated_at = datetime.fromisoformat(data["updated_at"]) if data.get("updated_at") else None
+                        created_at = (
+                            as_beijing(datetime.fromisoformat(data["created_at"]))
+                            if data.get("created_at")
+                            else None
+                        )
+                        updated_at = (
+                            as_beijing(datetime.fromisoformat(data["updated_at"]))
+                            if data.get("updated_at")
+                            else None
+                        )
                         last_consolidated = data.get("last_consolidated", 0)
                     else:
                         messages.append(data)
@@ -221,8 +235,8 @@ class SessionManager:
             return Session(
                 key=key,
                 messages=messages,
-                created_at=created_at or datetime.now(),
-                updated_at=updated_at or datetime.now(),
+                created_at=created_at or now_beijing(),
+                updated_at=updated_at or now_beijing(),
                 metadata=metadata,
                 last_consolidated=last_consolidated
             )
@@ -262,12 +276,12 @@ class SessionManager:
                         metadata = data.get("metadata", {})
                         if data.get("created_at"):
                             try:
-                                created_at = datetime.fromisoformat(data["created_at"])
+                                created_at = as_beijing(datetime.fromisoformat(data["created_at"]))
                             except (ValueError, TypeError):
                                 pass
                         if data.get("updated_at"):
                             try:
-                                updated_at = datetime.fromisoformat(data["updated_at"])
+                                updated_at = as_beijing(datetime.fromisoformat(data["updated_at"]))
                             except (ValueError, TypeError):
                                 pass
                         last_consolidated = data.get("last_consolidated", 0)
@@ -283,8 +297,8 @@ class SessionManager:
             return Session(
                 key=key,
                 messages=messages,
-                created_at=created_at or datetime.now(),
-                updated_at=updated_at or datetime.now(),
+                created_at=created_at or now_beijing(),
+                updated_at=updated_at or now_beijing(),
                 metadata=metadata,
                 last_consolidated=last_consolidated
             )

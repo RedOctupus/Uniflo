@@ -8,7 +8,7 @@ temperature = 0.0                          # Controls randomness
 
 # [llm] # Amazon Bedrock
 # api_type = "aws"                                       # Required
-# model = "us.anthropic.claude-3-7-sonnet-20250219-v1:0" # Bedrock supported modelID
+# model = "us.<vendor>.<model-id>-v1:0" # Bedrock supported model ID
 # base_url = "bedrock-runtime.us-west-2.amazonaws.com"   # Not used now
 # max_tokens = 8192
 # temperature = 1.0
@@ -33,7 +33,7 @@ temperature = 0.0                          # Controls randomness
 
 # [llm] #Jiekou.AI:
 # api_type = 'jiekou'
-# model = "claude-sonnet-4-5-20250929"                               # The LLM model to use
+# model = "<your-gateway-model-id>"                               # The LLM model to use
 # base_url = "https://api.jiekou.ai/openai"                          # API endpoint URL
 # api_key = "your Jiekou.AI api key"                                 # Your API key
 # max_tokens = 64000                                                 # Maximum number of tokens in the response

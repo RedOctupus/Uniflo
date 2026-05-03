@@ -122,30 +122,32 @@ export function SmartSearch() {
     <div className="mx-auto max-w-4xl space-y-5">
       <h1 className="text-2xl font-bold text-ink dark:text-white">智能搜索</h1>
 
-      <p className="rounded-xl border border-surface-border bg-surface-card/80 px-4 py-3 text-sm text-ink-muted">
-        在选定<strong className="text-ink dark:text-white"> 浏览根目录 </strong>
-        下按文件名子串搜索（<code className="text-ink">GET /api/workspace/search?root=</code>
+      <p className="particle-readable-surface rounded-xl border border-surface-border px-4 py-3 text-sm text-ink-muted dark:border-night-border">
+        在选定<strong className="text-ink dark:text-onDark"> 浏览根目录 </strong>
+        下按文件名子串搜索（<code className="text-ink dark:text-onDark">GET /api/workspace/search?root=</code>
         ）。与「存储」页一致：内置四类根 + 环境变量{" "}
-        <code className="text-ink">UNIFLO_WEB_EXTRA_ROOTS</code>{" "}
+        <code className="text-ink dark:text-onDark">UNIFLO_WEB_EXTRA_ROOTS</code>{" "}
         挂载的目录。扫描范围过大时会限制文件数。
       </p>
 
       {rootsLoad === "err" && (
-        <div className="rounded-xl border border-warn/30 bg-warn/5 px-4 py-3 text-sm text-ink">
+        <div className="particle-readable-surface rounded-xl border border-warn/40 px-4 py-3 text-sm text-ink ring-1 ring-warn/15 dark:text-onDark dark:border-warn/45 dark:ring-warn/20">
           <p>
-            连不上后端，搜索范围暂时只有内置四项；启动 <code className="text-ink">uniflo serve</code> 后点「重试」可加载挂载盘等完整选项。
+            连不上后端，搜索范围暂时只有内置四项；启动{" "}
+            <code className="text-ink dark:text-onDark">uniflo serve</code> 后点「重试」可加载挂载盘等完整选项。
           </p>
-          <details className="mt-2 text-xs text-ink-muted">
+          <details className="mt-2 text-xs text-caption dark:text-body">
             <summary className="cursor-pointer select-none font-medium text-brand hover:underline">
               仍失败？检查代理与部署
             </summary>
             <ul className="mt-2 list-disc space-y-1 pl-4">
               <li>
-                开发：仓库根 <code className="text-ink">.env</code> 中{" "}
-                <code className="text-ink">VITE_API_PROXY_TARGET=http://127.0.0.1:8900</code>，重启 dev
+                开发：仓库根 <code className="text-ink dark:text-onDark">.env</code> 中{" "}
+                <code className="text-ink dark:text-onDark">VITE_API_PROXY_TARGET=http://127.0.0.1:8900</code>
+                ，重启 dev
               </li>
               <li>
-                静态部署：构建时 <code className="text-ink">VITE_API_BASE_URL</code> 指向 API
+                静态部署：构建时 <code className="text-ink dark:text-onDark">VITE_API_BASE_URL</code> 指向 API
               </li>
             </ul>
           </details>
@@ -160,11 +162,11 @@ export function SmartSearch() {
       )}
 
       <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-        <span className="shrink-0 text-sm font-medium text-ink dark:text-slate-100">搜索范围</span>
+        <span className="shrink-0 text-sm font-medium text-ink dark:text-onDark">搜索范围</span>
         <select
           value={rootId}
           onChange={(e) => setSearchRoot(e.target.value)}
-          className="min-w-0 flex-1 rounded-xl border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none dark:bg-ink dark:text-slate-100"
+          className="particle-readable-surface min-w-0 flex-1 rounded-xl border border-surface-border px-3 py-2 text-sm text-ink outline-none dark:border-night-border dark:text-onDark"
         >
           {rootsLoad === "pending" && searchScopeRoots.length === 0 ? (
             <option value={rootId}>加载中…</option>
@@ -180,16 +182,22 @@ export function SmartSearch() {
         </select>
       </label>
 
-      <div className="flex items-center gap-2 rounded-full border border-surface-border bg-white px-3 py-2 shadow-sm dark:bg-ink">
-        <span className="pl-1 text-ink-muted">🔍</span>
+      <div className="particle-readable-surface flex items-center gap-2 rounded-full border border-surface-border px-3 py-2 shadow-sm dark:border-night-border">
+        <span className="pl-1 text-caption dark:text-onDark/55" aria-hidden>
+          🔍
+        </span>
         <input
-          className="min-w-0 flex-1 bg-transparent text-sm outline-none dark:text-white"
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-caption dark:text-onDark dark:placeholder:text-onDark/45"
           placeholder="文件名关键词…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void run()}
         />
-        <button type="button" className="text-ink-muted hover:text-brand" onClick={() => setQ("")}>
+        <button
+          type="button"
+          className="text-caption hover:text-brand dark:text-onDark/55 dark:hover:text-brand"
+          onClick={() => setQ("")}
+        >
           ✕
         </button>
         <button
@@ -211,7 +219,7 @@ export function SmartSearch() {
             className={
               active === t
                 ? "rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white"
-                : "rounded-full border border-surface-border bg-surface-card px-3 py-1.5 text-xs font-medium text-ink-muted hover:border-brand/40"
+                : "rounded-full border border-surface-border particle-readable-surface px-3 py-1.5 text-xs font-medium text-caption hover:border-brand/40 dark:border-night-border dark:text-onDark/85 dark:hover:border-brand/50"
             }
           >
             {t}
@@ -220,12 +228,12 @@ export function SmartSearch() {
       </div>
 
       {error && (
-        <p className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-2 text-sm text-danger">
+        <p className="particle-readable-surface rounded-xl border border-danger/35 px-4 py-2 text-sm text-danger">
           {error}
         </p>
       )}
 
-      <p className="text-sm text-ink-muted">
+      <p className="text-sm text-caption dark:text-onDark/65">
         {searched && !loading
           ? `共 ${filtered.length} 条（筛选后） · 原始命中 ${hits.length} 条 · 已扫描约 ${scanned} 个文件${
               truncated ? "（已达扫描上限）" : ""
@@ -234,36 +242,38 @@ export function SmartSearch() {
       </p>
 
       {searched && !loading && filtered.length === 0 && !error && (
-        <div className="rounded-2xl border border-dashed border-surface-border bg-surface-card/40 px-6 py-10 text-center text-sm text-ink-muted">
+        <div className="particle-readable-surface rounded-2xl border border-dashed border-surface-border/90 px-6 py-10 text-center text-sm text-caption dark:border-night-border/80 dark:text-onDark/75">
           无匹配项。可缩短关键词或到「存储」页的本地目录浏览。
         </div>
       )}
 
       {filtered.length > 0 && (
-        <ul className="space-y-2 rounded-2xl border border-surface-border bg-white p-3 dark:bg-ink">
+        <ul className="particle-readable-surface space-y-2 rounded-2xl border border-surface-border p-3 dark:border-night-border">
           {filtered.map((h) => (
             <li
               key={h.path}
-              className="rounded-xl border border-surface-border/60 bg-surface-card/40 px-3 py-2 text-sm"
+              className="particle-readable-surface rounded-xl border border-surface-border/70 px-3 py-2 text-sm dark:border-night-border"
             >
-              <p className="font-medium text-ink dark:text-slate-100">{h.name}</p>
-              <p className="break-all text-xs text-ink-muted">{h.path}</p>
+              <p className="font-medium text-ink dark:text-onDark">{h.name}</p>
+              <p className="break-all text-xs text-caption dark:text-onDark/55">{h.path}</p>
             </li>
           ))}
         </ul>
       )}
 
       <section>
-        <h2 className="mb-2 text-sm font-semibold text-ink-muted">最近搜索</h2>
+        <h2 className="mb-2 text-sm font-semibold text-caption dark:text-onDark/65">
+          最近搜索
+        </h2>
         {recentSearches.length === 0 ? (
-          <p className="text-xs text-ink-muted">尚无记录</p>
+          <p className="text-xs text-caption dark:text-onDark/55">尚无记录</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {recentSearches.map((s) => (
               <button
                 key={s}
                 type="button"
-                className="rounded-full bg-surface-card px-3 py-1.5 text-xs font-medium text-ink hover:border hover:border-brand/30"
+                className="rounded-full bg-surface-card px-3 py-1.5 text-xs font-medium text-ink hover:border hover:border-brand/30 dark:bg-night-soft dark:text-onDark dark:hover:border-brand/45"
                 onClick={() => setQ(s)}
               >
                 {s}

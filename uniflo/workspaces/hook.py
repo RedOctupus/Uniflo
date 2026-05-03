@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from loguru import logger
 
@@ -37,6 +38,8 @@ class TaskWorkspaceHook(AgentHook):
         run_id_getter: Callable[[], str | None],
         workspace_id: str | None = None,
         session_key: str | None = None,
+        on_workspace_linked: Callable[[str], Awaitable[None]] | None = None,
+        agent_loop: Any | None = None,
     ) -> None:
         super().__init__(reraise=False)
         self.workspace_service = workspace_service
@@ -45,6 +48,8 @@ class TaskWorkspaceHook(AgentHook):
         self._run_id_getter = run_id_getter
         self.workspace_id = workspace_id
         self.session_key = session_key
+        self._on_workspace_linked = on_workspace_linked
+        self._agent_loop = agent_loop
         self._attached = False
         self._result_recorded = False
         self._context_snapshot_recorded = False
@@ -63,12 +68,21 @@ class TaskWorkspaceHook(AgentHook):
                     "workspace_created",
                     {"workspace_id": workspace_id, "status": "draft"},
                 )
+                if self._on_workspace_linked:
+                    try:
+                        await self._on_workspace_linked(workspace_id)
+                    except Exception:
+                        logger.exception(
+                            "on_workspace_linked failed after draft workspace {}",
+                            workspace_id,
+                        )
             if workspace_id is None:
                 return
             if self._attached:
                 return
             self.workspace_service.add_run(workspace_id, run_id)
             self.run_store.set_workspace(run_id, workspace_id=workspace_id, session_key=self.session_key)
+            self.workspace_service.ensure_workspace_scoped_run_confirmed(workspace_id, run_id)
             if not self._context_snapshot_recorded:
                 self.trace_store.append(
                     run_id,
@@ -93,23 +107,71 @@ class TaskWorkspaceHook(AgentHook):
             if context.final_content and not self._result_recorded:
                 run_id = self._run_id_getter()
                 if run_id is not None:
-                    self.workspace_service.record_result(
-                        self.workspace_id,
-                        run_id=run_id,
-                        content=context.final_content,
-                        user_input=self._latest_user_input(context.messages),
-                    )
+                    if self._agent_loop is not None:
+                        await self.workspace_service.record_result_async(
+                            self.workspace_id,
+                            run_id=run_id,
+                            content=context.final_content,
+                            user_input=self._latest_user_input(context.messages),
+                            agent_loop=self._agent_loop,
+                        )
+                    else:
+                        self.workspace_service.record_result(
+                            self.workspace_id,
+                            run_id=run_id,
+                            content=context.final_content,
+                            user_input=self._latest_user_input(context.messages),
+                        )
                     self._result_recorded = True
+            if (
+                self.workspace_id
+                and context.stop_reason == "completed"
+                and not context.error
+                and isinstance(context.final_content, str)
+                and context.final_content.strip()
+            ):
+                try:
+                    self.workspace_service.reconcile_execution_plan_todos_from_turn_transcript(
+                        self.workspace_id,
+                        context.messages,
+                    )
+                except Exception:
+                    logger.exception(
+                        "TaskWorkspaceHook reconcile_execution_plan_todos failed for {}",
+                        self.workspace_id,
+                    )
+            run_id = self._run_id_getter()
+            if run_id and self.workspace_id:
+                self.workspace_service.ensure_workspace_scoped_run_confirmed(self.workspace_id, run_id)
+                if self._agent_loop is not None:
+                    await self.workspace_service.enrich_workspace_run_context_llm_summary(
+                        self.workspace_id,
+                        run_id,
+                        self._agent_loop,
+                    )
         except Exception:
             logger.exception("TaskWorkspaceHook.after_iteration failed")
 
     @staticmethod
     def _has_workspace_trigger(context: AgentHookContext) -> bool:
+        filesystemish = frozenset({
+            "grep",
+            "glob",
+            "list_dir",
+            "read_file",
+            "write_file",
+            "edit_file",
+            "write_chinese_document",
+            "file_manage",
+            "cron",
+        })
         for tool_call in context.tool_calls:
-            if tool_call.name != "workflow" or not isinstance(tool_call.arguments, dict):
-                continue
-            if tool_call.arguments.get("action") in {"plan_capabilities", "validate_plan"}:
+            name = getattr(tool_call, "name", "") or ""
+            if name in filesystemish:
                 return True
+            if name == "workflow" and isinstance(tool_call.arguments, dict):
+                if tool_call.arguments.get("action") in {"plan_capabilities", "validate_plan"}:
+                    return True
         return False
 
     def _create_draft_workspace(self, context: AgentHookContext) -> str:
@@ -122,6 +184,10 @@ class TaskWorkspaceHook(AgentHook):
             status="draft",
             session_key=self.session_key,
         )
+        try:
+            self.workspace_service.bootstrap_workspace(record.id, user_input)
+        except Exception:
+            logger.exception("TaskWorkspaceHook bootstrap failed for {}", record.id)
         return record.id
 
     @staticmethod

@@ -70,14 +70,24 @@ class ContextBuilder:
                 f"{asset_summary}"
             )
 
-        workspace_summary = self._build_task_workspace_summary(task_workspace_id)
-        if workspace_summary:
+        workspace_rag = ""
+        if task_workspace_id:
+            workspace_rag = self.task_workspaces.build_rag_augmentation_for_llm(task_workspace_id)
+        if workspace_rag:
             parts.append(
-                "# Workspace Context\n\n"
-                "This task workspace is the control record for the current complex task. "
-                "Only confirmed context references are included here. Recommended or rejected "
-                "references must not be used unless the user confirms them first.\n\n"
-                f"{workspace_summary}"
+                "# Task Workspace — Retrieved Context (RAG)\n\n"
+                "The block below was loaded from the task workspace for this turn: task metadata, "
+                "todos, plan outline, prior result summaries, and context references. "
+                "Sections under **已确认** include expanded bodies (memory files, run transcripts, "
+                "or file text when readable). **推荐** entries are not user-confirmed—treat them as "
+                "retrieval candidates only and verify before relying on them.\n\n"
+                f"{workspace_rag}"
+            )
+            parts.append(
+                "# Task Workspace — Answer Discipline（回答纪律）\n\n"
+                "每一轮用户输入前都会在 Runtime Context 中附加「任务工作台事实快照」。生成回答时：必须先核对"
+                "快照中的待办进度与待确认推荐条数；不得用「已全部完成」「全部搞定」等措辞掩盖仍未完成的待办或未确认的"
+                "推荐上下文。若快照与聊天历史中的表述冲突，以快照为准并主动更正。\n"
             )
 
         entries = self.memory.read_unprocessed_history(since_cursor=self.memory.get_last_dream_cursor())
@@ -90,24 +100,6 @@ class ContextBuilder:
             parts.append("# Recent History\n\n" + history_text)
 
         return "\n\n---\n\n".join(parts)
-
-    def _build_task_workspace_summary(self, task_workspace_id: str | None) -> str:
-        if not task_workspace_id:
-            return ""
-        record = self.task_workspaces.get(task_workspace_id)
-        if record is None:
-            return ""
-        lines = [
-            f"- workspace_id={record.id}",
-            f"- status={record.status}",
-        ]
-        if record.goal:
-            lines.append(f"- goal={record.goal}")
-        confirmed = self.task_workspaces.build_confirmed_context_summary(task_workspace_id)
-        if confirmed:
-            lines.append("- confirmed_context_refs:")
-            lines.extend(f"  {line}" for line in confirmed.splitlines())
-        return "\n".join(lines)
 
     def _get_identity(self, channel: str | None = None) -> str:
         """Get the core identity section."""
@@ -125,8 +117,12 @@ class ContextBuilder:
 
     @staticmethod
     def _build_runtime_context(
-        channel: str | None, chat_id: str | None, timezone: str | None = None,
+        channel: str | None,
+        chat_id: str | None,
+        timezone: str | None = None,
         session_summary: str | None = None,
+        *,
+        task_workspace_turn_snapshot: str | None = None,
     ) -> str:
         """Build untrusted runtime metadata block for injection before the user message."""
         lines = [f"Current Time: {current_time_str(timezone)}"]
@@ -134,6 +130,9 @@ class ContextBuilder:
             lines += [f"Channel: {channel}", f"Chat ID: {chat_id}"]
         if session_summary:
             lines += ["", "[Resumed Session]", session_summary]
+        snap = (task_workspace_turn_snapshot or "").strip()
+        if snap:
+            lines += ["", snap]
         return ContextBuilder._RUNTIME_CONTEXT_TAG + "\n" + "\n".join(lines) + "\n" + ContextBuilder._RUNTIME_CONTEXT_END
 
     @staticmethod
@@ -186,7 +185,16 @@ class ContextBuilder:
         task_workspace_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Build the complete message list for an LLM call."""
-        runtime_ctx = self._build_runtime_context(channel, chat_id, self.timezone, session_summary=session_summary)
+        tw_snap = ""
+        if task_workspace_id:
+            tw_snap = self.task_workspaces.build_turn_truth_snapshot(task_workspace_id)
+        runtime_ctx = self._build_runtime_context(
+            channel,
+            chat_id,
+            self.timezone,
+            session_summary,
+            task_workspace_turn_snapshot=tw_snap or None,
+        )
         user_content = self._build_user_content(current_message, media)
 
         # Merge runtime context and user content into a single user message

@@ -1,34 +1,44 @@
 import { Link } from "react-router-dom";
 
 /** 侧边栏底部存储示意，点击跳转磁盘健康页 */
-export function StorageRing({ pct }: { pct: number }) {
-  const r = 36;
+export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boolean }) {
+  const r = collapsed ? 13 : 36;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - Math.min(100, Math.max(0, pct)) / 100);
+  const size = collapsed ? "h-9 w-9" : "h-24 w-24";
+  const viewBox = collapsed ? "0 0 36 36" : "0 0 88 88";
+  const cx = collapsed ? 18 : 44;
+  const cy = collapsed ? 18 : 44;
+  const sw = collapsed ? 3 : 8;
 
   return (
     <Link
       to="/settings/health"
-      className="mt-auto flex flex-col items-center gap-2 rounded-2xl border border-surface-border bg-surface-card/80 px-3 py-3 transition hover:border-brand hover:shadow-card"
+      title="查看磁盘健康"
+      className={
+        collapsed
+          ? "mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-warmBorder bg-cream p-0 transition hover:opacity-95 dark:border-night-border dark:bg-night-soft"
+          : "mx-auto flex flex-col items-center gap-2 rounded-xl border border-warmBorder bg-cream px-3 py-3 transition hover:border-charcoal/35 hover:opacity-95 dark:border-night-border dark:bg-night dark:hover:border-onDark/25"
+      }
     >
-      <div className="relative h-24 w-24">
-        <svg viewBox="0 0 88 88" className="h-full w-full -rotate-90">
+      <div className={`relative ${size}`}>
+        <svg viewBox={viewBox} className="h-full w-full -rotate-90">
           <circle
-            cx="44"
-            cy="44"
+            cx={cx}
+            cy={cy}
             r={r}
             stroke="currentColor"
-            className="text-surface-border"
-            strokeWidth="8"
+            className="text-warmBorder dark:text-night-border"
+            strokeWidth={sw}
             fill="none"
           />
           <circle
-            cx="44"
-            cy="44"
+            cx={cx}
+            cy={cy}
             r={r}
             stroke="currentColor"
-            className="text-brand"
-            strokeWidth="8"
+            className="text-charcoal dark:text-onDark"
+            strokeWidth={sw}
             fill="none"
             strokeDasharray={c}
             strokeDashoffset={offset}
@@ -36,11 +46,15 @@ export function StorageRing({ pct }: { pct: number }) {
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-lg font-bold text-ink">{pct > 0 ? `${pct}%` : "—"}</span>
-          <span className="text-[10px] text-ink-muted">存储</span>
+          <span className={`font-semibold tabular-nums text-charcoal dark:text-onDark ${collapsed ? "text-[8px]" : "text-lg"}`}>
+            {pct > 0 ? `${pct}%` : "—"}
+          </span>
+          {!collapsed && <span className="text-[10px] text-caption dark:text-onDark/65">存储</span>}
         </div>
       </div>
-      <span className="text-center text-[11px] text-ink-muted">查看磁盘健康</span>
+      {!collapsed && (
+        <span className="text-center text-[11px] text-caption underline-offset-2 dark:text-onDark/65">查看磁盘健康</span>
+      )}
     </Link>
   );
 }

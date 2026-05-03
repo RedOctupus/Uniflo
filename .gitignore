@@ -75,3 +75,7 @@ skills/user/*
 !skills/second_level/
 skills/second_level/*
 !skills/second_level/README.md
+
+
+AGENTS.md
+uv.lock

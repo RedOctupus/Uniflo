@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from loguru import logger
 
 from uniflo.utils.prompt_templates import render_template
-from uniflo.utils.helpers import ensure_dir, estimate_message_tokens, estimate_prompt_tokens_chain, strip_think, truncate_text
+from uniflo.utils.helpers import (
+    BEIJING_TZ,
+    ensure_dir,
+    estimate_message_tokens,
+    estimate_prompt_tokens_chain,
+    now_beijing,
+    strip_think,
+    truncate_text,
+)
 
 from uniflo.agent.runner import AgentRunSpec, AgentRunner
 from uniflo.agent.tools.registry import ToolRegistry
@@ -179,9 +187,10 @@ class MemoryStore:
         try:
             return datetime.fromtimestamp(
                 self.legacy_history_file.stat().st_mtime,
+                tz=BEIJING_TZ,
             ).strftime("%Y-%m-%d %H:%M")
         except OSError:
-            return datetime.now().strftime("%Y-%m-%d %H:%M")
+            return now_beijing().strftime("%Y-%m-%d %H:%M")
 
     def _next_legacy_backup_path(self) -> Path:
         candidate = self.memory_dir / "HISTORY.md.bak"
@@ -240,7 +249,7 @@ class MemoryStore:
         """
         limit = max_chars if max_chars is not None else _HISTORY_ENTRY_HARD_CAP
         cursor = self._next_cursor()
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+        ts = now_beijing().strftime("%Y-%m-%d %H:%M")
         raw = entry.rstrip()
         if len(raw) > limit:
             if not self._oversize_logged:
@@ -840,7 +849,7 @@ class Dream:
         # Current file contents + per-line age annotations (MEMORY.md only).
         # Each file is capped in the *prompt preview* only; Phase 2 still sees
         # the full file via the read_file tool.
-        current_date = datetime.now().strftime("%Y-%m-%d")
+        current_date = now_beijing().strftime("%Y-%m-%d")
         raw_memory = self.store.read_memory() or "(empty)"
         annotated_memory = (
             self._annotate_with_ages(raw_memory)

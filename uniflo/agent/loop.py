@@ -32,7 +32,13 @@ from uniflo.agent.tools.ask import (
 from uniflo.agent.tools.cron import CronTool
 from uniflo.agent.tools.chinese_document import WriteChineseDocumentTool
 from uniflo.agent.tools.file_manage import FileManageTool
-from uniflo.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+from uniflo.agent.tools.filesystem import (
+    EditFileTool,
+    ListDirTool,
+    ReadFileTool,
+    WriteFileTool,
+    user_home_extra_read_dirs,
+)
 from uniflo.agent.tools.message import MessageTool
 from uniflo.agent.tools.notebook import NotebookEditTool
 from uniflo.agent.tools.registry import ToolRegistry
@@ -56,8 +62,7 @@ from uniflo.runs.service import RunStore
 from uniflo.session.manager import Session, SessionManager
 from uniflo.trace.store import TraceStore
 from uniflo.utils.document import extract_documents
-from uniflo.utils.helpers import image_placeholder_text
-from uniflo.utils.helpers import truncate_text as truncate_text_fn
+from uniflo.utils.helpers import image_placeholder_text, now_beijing, truncate_text as truncate_text_fn
 from uniflo.utils.progress_events import (
     build_tool_event_finish_payloads,
     build_tool_event_start_payload,
@@ -157,7 +162,7 @@ class _LoopHook(AgentHook):
                 tool_events=tool_events,
             )
         for tc in context.tool_calls:
-            args_str = json.dumps(tc.arguments, ensure_ascii=False)
+            args_str = json.dumps(tc.arguments, ensure_ascii=False, default=str)
             logger.info("Tool call: {}({})", tc.name, args_str[:200])
         self._loop._set_tool_context(
             self._channel,
@@ -366,22 +371,31 @@ class AgentLoop:
 
     def _register_default_tools(self) -> None:
         """Register the default set of tools."""
-        allowed_dir = (
-            self.workspace if (self.restrict_to_workspace or self.exec_config.sandbox) else None
-        )
-        extra_read = [BUILTIN_SKILLS_DIR] if allowed_dir else None
+        allowed_dir = self.workspace if self.restrict_to_workspace else None
+        extra_read: list[Path] | None = None
+        if allowed_dir:
+            extra_read = [BUILTIN_SKILLS_DIR, *user_home_extra_read_dirs()]
         self.tools.register(AskUserTool())
         self.tools.register(
             ReadFileTool(
                 workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read
             )
         )
-        for cls in (WriteFileTool, EditFileTool, ListDirTool):
+        for cls in (WriteFileTool, EditFileTool):
             self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(
+            ListDirTool(
+                workspace=self.workspace,
+                allowed_dir=allowed_dir,
+                extra_allowed_dirs=extra_read,
+            )
+        )
         self.tools.register(WriteChineseDocumentTool(workspace=self.workspace, allowed_dir=allowed_dir))
         self.tools.register(FileManageTool(workspace=self.workspace, allowed_dir=allowed_dir))
         for cls in (GlobTool, GrepTool):
-            self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+            self.tools.register(
+                cls(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read)
+            )
         self.tools.register(NotebookEditTool(workspace=self.workspace, allowed_dir=allowed_dir))
         if self.exec_config.enable:
             self.tools.register(
@@ -406,7 +420,7 @@ class AgentLoop:
         self.tools.register(WorkflowTool(workspace=self.workspace))
         if self.cron_service:
             self.tools.register(
-                CronTool(self.cron_service, default_timezone=self.context.timezone or "UTC")
+                CronTool(self.cron_service, default_timezone=self.context.timezone or "Asia/Shanghai")
             )
 
     async def _connect_mcp(self) -> None:
@@ -543,6 +557,7 @@ class AgentLoop:
         pending_queue: asyncio.Queue | None = None,
         task_workspace_id: str | None = None,
         disabled_tool_names: frozenset[str] | None = None,
+        on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -578,6 +593,8 @@ class AgentLoop:
             run_id_getter=lambda: run_tracking_hook.run_id,
             workspace_id=task_workspace_id,
             session_key=session_key,
+            on_workspace_linked=on_api_task_workspace,
+            agent_loop=self,
         )
         asset_hook = ApplicationAssetHook(
             workspace=self.workspace,
@@ -615,10 +632,15 @@ class AgentLoop:
                     content, media = extract_documents(content, media)
                     media = media or None
                 user_content = self.context._build_user_content(content, media)
+                tw_snap = ""
+                if task_workspace_id:
+                    tw_snap = self.context.task_workspaces.build_turn_truth_snapshot(task_workspace_id)
                 runtime_ctx = self.context._build_runtime_context(
                     pending_msg.channel,
                     pending_msg.chat_id,
                     self.context.timezone,
+                    None,
+                    task_workspace_turn_snapshot=tw_snap or None,
                 )
                 if isinstance(user_content, str):
                     merged: str | list[dict[str, Any]] = f"{runtime_ctx}\n\n{user_content}"
@@ -907,9 +929,19 @@ class AgentLoop:
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         pending_queue: asyncio.Queue | None = None,
         task_workspace_id: str | None = None,
+        on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a single inbound message and return the response."""
         self._refresh_provider_snapshot()
+
+        async def _notify_api_workspace(ch: str, wid: str | None) -> None:
+            if ch != "api" or not wid or not on_api_task_workspace:
+                return
+            try:
+                await on_api_task_workspace(wid)
+            except Exception:
+                logger.exception("on_api_task_workspace failed for {}", wid)
+
         # System messages: parse origin from chat_id ("channel:chat_id")
         if msg.channel == "system":
             task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
@@ -957,14 +989,23 @@ class AgentLoop:
                 current_role=current_role,
                 task_workspace_id=task_workspace_id,
             )
+            await _notify_api_workspace(channel, task_workspace_id)
+            explicit_ws_binding = isinstance(msg.metadata.get("_workspace_id"), str) and str(
+                msg.metadata.get("_workspace_id") or ""
+            ).strip() != ""
+            omit_ledger = bool(msg.metadata.get("_omit_workspace_run_ledger"))
+            run_ledger_workspace_id = (
+                None if omit_ledger and explicit_ws_binding else task_workspace_id
+            )
             final_content, _, all_msgs, stop_reason, _ = await self._run_agent_loop(
                 messages, session=session, channel=channel, chat_id=chat_id,
                 message_id=msg.metadata.get("message_id"),
                 metadata=msg.metadata,
                 session_key=key,
                 pending_queue=pending_queue,
-                task_workspace_id=task_workspace_id,
+                task_workspace_id=run_ledger_workspace_id,
                 disabled_tool_names=disabled_tool_names,
+                on_api_task_workspace=on_api_task_workspace,
             )
             self._save_turn(session, all_msgs, 1 + len(history))
             self._clear_runtime_checkpoint(session)
@@ -995,14 +1036,26 @@ class AgentLoop:
         key = session_key or msg.session_key
         task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
         disabled_tool_names = self._disabled_tools_from_metadata(msg.metadata)
+        explicit_ws_binding = isinstance(msg.metadata.get("_workspace_id"), str) and str(
+            msg.metadata.get("_workspace_id") or ""
+        ).strip() != ""
+        omit_ledger = bool(msg.metadata.get("_omit_workspace_run_ledger"))
+
         if task_workspace_id is None:
+            force_tw = bool(msg.metadata.get("_force_task_workspace"))
             auto_workspace = self.context.task_workspaces.ensure_for_task(
                 user_input=msg.content,
                 session_key=key,
                 media_count=len(msg.media or []),
+                force=force_tw,
             )
             if auto_workspace is not None:
                 task_workspace_id = auto_workspace.id
+        run_ledger_workspace_id = (
+            None if omit_ledger and explicit_ws_binding else task_workspace_id
+        )
+
+        await _notify_api_workspace(msg.channel, task_workspace_id)
         session = self.sessions.get_or_create(key)
         if self._restore_runtime_checkpoint(session):
             self.sessions.save(session)
@@ -1115,8 +1168,9 @@ class AgentLoop:
             metadata=msg.metadata,
             session_key=key,
             pending_queue=pending_queue,
-            task_workspace_id=task_workspace_id,
+            task_workspace_id=run_ledger_workspace_id,
             disabled_tool_names=disabled_tool_names,
+            on_api_task_workspace=on_api_task_workspace,
         )
 
         if final_content is None or not final_content.strip():
@@ -1201,7 +1255,6 @@ class AgentLoop:
 
     def _save_turn(self, session: Session, messages: list[dict], skip: int) -> None:
         """Save new-turn messages into session, truncating large tool results."""
-        from datetime import datetime
 
         for m in messages[skip:]:
             entry = dict(m)
@@ -1240,9 +1293,9 @@ class AgentLoop:
                     if not filtered:
                         continue
                     entry["content"] = filtered
-            entry.setdefault("timestamp", datetime.now().isoformat())
+            entry.setdefault("timestamp", now_beijing().isoformat())
             session.messages.append(entry)
-        session.updated_at = datetime.now()
+        session.updated_at = now_beijing()
 
     def _persist_subagent_followup(self, session: Session, msg: InboundMessage) -> bool:
         """Persist subagent follow-ups before prompt assembly so history stays durable.
@@ -1297,7 +1350,6 @@ class AgentLoop:
 
     def _restore_runtime_checkpoint(self, session: Session) -> bool:
         """Materialize an unfinished turn into session history before a new request."""
-        from datetime import datetime
 
         checkpoint = session.metadata.get(self._RUNTIME_CHECKPOINT_KEY)
         if not isinstance(checkpoint, dict):
@@ -1310,12 +1362,12 @@ class AgentLoop:
         restored_messages: list[dict[str, Any]] = []
         if isinstance(assistant_message, dict):
             restored = dict(assistant_message)
-            restored.setdefault("timestamp", datetime.now().isoformat())
+            restored.setdefault("timestamp", now_beijing().isoformat())
             restored_messages.append(restored)
         for message in completed_tool_results:
             if isinstance(message, dict):
                 restored = dict(message)
-                restored.setdefault("timestamp", datetime.now().isoformat())
+                restored.setdefault("timestamp", now_beijing().isoformat())
                 restored_messages.append(restored)
         for tool_call in pending_tool_calls:
             if not isinstance(tool_call, dict):
@@ -1328,7 +1380,7 @@ class AgentLoop:
                     "tool_call_id": tool_id,
                     "name": name,
                     "content": "Error: Task interrupted before this tool finished.",
-                    "timestamp": datetime.now().isoformat(),
+                    "timestamp": now_beijing().isoformat(),
                 }
             )
 
@@ -1351,7 +1403,6 @@ class AgentLoop:
 
     def _restore_pending_user_turn(self, session: Session) -> bool:
         """Close a turn that only persisted the user message before crashing."""
-        from datetime import datetime
 
         if not session.metadata.get(self._PENDING_USER_TURN_KEY):
             return False
@@ -1361,10 +1412,10 @@ class AgentLoop:
                 {
                     "role": "assistant",
                     "content": "Error: Task interrupted before a response was generated.",
-                    "timestamp": datetime.now().isoformat(),
+                    "timestamp": now_beijing().isoformat(),
                 }
             )
-            session.updated_at = datetime.now()
+            session.updated_at = now_beijing()
 
         self._clear_pending_user_turn(session)
         return True
@@ -1382,12 +1433,20 @@ class AgentLoop:
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         disabled_tool_names: frozenset[str] | list[str] | None = None,
         workspace_id: str | None = None,
+        *,
+        omit_workspace_run_ledger: bool = False,
+        force_task_workspace: bool = False,
+        on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
         meta: dict[str, Any] = {}
         if workspace_id:
             meta["_workspace_id"] = workspace_id
+        if force_task_workspace:
+            meta["_force_task_workspace"] = True
+        if omit_workspace_run_ledger:
+            meta["_omit_workspace_run_ledger"] = True
         if disabled_tool_names:
             meta["_uniflo_disabled_tools"] = (
                 list(disabled_tool_names)
@@ -1407,4 +1466,5 @@ class AgentLoop:
             on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
             task_workspace_id=workspace_id,
+            on_api_task_workspace=on_api_task_workspace,
         )

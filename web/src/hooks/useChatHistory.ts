@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type ChatBubble = {
   role: "user" | "assistant";
@@ -68,6 +68,12 @@ function persistableBubble(x: ChatBubble): ChatBubble {
 
 export function useChatHistory(sessionId: string, initial: ChatBubble[]) {
   const key = useMemo(() => `${KEY_PREFIX}${sessionId}`, [sessionId]);
+  const visibleScopeRef = useRef(sessionId);
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
+  /** 仅供 patch 兜底：会话级流式若在「另一条对话」前台更新时不能与 React 中另一 scope 混在一起 */
+  const messagesRefInternal = useRef<ChatBubble[]>([]);
+
   const [messages, setMessagesState] = useState<ChatBubble[]>(() => {
     try {
       const loaded = safeParse(sessionStorage.getItem(key));
@@ -76,6 +82,14 @@ export function useChatHistory(sessionId: string, initial: ChatBubble[]) {
       return initial;
     }
   });
+
+  useEffect(() => {
+    visibleScopeRef.current = sessionId;
+  }, [sessionId]);
+
+  useEffect(() => {
+    messagesRefInternal.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     try {
@@ -100,10 +114,49 @@ export function useChatHistory(sessionId: string, initial: ChatBubble[]) {
     });
   }, [key]);
 
+  /**
+   * 按「会话 id」更新 sessionStorage 中的消息；仅当用户正在查看该会话时同步到当前 React 树。
+   * 长流式请求若用户切换历史/路由，不得用另一会话的 `prev` state 做函数式更新（否则会串台）。
+   *
+   * @param baselineFallback 当该会话在 storage 中尚无记录时，用本次发送前 UI 快照作为起点（须由调用方传入）。
+   */
+  const patchMessagesForScope = useCallback(
+    (
+      targetScopeId: string,
+      buildNext: (prev: ChatBubble[]) => ChatBubble[],
+      baselineFallback?: ChatBubble[],
+    ) => {
+      const targetKey = `${KEY_PREFIX}${targetScopeId}`;
+      const loaded = safeParse(sessionStorage.getItem(targetKey));
+      let prev: ChatBubble[];
+      if (loaded && loaded.length > 0) {
+        prev = loaded;
+      } else if (baselineFallback && baselineFallback.length > 0) {
+        prev = baselineFallback;
+      } else if (visibleScopeRef.current === targetScopeId) {
+        prev = messagesRefInternal.current;
+      } else {
+        prev = [...initialRef.current];
+      }
+
+      const next = applyChatLimits(buildNext(prev));
+      try {
+        sessionStorage.setItem(targetKey, JSON.stringify(next.map(persistableBubble)));
+      } catch {
+        /* ignore */
+      }
+
+      if (visibleScopeRef.current === targetScopeId) {
+        setMessagesState(next);
+      }
+    },
+    [],
+  );
+
   const reset = useCallback(() => {
     setMessages(initial);
   }, [initial, setMessages]);
 
-  return { messages, setMessages, reset };
+  return { messages, setMessages, reset, patchMessagesForScope };
 }
 

@@ -1,4 +1,4 @@
-"""Anthropic provider — direct SDK integration for Claude models."""
+"""Native Messages-schema LLM provider (vendor SDK integration)."""
 
 from __future__ import annotations
 
@@ -22,9 +22,9 @@ def _gen_tool_id() -> str:
 
 
 class AnthropicProvider(LLMProvider):
-    """LLM provider using the native Anthropic SDK for Claude models.
+    """LLM provider using the vendor Messages-schema SDK.
 
-    Handles message format conversion (OpenAI → Anthropic Messages API),
+    Handles format conversion from OpenAI chat shape into Messages-schema requests,
     prompt caching, extended thinking, tool calls, and streaming.
     """
 
@@ -115,7 +115,7 @@ class AnthropicProvider(LLMProvider):
         return model
 
     # ------------------------------------------------------------------
-    # Message conversion: OpenAI chat format → Anthropic Messages API
+    # Message conversion: OpenAI chat format → Messages-schema payload
     # ------------------------------------------------------------------
 
     def _convert_messages(
@@ -233,7 +233,7 @@ class AnthropicProvider(LLMProvider):
 
     @staticmethod
     def _convert_image_block(block: dict[str, Any]) -> dict[str, Any] | None:
-        """Convert OpenAI image_url block to Anthropic image block."""
+        """Convert OpenAI ``image_url`` block into Messages-schema image block."""
         url = (block.get("image_url") or {}).get("url", "")
         if not url:
             return None
@@ -252,7 +252,7 @@ class AnthropicProvider(LLMProvider):
     def _has_tool_use(msg: dict[str, Any]) -> bool:
         """True if ``msg.content`` carries any ``tool_use`` block.
 
-        Anthropic forbids ``tool_use`` inside ``user`` turns, so messages that
+        The Messages API forbids ``tool_use`` inside ``user`` turns, so messages that
         issued a tool call cannot be safely rerouted when we patch the role.
         """
         content = msg.get("content")
@@ -265,19 +265,19 @@ class AnthropicProvider(LLMProvider):
 
     @staticmethod
     def _merge_consecutive(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Normalize a message sequence for Anthropic's ``/messages`` endpoint.
+        """Normalize a message sequence for the vendor ``/messages`` endpoint.
 
-        Anthropic's contract is stricter than OpenAI's:
+        This backend's contract is stricter than OpenAI's:
 
         1. Consecutive same-role turns must be collapsed into one.
-        2. The conversation cannot end with an ``assistant`` turn — Anthropic
+        2. The conversation cannot end with an ``assistant`` turn — the API
            does not support assistant-message prefill and returns 400.
         3. The conversation cannot start with an ``assistant`` turn — the
            first message must be ``user``.
 
         Rules 2 and 3 mirror ``LLMProvider._enforce_role_alternation`` in
         ``base.py``, which applies the equivalent invariants to OpenAI-compat
-        providers.  The only Anthropic-specific wrinkle: ``tool_use`` blocks
+        providers.  The Messages-schema-specific wrinkle: ``tool_use`` blocks
         live inside ``content`` (not a separate ``tool_calls`` field) and are
         invalid inside ``user`` turns, so the recovery paths below must skip
         any message carrying them rather than silently producing a malformed
@@ -298,7 +298,7 @@ class AnthropicProvider(LLMProvider):
             else:
                 merged.append(msg)
 
-        # Rule 2: strip trailing assistant turns — Anthropic rejects prefill.
+        # Rule 2: strip trailing assistant turns — backend rejects prefill.
         last_popped: dict[str, Any] | None = None
         while merged and merged[-1].get("role") == "assistant":
             last_popped = merged.pop()
@@ -436,7 +436,7 @@ class AnthropicProvider(LLMProvider):
         max_tokens = max(1, max_tokens)
         thinking_enabled = bool(reasoning_effort)
 
-        # claude-opus-4-7 deprecated the `temperature` parameter entirely — the
+        # opus-4-7 deprecated the `temperature` parameter entirely — the
         # API returns 400 if it is present, on any code path.
         omit_temperature = "opus-4-7" in model_name
 
@@ -451,7 +451,7 @@ class AnthropicProvider(LLMProvider):
 
         if reasoning_effort == "adaptive":
             # Adaptive thinking: model decides when and how much to think
-            # Supported on claude-sonnet-4-6 and claude-opus-4-6.
+            # Supported on several opus / sonnet model revisions with adaptive thinking.
             # Also auto-enables interleaved thinking between tool calls.
             kwargs["thinking"] = {"type": "adaptive"}
             if not omit_temperature:

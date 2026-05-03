@@ -4,6 +4,8 @@ from typing import Any
 
 from uniflo.agent.tools.base import Tool
 
+_ExcludedNames = frozenset[str] | set[str] | list[str] | tuple[str, ...] | None
+
 
 class ToolRegistry:
     """
@@ -69,6 +71,17 @@ class ToolRegistry:
         mcp_tools.sort(key=self._schema_name)
         self._cached_definitions = builtins + mcp_tools
         return self._cached_definitions
+
+    def get_definitions_excluding(self, excluded: _ExcludedNames) -> list[dict[str, Any]]:
+        """Return tool schemas like :meth:`get_definitions` but drop names in *excluded*."""
+        if not excluded:
+            return self.get_definitions()
+        ban = frozenset(excluded) if not isinstance(excluded, frozenset) else excluded
+        return [
+            schema
+            for schema in self.get_definitions()
+            if (n := self._schema_name(schema)) and n not in ban
+        ]
 
     def prepare_call(
         self,

@@ -24,7 +24,7 @@ export function SafeEdit() {
           <code className="text-ink">edit_file</code> 等工作区工具。
         </p>
       </div>
-      <p className="rounded-xl border border-surface-border bg-surface-card/80 px-4 py-3 text-sm text-ink-muted">
+      <p className="rounded-xl border border-surface-border bg-surface-card px-4 py-3 text-sm text-ink-muted dark:bg-night-soft">
         当前后端工作区：
         {health?.workspace ? (
           <code className="ml-1 break-all text-ink">{health.workspace}</code>
@@ -32,7 +32,7 @@ export function SafeEdit() {
           <span className="text-warn"> 未连接（请运行 uniflo serve）</span>
         )}
       </p>
-      <div className="rounded-2xl border border-dashed border-surface-border bg-white px-6 py-12 text-center text-sm text-ink-muted dark:bg-ink">
+      <div className="rounded-2xl border border-dashed border-surface-border bg-white px-6 py-12 text-center text-sm text-ink-muted panel-night">
         无独立「安全编辑」API。请在 <strong className="text-ink dark:text-white">AI Home</strong>{" "}
         用自然语言描述修改需求。
       </div>

@@ -49,7 +49,7 @@ export function Memory() {
           {SWITCH_ROWS.map((row) => (
             <div
               key={row.key}
-              className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink"
+              className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 panel-night"
             >
               <div>
                 <p className="font-medium text-ink dark:text-white">{row.title}</p>
@@ -67,7 +67,7 @@ export function Memory() {
 
       <section>
         <h2 className="mb-3 text-lg font-semibold text-ink dark:text-white">已记住的习惯</h2>
-        <p className="rounded-xl border border-dashed border-surface-border bg-surface-card/40 px-4 py-8 text-center text-sm text-ink-muted">
+        <p className="rounded-xl border border-dashed border-surface-border bg-surface-card px-4 py-8 text-center text-sm text-ink-muted dark:border-night-border dark:bg-night-soft">
           无服务端同步条目。请在 <strong className="text-ink dark:text-white">AI Home</strong>{" "}
           通过对话让 Agent 使用记忆相关能力；此处仅保留开关状态。
         </p>

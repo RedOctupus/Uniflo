@@ -24,8 +24,8 @@ export function SettingsLayout({ toast }: { toast: (m: string, t?: "ok" | "err" 
                 [
                   "rounded-xl px-3 py-2 text-sm font-medium transition",
                   isActive
-                    ? "bg-brand/15 text-brand"
-                    : "text-ink-muted hover:bg-surface-card hover:text-ink dark:hover:text-slate-200",
+                    ? "bg-surfaceSoft text-brand dark:bg-night-soft"
+                    : "text-ink-muted hover:bg-surface-card hover:text-ink dark:hover:text-onDark",
                 ].join(" ")
               }
             >

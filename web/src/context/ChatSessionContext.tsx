@@ -5,6 +5,10 @@ import React, {
   useMemo,
   useState,
 } from "react";
+import {
+  clearTaskWorkspaceBinding,
+  migrateLegacyGlobalToSessions,
+} from "@/lib/sessionTaskWorkspace";
 
 const SESSION_KEY = "uniflo.chatSessionId";
 const CHAT_HISTORY_PREFIX = "uniflo.chatHistory.";
@@ -89,6 +93,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
     const list = loadIndex();
     const merged = mergeCurrentIntoList(initialId, list);
     saveIndex(merged);
+    migrateLegacyGlobalToSessions(merged.map((s) => s.id));
     return merged;
   });
 
@@ -152,6 +157,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       } catch {
         /* ignore */
       }
+      clearTaskWorkspaceBinding(id);
 
       setSessionsState((prev) => {
         const nextList = prev.filter((s) => s.id !== id);

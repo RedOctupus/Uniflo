@@ -41,10 +41,10 @@ export function Integrations() {
         本页展示当前与 <code className="text-ink">uniflo serve</code> 的实际连接状态、运行时配置摘要与 Run 记录数量。
       </p>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
+      <section className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
         <h2 className="text-lg font-semibold text-ink dark:text-white">运行时与 MCP</h2>
         {runtime ? (
-          <ul className="mt-3 space-y-2 text-sm text-ink dark:text-slate-100">
+          <ul className="mt-3 space-y-2 text-sm text-ink dark:text-onDark">
             <li>
               <span className="text-ink-muted">MCP 已连接：</span>{" "}
               <span className={runtime.mcp_connected ? "font-medium text-success" : "font-medium text-warn"}>
@@ -85,10 +85,10 @@ export function Integrations() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
+      <section className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
         <h2 className="text-lg font-semibold text-ink dark:text-white">API 状态</h2>
         {ok ? (
-          <ul className="mt-3 space-y-2 text-sm text-ink dark:text-slate-100">
+          <ul className="mt-3 space-y-2 text-sm text-ink dark:text-onDark">
             <li>
               <span className="text-ink-muted">健康检查：</span>{" "}
               <span className="font-medium text-success">正常</span>
@@ -107,7 +107,7 @@ export function Integrations() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
+      <section className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
         <h2 className="text-lg font-semibold text-ink dark:text-white">Run 记录</h2>
         <p className="mt-2 text-sm text-ink-muted">
           数据来自 <code className="text-ink">GET /api/runs</code>（工作区内持久化的运行历史）。

@@ -554,12 +554,23 @@ def serve(
         )
     console.print()
 
-    api_app = create_app(agent_loop, model_name=model_name, request_timeout=timeout)
+    api_app = create_app(
+        agent_loop,
+        model_name=model_name,
+        request_timeout=timeout,
+        github_issue_watch=api_cfg.github_issue_watch,
+    )
 
     async def on_startup(_app):
         await agent_loop._connect_mcp()
+        gh_runner = _app.get("github_issue_watch")
+        if hasattr(gh_runner, "start"):
+            await gh_runner.start()
 
     async def on_cleanup(_app):
+        gh_runner = _app.get("github_issue_watch")
+        if hasattr(gh_runner, "stop"):
+            await gh_runner.stop()
         await agent_loop.close_mcp()
 
     api_app.on_startup.append(on_startup)
@@ -711,8 +722,6 @@ def _run_gateway(
                 logger.exception("Dream cron job failed")
             return None
 
-        from uniflo.utils.evaluator import evaluate_response
-
         reminder_note = (
             "[Scheduled Task] Timer finished.\n\n"
             f"Task '{job.name}' has been triggered.\n"
@@ -750,16 +759,22 @@ def _run_gateway(
         if job.payload.deliver and isinstance(message_tool, MessageTool) and message_tool._sent_in_turn:
             return response
 
-        if job.payload.deliver and job.payload.to and response:
-            should_notify = await evaluate_response(
-                response, reminder_note, provider, agent.model,
-            )
-            if should_notify:
+        # Push a user-visible chat message when deliver=true: prefer the assistant reply,
+        # otherwise fall back to the scheduled instruction (so e.g.「在对话框说测试通过」
+        # still appears even if the model only wrote a file). Skip evaluate_response here —
+        # cron deliveries are explicitly user-requested notifications.
+        if job.payload.deliver and job.payload.to:
+            from uniflo.utils.helpers import strip_think
+
+            text = (strip_think(response) or "").strip()
+            if not text:
+                text = (job.payload.message or "").strip()
+            if text:
                 await _deliver_to_channel(
                     OutboundMessage(
                         channel=job.payload.channel or "cli",
                         chat_id=job.payload.to,
-                        content=response,
+                        content=text,
                         metadata=dict(job.payload.channel_meta),
                     ),
                     record=True,

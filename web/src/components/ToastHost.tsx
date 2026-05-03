@@ -12,23 +12,23 @@ export function ToastHost({
       {items.map((t) => (
         <div
           key={t.id}
-          className="pointer-events-auto max-w-sm rounded-xl border border-surface-border bg-white/95 px-4 py-3 text-sm shadow-card backdrop-blur dark:bg-ink/90 dark:text-white"
+          className="pointer-events-auto max-w-sm rounded-xl border border-surface-border bg-white px-4 py-3 text-sm shadow-card panel-night dark:text-onDark"
         >
           <div className="flex items-start justify-between gap-3">
             <p
               className={
                 t.tone === "err"
-                  ? "text-danger"
+                  ? "text-danger dark:text-danger"
                   : t.tone === "ok"
-                    ? "text-success"
-                    : "text-ink"
+                    ? "text-success dark:text-success"
+                    : "text-ink dark:text-onDark"
               }
             >
               {t.message}
             </p>
             <button
               type="button"
-              className="text-ink-muted hover:text-ink"
+              className="shrink-0 text-ink-muted hover:text-ink dark:text-onDark/55 dark:hover:text-onDark"
               onClick={() => onDismiss(t.id)}
             >
               ×

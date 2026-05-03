@@ -6,20 +6,140 @@ html,
 body,
 #root {
   height: 100%;
+  cursor: auto;
 }
 
-/* 手册：按钮 hover 轻微上移 + 阴影 */
+/* 插入光标颜色（供内联 style / 全局兜底） */
+:root {
+  --uniflo-caret: #cc785c;
+}
+html.dark {
+  --uniflo-caret: #e0e0e0;
+}
+
+/* restore pointer on interactive elements */
+a, button, [role="button"], label, select, summary,
+input[type="checkbox"], input[type="radio"], input[type="submit"],
+input[type="button"], input[type="reset"] {
+  cursor: pointer;
+}
+
+input[type="text"], input[type="email"], input[type="password"],
+input[type="search"], input[type="number"], input[type="url"],
+input[type="tel"], textarea {
+  cursor: text;
+}
+
+[disabled], [aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+/**
+ * Primary CTA — DESIGN.md `button-primary` (coral fill, flat; active darkens).
+ */
 @layer utilities {
   .btn-brand {
-    @apply rounded-xl bg-brand px-5 py-2.5 font-semibold text-white shadow-md transition-all duration-200;
+    @apply rounded-btn bg-brand px-5 py-2.5 text-sm font-medium text-white transition;
   }
   .btn-brand:hover:not(:disabled) {
-    @apply -translate-y-0.5 shadow-lift bg-brand-hover;
+    @apply bg-brand-hover;
   }
   .btn-brand:active:not(:disabled) {
-    @apply translate-y-0 shadow-md;
+    @apply bg-brand-hover opacity-95;
+  }
+  .btn-brand:focus-visible {
+    @apply outline-none ring-2 ring-brand-soft ring-offset-2 ring-offset-cream dark:ring-offset-night;
   }
   .btn-brand:disabled {
-    @apply cursor-not-allowed bg-surface-border text-ink-muted;
+    @apply cursor-not-allowed bg-brand-disabled text-caption shadow-none ring-0;
   }
+}
+
+/**
+ * Solid surfaces behind copy — avoids BlinkingAsciiDots bleeding through translucent fills / blur.
+ */
+@layer components {
+  .particle-readable-surface {
+    @apply bg-cream shadow-sm dark:bg-night;
+  }
+
+  /**
+   * Dark “card / rail” panels: must set background-color + gradient together.
+   * `dark:bg-night-panel` alone only applied `background-image`, so `bg-white` could still paint pure white.
+   * Pair with `bg-white` or `bg-cream` for light mode.
+   */
+  html.dark .panel-night {
+    background-color: #171514;
+    background-image: linear-gradient(165deg, #35302e 0%, #2c2825 14%, #221f1d 52%, #181716 100%);
+  }
+
+  html.dark .hover-panel-night:hover {
+    background-color: #171514;
+    background-image: linear-gradient(165deg, #35302e 0%, #2c2825 14%, #221f1d 52%, #181716 100%);
+  }
+}
+
+/**
+ * `inkMuted` / `caption` tokens are calibrated for cream surfaces; on dark UI they read as mud-on-mud.
+ */
+@layer utilities {
+  html.dark .text-ink-muted {
+    color: #8e8e8e;
+  }
+}
+
+/*
+ * Text caret — outside @layer so it beats Tailwind cascade layers (base/utilities ordering).
+ */
+textarea,
+input[type="text"],
+input[type="search"],
+input[type="email"],
+input[type="password"],
+input[type="url"],
+input[type="tel"],
+input[type="number"],
+input[type="date"],
+input[type="datetime-local"],
+input[type="time"],
+input:not([type]),
+[contenteditable="true"]:not([contenteditable="false"]) {
+  caret-color: var(--uniflo-caret) !important;
+}
+
+html.dark textarea,
+html.dark input[type="text"],
+html.dark input[type="search"],
+html.dark input[type="email"],
+html.dark input[type="password"],
+html.dark input[type="url"],
+html.dark input[type="tel"],
+html.dark input[type="number"],
+html.dark input[type="date"],
+html.dark input[type="datetime-local"],
+html.dark input[type="time"],
+html.dark input:not([type]),
+html.dark [contenteditable="true"]:not([contenteditable="false"]) {
+  caret-color: var(--uniflo-caret) !important;
+}
+
+::selection {
+  color: #141413 !important;
+  background: rgba(204, 120, 92, 0.35) !important;
+}
+html.dark ::selection {
+  color: #e0e0e0 !important;
+  background: rgba(204, 120, 92, 0.5) !important;
+}
+input::selection,
+textarea::selection,
+[contenteditable]::selection {
+  color: #141413 !important;
+  background: rgba(204, 120, 92, 0.35) !important;
+}
+html.dark input::selection,
+html.dark textarea::selection,
+html.dark [contenteditable]::selection {
+  color: #e0e0e0 !important;
+  background: rgba(204, 120, 92, 0.5) !important;
 }

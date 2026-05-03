@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { Toggle } from "@/components/Toggle";
 import {
   chatCompletionNonStream,
+  deleteWorkspaceRoot,
   fetchModelId,
   fetchWorkspaceList,
   type WorkspaceEntry,
@@ -55,7 +56,7 @@ function loadView(): StorageView {
   }
 }
 
-function StorageFileBrowser({
+export function StorageFileBrowser({
   roots,
   rootId,
   onRootChange,
@@ -67,7 +68,10 @@ function StorageFileBrowser({
   listTruncated,
   onRefresh,
   selectLabel,
+  renderEntryActions,
   rootsPending = false,
+  onDeleteRoot,
+  deletingRootId,
 }: {
   roots: WorkspaceRootInfo[];
   /** 为 true 且 roots 为空时显示「加载中…」（与 API 失败后的空数组区分） */
@@ -82,7 +86,11 @@ function StorageFileBrowser({
   listTruncated: boolean;
   onRefresh: () => void;
   selectLabel: string;
+  renderEntryActions?: (entry: WorkspaceEntry, relPath: string) => ReactNode;
+  onDeleteRoot?: (id: string) => void;
+  deletingRootId?: string | null;
 }) {
+  const rootsSelectLabelId = useId();
   const meta = roots.find((r) => r.id === rootId);
   const crumbs = relPath ? relPath.split("/").filter(Boolean) : [];
   const crumbPrefix = (i: number) => crumbs.slice(0, i + 1).join("/");
@@ -90,26 +98,75 @@ function StorageFileBrowser({
   return (
     <>
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <label className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-md">
-          <span className="text-sm font-medium text-ink dark:text-slate-100">{selectLabel}</span>
-          <select
-            value={rootId}
-            onChange={(e) => onRootChange(e.target.value)}
-            className="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none dark:bg-ink dark:text-slate-100"
-          >
-            {rootsPending && roots.length === 0 ? (
-              <option value={rootId}>加载中…</option>
-            ) : roots.length === 0 ? (
-              <option value="workspace">无可用浏览根</option>
-            ) : (
-              roots.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.label}
-                </option>
-              ))
-            )}
-          </select>
-        </label>
+        <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-md">
+          <span id={rootsSelectLabelId} className="text-sm font-medium text-ink dark:text-onDark">
+            {selectLabel}
+          </span>
+          {onDeleteRoot ? (
+            <div
+              role="group"
+              aria-labelledby={rootsSelectLabelId}
+              className="mt-1 flex max-h-48 flex-col gap-1 overflow-y-auto rounded-xl border border-surface-border bg-white px-2 py-1.5 panel-night"
+            >
+              {rootsPending && roots.length === 0 ? (
+                <span className="px-2 py-1.5 text-sm text-ink-muted">加载中…</span>
+              ) : roots.length === 0 ? (
+                <span className="px-2 py-1.5 text-sm text-ink-muted">无可用浏览根</span>
+              ) : (
+                roots.map((r) => {
+                  const isCustom = (r.source ?? "builtin") === "custom";
+                  const isSelected = r.id === rootId;
+                  return (
+                    <div
+                      key={r.id}
+                      className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm transition-colors ${
+                        isSelected
+                        ? "bg-surfaceSoft font-medium text-brand dark:bg-night-soft"
+                        : "cursor-pointer text-ink hover:bg-surfaceSoft dark:text-onDark dark:hover:bg-night-soft"
+                      }`}
+                      onClick={() => onRootChange(r.id)}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                      {isCustom && onDeleteRoot ? (
+                        <button
+                          type="button"
+                          className="shrink-0 rounded p-0.5 text-ink-muted hover:bg-red-100 hover:text-red-600 disabled:opacity-50"
+                          disabled={deletingRootId === r.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteRoot(r.id);
+                          }}
+                          title={`删除「${r.label}」`}
+                        >
+                          {deletingRootId === r.id ? "…" : "✕"}
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <select
+              value={rootId}
+              onChange={(e) => onRootChange(e.target.value)}
+              aria-labelledby={rootsSelectLabelId}
+              className="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none panel-night dark:text-onDark"
+            >
+              {rootsPending && roots.length === 0 ? (
+                <option value={rootId}>加载中…</option>
+              ) : roots.length === 0 ? (
+                <option value="workspace">无可用浏览根</option>
+              ) : (
+                roots.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))
+              )}
+            </select>
+          )}
+        </div>
         <button
           type="button"
           className="rounded-xl border border-surface-border px-3 py-1.5 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
@@ -119,18 +176,18 @@ function StorageFileBrowser({
         </button>
       </div>
 
-      <p className="rounded-xl border border-surface-border bg-surface-card/80 px-4 py-3 text-sm text-ink-muted">
+      <p className="rounded-xl border border-surface-border bg-surface-card px-4 py-3 text-sm text-ink-muted dark:bg-night-soft">
         <span className="block">{meta?.description ?? "由后端允许的路径根之一。"}</span>
         {meta?.path ? (
           <span className="mt-1.5 block">
             <span className="text-ink-muted">根路径：</span>
-            <code className="break-all text-ink dark:text-slate-100">{meta.path}</code>
+            <code className="break-all text-ink dark:text-onDark">{meta.path}</code>
           </span>
         ) : null}
         {relPath ? (
           <span className="mt-1.5 block">
             <span className="text-ink-muted">当前浏览：</span>
-            <code className="break-all text-ink dark:text-slate-100">
+            <code className="break-all text-ink dark:text-onDark">
               {relPath.split("/").filter(Boolean).join(" / ")}
             </code>
           </span>
@@ -165,24 +222,25 @@ function StorageFileBrowser({
         </p>
       )}
 
-      <div className="overflow-hidden rounded-2xl border border-surface-border bg-white dark:bg-ink">
+      <div className="overflow-hidden rounded-2xl border border-surface-border bg-white panel-night">
         {listLoading ? (
           <p className="px-4 py-8 text-center text-sm text-ink-muted">加载中…</p>
         ) : entries.length === 0 ? (
           <p className="px-4 py-12 text-center text-sm text-ink-muted">此目录为空或不可读。</p>
         ) : (
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-surface-border bg-surface-card/50 text-xs font-semibold text-ink-muted">
+            <thead className="border-b border-surface-border bg-surface-card text-xs font-semibold text-ink-muted dark:bg-night-soft">
               <tr>
                 <th className="px-4 py-2">名称</th>
                 <th className="px-4 py-2">类型</th>
                 <th className="px-4 py-2">大小</th>
+                {renderEntryActions ? <th className="px-4 py-2 text-right">操作</th> : null}
               </tr>
             </thead>
             <tbody>
               {relPath && (
                 <tr className="border-b border-surface-border/80">
-                  <td className="px-4 py-2" colSpan={3}>
+                  <td className="px-4 py-2" colSpan={renderEntryActions ? 4 : 3}>
                     <button
                       type="button"
                       className="text-brand hover:underline"
@@ -197,27 +255,33 @@ function StorageFileBrowser({
                   </td>
                 </tr>
               )}
-              {entries.map((e) => (
-                <tr key={e.name} className="border-b border-surface-border/60 last:border-0">
-                  <td className="px-4 py-2 font-medium text-ink dark:text-slate-100">
-                    {e.type === "dir" ? (
-                      <button
-                        type="button"
-                        className="text-left text-brand hover:underline"
-                        onClick={() => setRelPath(relPath ? `${relPath}/${e.name}` : e.name)}
-                      >
-                        📁 {e.name}
-                      </button>
-                    ) : (
-                      <span>📄 {e.name}</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2 text-ink-muted">{e.type === "dir" ? "文件夹" : "文件"}</td>
-                  <td className="px-4 py-2 text-ink-muted">
-                    {e.type === "file" ? formatBytes(e.size) : "—"}
-                  </td>
-                </tr>
-              ))}
+              {entries.map((e) => {
+                const entryRelPath = relPath ? `${relPath}/${e.name}` : e.name;
+                return (
+                  <tr key={e.name} className="border-b border-surface-border/60 last:border-0">
+                    <td className="px-4 py-2 font-medium text-ink dark:text-onDark">
+                      {e.type === "dir" ? (
+                        <button
+                          type="button"
+                          className="text-left text-brand hover:underline"
+                          onClick={() => setRelPath(entryRelPath)}
+                        >
+                          📁 {e.name}
+                        </button>
+                      ) : (
+                        <span>📄 {e.name}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2 text-ink-muted">{e.type === "dir" ? "文件夹" : "文件"}</td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {e.type === "file" ? formatBytes(e.size) : "—"}
+                    </td>
+                    {renderEntryActions ? (
+                      <td className="px-4 py-2 text-right">{renderEntryActions(e, entryRelPath)}</td>
+                    ) : null}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -257,6 +321,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   const [rootAbsById, setRootAbsById] = useState<Record<string, string>>({});
   /** 忽略切换根目录后仍返回的旧列表请求，避免表格被错误覆盖 */
   const listFetchGen = useRef(0);
+  const [deletingRootId, setDeletingRootId] = useState<string | null>(null);
 
   const builtinRoots = useMemo(
     () => roots.filter((r) => (r.source ?? "builtin") === "builtin"),
@@ -328,6 +393,20 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
       localStorage.setItem(ROOT_ID_KEY, id);
     } catch {
       /* ignore */
+    }
+  };
+
+  const removeCustomRoot = async (id: string) => {
+    setDeletingRootId(id);
+    try {
+      await deleteWorkspaceRoot(id);
+      if (rootId === id) persistRoot("workspace");
+      refetchRoots();
+      toast("资料目录已删除", "ok");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    } finally {
+      setDeletingRootId(null);
     }
   };
 
@@ -442,7 +521,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <h1 className="text-2xl font-bold text-ink dark:text-white">存储</h1>
-        <div className="flex rounded-xl border border-surface-border bg-surface-card/60 p-1 dark:bg-ink">
+        <div className="flex rounded-xl border border-surface-border bg-surface-card p-1 dark:bg-night-soft">
           <button
             type="button"
             onClick={() => setViewPersist("local")}
@@ -450,7 +529,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
               "rounded-lg px-4 py-2 text-sm font-semibold transition",
               view === "local"
                 ? "bg-brand text-white shadow-sm"
-                : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
+                : "text-ink-muted hover:text-ink dark:hover:text-onDark",
             ].join(" ")}
           >
             本地存储
@@ -462,7 +541,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
               "rounded-lg px-4 py-2 text-sm font-semibold transition",
               view === "cloud"
                 ? "bg-brand text-white shadow-sm"
-                : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
+                : "text-ink-muted hover:text-ink dark:hover:text-onDark",
             ].join(" ")}
           >
             挂载盘
@@ -472,7 +551,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
 
       {view === "cloud" && extraRoots.length === 0 && (
         <div className="space-y-4">
-          <p className="rounded-xl border border-surface-border bg-surface-card/80 px-4 py-3 text-sm text-ink-muted">
+          <p className="rounded-xl border border-surface-border bg-surface-card px-4 py-3 text-sm text-ink-muted dark:bg-night-soft">
             「挂载盘」通过环境变量 <code className="text-ink">UNIFLO_WEB_EXTRA_ROOTS</code>{" "}
             声明本机已挂载的目录（如同步盘、外接盘）。配置为 JSON 数组，每项含{" "}
             <code className="text-ink">id</code>、<code className="text-ink">label</code>、
@@ -483,7 +562,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             <code className="text-ink"> uniflo serve </code>
             后生效。
           </p>
-          <pre className="overflow-x-auto rounded-2xl border border-surface-border bg-white p-4 text-left text-xs text-ink shadow-sm dark:bg-ink dark:text-slate-200">
+          <pre className="overflow-x-auto rounded-2xl border border-surface-border bg-white p-4 text-left text-xs text-ink shadow-sm panel-night dark:text-onDark">
             {`export UNIFLO_WEB_EXTRA_ROOTS='[
   {"id":"sync","label":"同步目录","path":"/Users/me/Library/CloudStorage/..."}
 ]'`}
@@ -544,8 +623,8 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             </div>
           )}
           {rootsLoad === "err" && hasPathFromList && (
-            <div className="rounded-xl border border-surface-border bg-surface-card/60 px-4 py-2 text-xs text-ink-muted">
-              <code className="text-ink">/api/workspace/roots</code> 暂不可用，各根的<strong className="text-ink dark:text-slate-100">磁盘路径</strong>
+            <div className="rounded-xl border border-surface-border bg-surface-card px-4 py-2 text-xs text-ink-muted dark:bg-night-soft">
+              <code className="text-ink">/api/workspace/roots</code> 暂不可用，各根的<strong className="text-ink dark:text-onDark">磁盘路径</strong>
               已由「刷新目录」时的列表接口同步；切换「浏览位置」会实时更新路径与文件表。
               <button
                 type="button"
@@ -569,6 +648,8 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             listTruncated={listTruncated}
             onRefresh={loadList}
             selectLabel="浏览位置"
+            onDeleteRoot={(id) => void removeCustomRoot(id)}
+            deletingRootId={deletingRootId}
           />
 
           <section className="border-t border-surface-border pt-8">
@@ -603,7 +684,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             )}
 
             {lastReply && (
-              <div className="mt-4 rounded-2xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
+              <div className="mt-4 rounded-2xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm panel-night dark:text-onDark">
                 <p className="mb-2 text-xs font-semibold text-ink-muted">最近一次回复</p>
                 <div className="whitespace-pre-wrap">{lastReply}</div>
               </div>
@@ -611,7 +692,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
 
             <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-white">整理规则（写入提示词）</h3>
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 panel-night">
                 <div>
                   <p className="font-medium text-ink dark:text-white">按内容主题</p>
                   <p className="text-xs text-ink-muted">按类型或主题分文件夹</p>
@@ -622,7 +703,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
                   ariaLabel="按主题"
                 />
               </div>
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 panel-night">
                 <div>
                   <p className="font-medium text-ink dark:text-white">按时间</p>
                   <p className="text-xs text-ink-muted">按年/月归档</p>
@@ -633,7 +714,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
                   ariaLabel="按时间"
                 />
               </div>
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 panel-night">
                 <div>
                   <p className="font-medium text-ink dark:text-white">自动标签</p>
                   <p className="text-xs text-ink-muted">在提示中请求标签建议</p>

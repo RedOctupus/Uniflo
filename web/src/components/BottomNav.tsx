@@ -1,16 +1,17 @@
 import { NavLink } from "react-router-dom";
+import { BrandMark } from "./BrandMark";
 
-const MOBILE = [
-  { to: "/", label: "AI", glyph: "◆" },
-  { to: "/storage", label: "存储", glyph: "▰" },
-  { to: "/search", label: "搜索", glyph: "◈" },
-  { to: "/summarize", label: "摘要", glyph: "▶" },
-  { to: "/settings", label: "设置", glyph: "◑" },
-] as const;
+const MOBILE: readonly { to: string; label: string; icon: "brand" | string }[] = [
+  { to: "/", label: "AI", icon: "brand" },
+  { to: "/workspace", label: "工作区", icon: "▰" },
+  { to: "/search", label: "搜索", icon: "◈" },
+  { to: "/summarize", label: "摘要", icon: "▶" },
+  { to: "/settings", label: "设置", icon: "◑" },
+];
 
 export function BottomNav() {
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 flex border-t border-surface-border bg-white/95 px-1 py-2 backdrop-blur dark:bg-ink md:hidden">
+    <nav className="fixed bottom-0 left-0 right-0 z-50 flex border-t border-warmBorder bg-cream px-1 py-2 dark:border-night-border panel-night md:hidden">
       {MOBILE.map((item) => (
         <NavLink
           key={item.to}
@@ -24,12 +25,14 @@ export function BottomNav() {
           }
           className={({ isActive }) =>
             [
-              "flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-medium",
-              isActive ? "text-brand" : "text-ink-muted",
+              "flex flex-1 flex-col items-center gap-0.5 rounded-btn py-1 text-[10px] font-normal",
+              isActive ? "text-charcoal dark:text-onDark" : "text-caption dark:text-onDark/55",
             ].join(" ")
           }
         >
-          <span className="text-lg">{item.glyph}</span>
+          <span className="flex h-7 items-center justify-center text-lg text-charcoal dark:text-onDark">
+            {item.icon === "brand" ? <BrandMark className="h-5 w-5" /> : item.icon}
+          </span>
           {item.label}
         </NavLink>
       ))}

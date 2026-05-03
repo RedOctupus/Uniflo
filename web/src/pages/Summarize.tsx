@@ -37,10 +37,13 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     <div className="mx-auto max-w-3xl space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-ink dark:text-white">音视频摘要</h1>
+          <h1 className="text-2xl font-bold text-ink dark:text-onDark">音视频摘要</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            通过 <code className="text-ink">POST /v1/chat/completions</code>（multipart）上传文件，由后端 Agent
-            处理。
+            通过{" "}
+            <code className="rounded-xs bg-surfaceSoft px-1 font-mono text-[0.8125rem] text-ink dark:bg-night-soft dark:text-onDark">
+              POST /v1/chat/completions
+            </code>{" "}
+            （multipart）上传文件，由后端 Agent 处理。
           </p>
         </div>
       </div>
@@ -51,7 +54,7 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         </p>
       )}
 
-      <label className="flex min-h-[200px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-surface-border bg-surface-card/60 px-6 py-12 text-center hover:border-brand/50">
+      <label className="flex min-h-[200px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-surface-border bg-surface-card px-6 py-12 text-center hover:border-brand/50 dark:border-night-border dark:bg-night-soft dark:hover:border-brand/45">
         <input
           type="file"
           accept="audio/*,video/*,.mp3,.wav,.mp4,.mov,.m4a"
@@ -61,12 +64,12 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           onChange={(e) => void onFiles(e.target.files)}
         />
         <span className="text-4xl text-brand">▶</span>
-        <p className="mt-3 font-semibold text-ink dark:text-white">拖放音视频到此处，或点击上传</p>
+        <p className="mt-3 font-semibold text-ink dark:text-onDark">拖放音视频到此处，或点击上传</p>
         <p className="mt-1 text-xs text-ink-muted">支持 MP3、WAV、MP4、MOV、M4A</p>
       </label>
 
       <section>
-        <h2 className="mb-2 text-sm font-semibold text-ink dark:text-white">期望输出格式</h2>
+        <h2 className="mb-2 text-sm font-semibold text-ink dark:text-onDark">期望输出格式</h2>
         <div className="flex flex-wrap gap-2">
           {FORMATS.map((f) => (
             <button
@@ -76,7 +79,7 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
               className={
                 fmt === f
                   ? "rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white"
-                  : "rounded-full border border-surface-border bg-white px-4 py-2 text-xs font-medium text-ink-muted hover:border-brand/40 dark:bg-ink"
+                  : "rounded-full border border-surface-border bg-white px-4 py-2 text-xs font-medium text-ink-muted hover:border-brand/40 dark:border-night-border dark:bg-night-soft"
               }
             >
               {f}
@@ -86,13 +89,13 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       </section>
 
       <section>
-        <h2 className="mb-3 text-lg font-semibold text-ink dark:text-white">最近一次摘要</h2>
+        <h2 className="mb-3 text-lg font-semibold text-ink dark:text-onDark">最近一次摘要</h2>
         {lastSummary ? (
-          <div className="max-h-[360px] overflow-y-auto rounded-xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
+          <div className="max-h-[360px] overflow-y-auto rounded-xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm panel-night dark:text-onDark">
             <div className="whitespace-pre-wrap">{lastSummary}</div>
           </div>
         ) : (
-          <p className="rounded-xl border border-dashed border-surface-border bg-surface-card/40 px-4 py-8 text-center text-sm text-ink-muted">
+          <p className="rounded-xl border border-dashed border-surface-border bg-surface-card px-4 py-8 text-center text-sm text-ink-muted dark:border-night-border dark:bg-night-soft">
             上传并成功调用后端后，摘要将显示在此处。
           </p>
         )}

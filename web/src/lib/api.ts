@@ -15,12 +15,26 @@ const API_PREFIX = normalizeApiBase();
 export type ChatMessage = { role: "user" | "assistant"; content: string; html?: string };
 
 /** Assistant reply from non-stream chat (Markdown + optional server-rendered HTML). */
-export type ChatAssistantPayload = { content: string; html?: string };
+export type ChatAssistantPayload = {
+  content: string;
+  html?: string;
+  /** 非流式：`choices[0].message.uniflo_task_workspace_id`（自动任务工作区时用） */
+  taskWorkspaceId?: string;
+};
 
 /** 与后端 `enable_web_search` / `enable_workspace_search` 对应；缺省由服务端视为开启 */
 export type ChatSearchOptions = {
   enableWebSearch?: boolean;
   enableWorkspaceSearch?: boolean;
+  workspaceId?: string;
+  /** 显式任务工作区模式：服务端强制为该 API 会话创建或复用任务工作区（不依赖复杂度推断） */
+  taskWorkspaceMode?: boolean;
+  /**
+   * When true (default): tool-using runs attach to workspace_id for the 运行 ledger.
+   * When false with workspaceId: still inject workspace context, but do not record runs
+   * on that task workspace (e.g. side-panel chat).
+   */
+  recordRunsInWorkspace?: boolean;
 };
 
 export type HealthInfo = {
@@ -37,6 +51,36 @@ export async function fetchHealth(): Promise<HealthInfo | null> {
     return (await r.json()) as HealthInfo;
   } catch {
     return null;
+  }
+}
+
+/** GET /api/github-issue-watch/poll — new Issues queued by backend (consumes queue). */
+export type GithubIssueWatchEvent = {
+  repo: string;
+  number: number;
+  title: string;
+  html_url: string;
+  user_login?: string;
+  created_at?: string;
+};
+
+export async function fetchGithubIssueWatchPoll(): Promise<{
+  enabled: boolean;
+  events: GithubIssueWatchEvent[];
+}> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/github-issue-watch/poll`);
+    if (!r.ok) return { enabled: false, events: [] };
+    const j = (await r.json()) as {
+      enabled?: boolean;
+      events?: GithubIssueWatchEvent[];
+    };
+    return {
+      enabled: Boolean(j.enabled),
+      events: Array.isArray(j.events) ? j.events : [],
+    };
+  } catch {
+    return { enabled: false, events: [] };
   }
 }
 
@@ -88,6 +132,16 @@ export async function chatCompletionNonStream(
   if (opts?.fancyHtml) body.uniflo_render = "fancy_html";
   if (opts?.enableWebSearch !== undefined) body.enable_web_search = opts.enableWebSearch;
   if (opts?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = opts.enableWorkspaceSearch;
+  if (opts?.workspaceId) body.workspace_id = opts.workspaceId;
+  if (
+    opts?.recordRunsInWorkspace === false ||
+    opts?.recordRunsInWorkspace === true
+  ) {
+    body.record_runs_in_workspace = opts.recordRunsInWorkspace !== false;
+  }
+  if (opts?.taskWorkspaceMode === true) {
+    body.task_workspace_mode = true;
+  }
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -101,10 +155,20 @@ export async function chatCompletionNonStream(
   const j = (await r.json()) as {
     choices?: { message?: { content?: string; uniflo_html?: string } }[];
   };
-  const msg = j.choices?.[0]?.message;
+  const msg = j.choices?.[0]?.message as {
+    content?: string;
+    uniflo_html?: string;
+    uniflo_task_workspace_id?: string;
+  };
   const content = msg?.content ?? "";
   const html = typeof msg?.uniflo_html === "string" ? msg.uniflo_html : undefined;
-  return { content, html };
+  const tw =
+    typeof msg?.uniflo_task_workspace_id === "string" && msg.uniflo_task_workspace_id.trim().length > 0
+      ? msg.uniflo_task_workspace_id.trim()
+      : undefined;
+  const payload: ChatAssistantPayload = { content, ...(html ? { html } : {}) };
+  if (tw) payload.taskWorkspaceId = tw;
+  return payload;
 }
 
 /** 将完整 Markdown 交给后端渲染为安全 HTML（供流式结束或多轮展示）。 */
@@ -158,6 +222,8 @@ export type StreamDelta = {
   content?: string;
   progress?: string;
   thinking?: string;
+  /** 后端下发的自动/关联任务工作区 id（见 delta.uniflo_task_workspace_id） */
+  taskWorkspaceId?: string;
   /** 后端 keep-alive；用于刷新加载动画，避免界面静止 */
   heartbeat?: boolean | string;
   finishReason?: string | null;
@@ -185,6 +251,7 @@ function* yieldSseDataLine(
           uniflo_progress?: string;
           uniflo_thinking?: string;
           uniflo_heartbeat?: boolean | string;
+          uniflo_task_workspace_id?: string;
         };
         finish_reason?: string | null;
       }>;
@@ -218,12 +285,19 @@ function* yieldSseDataLine(
         const hb = delta.uniflo_heartbeat;
         out.heartbeat = typeof hb === "boolean" ? hb : hb;
       }
+      if (
+        typeof delta.uniflo_task_workspace_id === "string" &&
+        delta.uniflo_task_workspace_id.trim().length > 0
+      ) {
+        out.taskWorkspaceId = delta.uniflo_task_workspace_id.trim();
+      }
     }
 
     const hasSignal =
       out.content ||
       out.progress ||
       out.thinking ||
+      out.taskWorkspaceId ||
       out.heartbeat !== undefined ||
       (out.finishReason != null && out.finishReason !== "");
 
@@ -258,6 +332,16 @@ export async function* chatCompletionStream(
   const includeRaw = search?.includeRawPayload !== false;
   if (search?.enableWebSearch !== undefined) body.enable_web_search = search.enableWebSearch;
   if (search?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = search.enableWorkspaceSearch;
+  if (search?.workspaceId) body.workspace_id = search.workspaceId;
+  if (
+    search?.recordRunsInWorkspace === false ||
+    search?.recordRunsInWorkspace === true
+  ) {
+    body.record_runs_in_workspace = search.recordRunsInWorkspace !== false;
+  }
+  if (search?.taskWorkspaceMode === true) {
+    body.task_workspace_mode = true;
+  }
   // 清单要求「EventSource」仅适用于 GET 长连接。OpenAI 兼容 chat 为 POST，浏览器标准做法是
   // fetch + ReadableStream.getReader() 分段读；与 EventSource 一样不会把整段 body 攒完再解析，
   // 前提是服务端逐块写入且代理不缓冲（见 vite 代理与后端 SSE 头）。
@@ -325,6 +409,484 @@ export async function fetchRuns(): Promise<RunRecord[]> {
   return j.data ?? [];
 }
 
+export type WorkspaceContextStatus = "recommended" | "confirmed" | "rejected";
+
+export type TaskWorkspaceContextRef = {
+  id: string;
+  kind: "asset" | "memory" | "run" | string;
+  ref_id: string;
+  status: WorkspaceContextStatus | string;
+  title?: string | null;
+  description?: string | null;
+  metadata?: Record<string, unknown>;
+  resolved?: unknown;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type TaskWorkspaceTodo = {
+  id: string;
+  title: string;
+  status?: string;
+  source?: string | null;
+  metadata?: Record<string, unknown>;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type TaskWorkspaceResultRef = {
+  id: string;
+  kind: string;
+  ref_id: string;
+  title?: string | null;
+  description?: string | null;
+  metadata?: Record<string, unknown>;
+  created_at?: string;
+};
+
+export type TaskWorkspaceRecord = {
+  id: string;
+  title: string;
+  goal: string;
+  user_input: string;
+  status: string;
+  context_refs: TaskWorkspaceContextRef[];
+  run_ids: string[];
+  session_key?: string | null;
+  execution_plan?: Record<string, unknown> | null;
+  todos: TaskWorkspaceTodo[];
+  result_refs: TaskWorkspaceResultRef[];
+  metadata?: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  locked_root_id?: string | null;
+};
+
+export type WorkspaceLedgerRun = {
+  run?: RunRecord;
+  context_refs?: unknown[];
+  tools?: string[];
+  skills?: string[];
+  trace?: Array<{ id?: string; type?: string; timestamp?: string; data?: unknown }>;
+  results?: TaskWorkspaceResultRef[];
+};
+
+export type WorkspaceLedger = {
+  workspace: TaskWorkspaceRecord;
+  confirmed_context_refs: TaskWorkspaceContextRef[];
+  recommended_context_refs: TaskWorkspaceContextRef[];
+  runs: WorkspaceLedgerRun[];
+  todos: TaskWorkspaceTodo[];
+  result_refs: TaskWorkspaceResultRef[];
+};
+
+export async function fetchTaskWorkspaces(): Promise<TaskWorkspaceRecord[]> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces`);
+  if (!r.ok) return [];
+  const j = (await r.json()) as { data?: TaskWorkspaceRecord[] };
+  return j.data ?? [];
+}
+
+export async function fetchWorkspaceLedger(id: string): Promise<WorkspaceLedger | null> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(id)}/ledger`);
+  if (!r.ok) return null;
+  return (await r.json()) as WorkspaceLedger;
+}
+
+export async function createTaskWorkspace(payload: {
+  title?: string;
+  goal: string;
+  user_input?: string;
+  session_key?: string;
+}): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export async function patchTaskWorkspace(
+  id: string,
+  fields: { title?: string; goal?: string; user_input?: string; status?: string },
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(fields),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export async function deleteTaskWorkspace(id: string): Promise<void> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+}
+
+async function setWorkspaceContextStatus(
+  id: string,
+  contextRefIds: string[],
+  action: "confirm" | "reject",
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(id)}/context/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ context_ref_ids: contextRefIds }),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export function confirmWorkspaceContext(
+  id: string,
+  contextRefIds: string[],
+): Promise<TaskWorkspaceRecord> {
+  return setWorkspaceContextStatus(id, contextRefIds, "confirm");
+}
+
+export function rejectWorkspaceContext(
+  id: string,
+  contextRefIds: string[],
+): Promise<TaskWorkspaceRecord> {
+  return setWorkspaceContextStatus(id, contextRefIds, "reject");
+}
+
+export async function addWorkspaceFileContext(
+  id: string,
+  payload: { root: string; paths: string[]; status?: WorkspaceContextStatus },
+): Promise<{ data: TaskWorkspaceContextRef[] }> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(id)}/context/files`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as { data: TaskWorkspaceContextRef[] };
+}
+
+export async function uploadWorkspaceContextFiles(
+  id: string,
+  files: File[],
+  status: WorkspaceContextStatus = "confirmed",
+): Promise<{ data: TaskWorkspaceContextRef[] }> {
+  const form = new FormData();
+  form.set("status", status);
+  files.forEach((file) => form.append("files", file));
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(id)}/context/uploads`, {
+    method: "POST",
+    body: form,
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as { data: TaskWorkspaceContextRef[] };
+}
+
+export async function createWorkspaceTodo(
+  workspaceId: string,
+  payload: {
+    title: string;
+    source?: string;
+    status?: string;
+    metadata?: Record<string, unknown>;
+  },
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/todos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export async function updateWorkspaceTodo(
+  workspaceId: string,
+  todoId: string,
+  patch: { title?: string; status?: string; metadata?: Record<string, unknown> },
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/todos/${encodeURIComponent(todoId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export async function deleteWorkspaceTodo(
+  workspaceId: string,
+  todoId: string,
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/todos/${encodeURIComponent(todoId)}`,
+    { method: "DELETE" },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export async function updatePlanStep(
+  workspaceId: string,
+  stepId: string,
+  updates: {
+    name?: string;
+    description?: string;
+    expected_output?: string;
+    kind?: string;
+    checklist?: Array<{ id: string; title: string; done?: boolean }>;
+    /** Clear with `""` after a successful run; clears provenance timestamp on the server. */
+    last_run_output?: string;
+  },
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/plan/steps/${encodeURIComponent(stepId)}`,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    let msg = t || `HTTP ${r.status}`;
+    try { const j = JSON.parse(t) as { error?: { message?: string } }; if (j?.error?.message) msg = j.error.message; } catch { /* raw */ }
+    throw new Error(msg);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export async function runPlanStep(
+  workspaceId: string,
+  stepId: string,
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/plan/execute`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ step_id: stepId }),
+    },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    let msg = t || `HTTP ${r.status}`;
+    try { const j = JSON.parse(t) as { error?: { message?: string } }; if (j?.error?.message) msg = j.error.message; } catch { /* raw */ }
+    throw new Error(msg);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+/** Append a user-defined step (creates matching plan To-Do on the server). */
+export async function appendPlanStep(
+  workspaceId: string,
+  body: { name: string; expected_output?: string; description?: string; kind?: string },
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/plan/steps`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    let msg = t || `HTTP ${r.status}`;
+    try {
+      const j = JSON.parse(t) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch {
+      /* raw */
+    }
+    throw new Error(msg);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export async function deletePlanStep(
+  workspaceId: string,
+  stepId: string,
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/plan/steps/${encodeURIComponent(stepId)}`,
+    { method: "DELETE" },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    let msg = t || `HTTP ${r.status}`;
+    try {
+      const j = JSON.parse(t) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch {
+      /* raw */
+    }
+    throw new Error(msg);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export type WorkspaceUndoHistoryItem = {
+  steps_back: number;
+  label: string;
+  at: string | null;
+};
+
+export async function fetchWorkspaceUndoHistory(
+  workspaceId: string,
+): Promise<WorkspaceUndoHistoryItem[]> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/undo/history`,
+  );
+  const text = await r.text();
+  if (!r.ok) {
+    let msg = text || `HTTP ${r.status}`;
+    try {
+      const j = JSON.parse(text) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch { /* raw */ }
+    throw new Error(msg);
+  }
+  try {
+    const j = JSON.parse(text) as { data?: WorkspaceUndoHistoryItem[] };
+    return Array.isArray(j.data) ? j.data : [];
+  } catch {
+    throw new Error(
+      text.trimStart().startsWith("<")
+        ? "撤销历史接口返回了网页而非 JSON（多为路由落到前端 SPA）；请重启 uniflo 或检查代理"
+        : "撤销历史接口返回的不是合法 JSON",
+    );
+  }
+}
+
+export async function undoWorkspace(
+  workspaceId: string,
+  stepsBack: number = 1,
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/undo`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ steps_back: stepsBack }),
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    let msg = text || `HTTP ${r.status}`;
+    try {
+      const j = JSON.parse(text) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch { /* raw */ }
+    throw new Error(msg);
+  }
+  try {
+    return JSON.parse(text) as TaskWorkspaceRecord;
+  } catch {
+    throw new Error(
+      text.trimStart().startsWith("<")
+        ? "撤销接口返回了网页而非 JSON；请确认 uniflo API 可达且未被 SPA 托管页截获"
+        : "撤销接口返回的不是合法 JSON",
+    );
+  }
+}
+
+export async function lockWorkspaceRoot(
+  workspaceId: string,
+  rootId: string,
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/lock-root`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ root_id: rootId }),
+    },
+  );
+  const text = await r.text();
+  if (!r.ok) {
+    let msg = text || `HTTP ${r.status}`;
+    try {
+      const j = JSON.parse(text) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch { /* raw */ }
+    throw new Error(msg);
+  }
+  try {
+    return JSON.parse(text) as TaskWorkspaceRecord;
+  } catch {
+    throw new Error("Failed to parse lock response");
+  }
+}
+
+export async function unlockWorkspaceRoot(
+  workspaceId: string,
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/lock-root`,
+    { method: "DELETE" },
+  );
+  const text = await r.text();
+  if (!r.ok) {
+    let msg = text || `HTTP ${r.status}`;
+    try {
+      const j = JSON.parse(text) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch { /* raw */ }
+    throw new Error(msg);
+  }
+  try {
+    return JSON.parse(text) as TaskWorkspaceRecord;
+  } catch {
+    throw new Error("Failed to parse unlock response");
+  }
+}
+
+export async function generateWorkspacePlan(
+  workspaceId: string,
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/generate-plan`,
+    { method: "POST" },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    let msg = t || `HTTP ${r.status}`;
+    try {
+      const j = JSON.parse(t) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch { /* not JSON, use raw text */ }
+    throw new Error(msg);
+  }
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
 /** multipart：与 JSON 单条消息二选一；适合音视频/多文件（服务端当前为非流式） */
 export async function chatMultipart(
   message: string,
@@ -341,6 +903,8 @@ export async function chatMultipart(
   if (search?.enableWorkspaceSearch !== undefined) {
     fd.append("enable_workspace_search", search.enableWorkspaceSearch ? "true" : "false");
   }
+  if (search?.workspaceId) fd.append("workspace_id", search.workspaceId);
+  if (search?.taskWorkspaceMode === true) fd.append("task_workspace_mode", "true");
   for (const f of files) fd.append("files", f);
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, { method: "POST", body: fd });
   if (!r.ok) {
@@ -348,17 +912,29 @@ export async function chatMultipart(
     throw new Error(t || `HTTP ${r.status}`);
   }
   const j = (await r.json()) as {
-    choices?: { message?: { content?: string; uniflo_html?: string } }[];
+    choices?: {
+      message?: {
+        content?: string;
+        uniflo_html?: string;
+        uniflo_task_workspace_id?: string;
+      };
+    }[];
   };
   const msg = j.choices?.[0]?.message;
   const content = msg?.content ?? "";
+  const tw =
+    typeof msg?.uniflo_task_workspace_id === "string" && msg.uniflo_task_workspace_id.trim().length > 0
+      ? msg.uniflo_task_workspace_id.trim()
+      : undefined;
   let html: string | undefined =
     typeof msg?.uniflo_html === "string" ? msg.uniflo_html : undefined;
   if (!html && content.trim()) {
     const rendered = await renderMarkdownToHtml(content);
     if (rendered) html = rendered;
   }
-  return { content, html };
+  const payload: ChatAssistantPayload = { content, ...(html ? { html } : {}) };
+  if (tw) payload.taskWorkspaceId = tw;
+  return payload;
 }
 
 export async function fileToDataUrl(file: File): Promise<string> {
@@ -382,7 +958,7 @@ export type WorkspaceRootId = string;
 
 export type WorkspaceRootInfo = {
   id: string;
-  source?: "builtin" | "extra";
+  source?: "builtin" | "extra" | "custom";
   label: string;
   description: string;
   path: string;
@@ -431,6 +1007,34 @@ export async function fetchWorkspaceRoots(): Promise<WorkspaceRootInfo[]> {
     throw new Error("根目录接口返回非 JSON，请确认后端为 uniflo serve 且路径为 /api/workspace/roots");
   }
   return j.roots ?? [];
+}
+
+export async function createWorkspaceRoot(payload: {
+  label?: string;
+  path: string;
+}): Promise<WorkspaceRootInfo> {
+  const r = await fetch(`${API_PREFIX}/api/workspace/roots`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    throw new Error(text || `HTTP ${r.status}`);
+  }
+  const j = JSON.parse(text) as { root?: WorkspaceRootInfo };
+  if (!j.root) throw new Error("创建资料目录失败：接口未返回 root");
+  return j.root;
+}
+
+export async function deleteWorkspaceRoot(rootId: string): Promise<void> {
+  const r = await fetch(`${API_PREFIX}/api/workspace/roots/${encodeURIComponent(rootId)}`, {
+    method: "DELETE",
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    throw new Error(text || `HTTP ${r.status}`);
+  }
 }
 
 export async function fetchWorkspaceList(
