@@ -135,6 +135,24 @@ def test_run_tracking_hook_reuses_one_run_for_multiple_tool_rounds(p1_stores):
     assert [event.type for event in events].count("tool_calls_planned") == 3
 
 
+def test_run_tracking_hook_cancelled_only_updates_existing_run(p1_stores):
+    run_store, trace_store = p1_stores
+    hook = RunTrackingHook(run_store=run_store, trace_store=trace_store)
+
+    hook.finalize_cancelled()
+    assert run_store.list() == []
+
+    context = make_context(tool_calls=[tool_call("read_file", {"path": "notes.txt"})])
+    asyncio.run(hook.before_execute_tools(context))
+    hook.finalize_cancelled()
+
+    assert hook.run_id is not None
+    record = run_store.get(hook.run_id)
+    assert record is not None
+    assert record.status == "cancelled"
+    assert [event.type for event in trace_store.list_for_run(hook.run_id)][-1] == "run_cancelled"
+
+
 def test_run_tracking_hook_records_second_level_skill_trace_as_one_run(tmp_path: Path, p1_stores):
     run_store, trace_store = p1_stores
     workspace = tmp_path / "workspace"

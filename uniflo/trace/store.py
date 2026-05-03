@@ -17,6 +17,7 @@ TraceEventType = Literal[
     "agent_started",
     "run_succeeded",
     "run_failed",
+    "run_cancelled",
     "tool_calls_planned",
     "tool_calls_finished",
     "asset_search_prioritized",

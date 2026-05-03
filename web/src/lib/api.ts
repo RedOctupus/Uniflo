@@ -40,6 +40,25 @@ function sessionDbmsAuthHeaders(): Record<string, string> {
 
 export type ChatMessage = { role: "user" | "assistant"; content: string; html?: string };
 
+export type ChatSessionStatus = "idle" | "streaming" | "interrupted" | "cancelled";
+
+export type ChatSessionSnapshot = {
+  session_id: string;
+  session_key: string;
+  messages: ChatMessage[];
+  metadata: {
+    pending_user_turn?: boolean;
+    cancelled?: boolean;
+    runtime_checkpoint?: {
+      phase?: string;
+      assistant_message?: ChatMessage;
+      [k: string]: unknown;
+    };
+  };
+  status: ChatSessionStatus;
+  cancelled_active_task?: boolean;
+};
+
 /** Assistant reply from non-stream chat (Markdown + optional server-rendered HTML). */
 export type ChatAssistantPayload = { content: string; html?: string };
 
@@ -64,6 +83,83 @@ export async function fetchHealth(): Promise<HealthInfo | null> {
   } catch {
     return null;
   }
+}
+
+function normalizeChatSessionSnapshot(raw: unknown): ChatSessionSnapshot {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const messagesRaw = Array.isArray(obj.messages) ? obj.messages : [];
+  const messages: ChatMessage[] = [];
+  for (const item of messagesRaw) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as Record<string, unknown>;
+    const role = m.role;
+    const content = m.content;
+    if ((role === "user" || role === "assistant") && typeof content === "string") {
+      const out: ChatMessage = { role, content };
+      if (typeof m.html === "string") out.html = m.html;
+      messages.push(out);
+    }
+  }
+  const metadataRaw = obj.metadata && typeof obj.metadata === "object" ? (obj.metadata as Record<string, unknown>) : {};
+  const checkpointRaw =
+    metadataRaw.runtime_checkpoint && typeof metadataRaw.runtime_checkpoint === "object"
+      ? (metadataRaw.runtime_checkpoint as Record<string, unknown>)
+      : undefined;
+  const assistantRaw =
+    checkpointRaw?.assistant_message && typeof checkpointRaw.assistant_message === "object"
+      ? (checkpointRaw.assistant_message as Record<string, unknown>)
+      : undefined;
+  const assistantRole = assistantRaw?.role;
+  const assistantContent = assistantRaw?.content;
+  const runtime_checkpoint = checkpointRaw
+    ? {
+        ...checkpointRaw,
+        assistant_message:
+          assistantRole === "assistant" && typeof assistantContent === "string"
+            ? ({ role: "assistant", content: assistantContent } as ChatMessage)
+            : undefined,
+      }
+    : undefined;
+  const status = obj.status;
+  return {
+    session_id: typeof obj.session_id === "string" ? obj.session_id : "",
+    session_key: typeof obj.session_key === "string" ? obj.session_key : "",
+    messages,
+    metadata: {
+      pending_user_turn: metadataRaw.pending_user_turn === true,
+      cancelled: metadataRaw.cancelled === true,
+      ...(runtime_checkpoint ? { runtime_checkpoint } : {}),
+    },
+    status:
+      status === "streaming" || status === "interrupted" || status === "cancelled" || status === "idle"
+        ? status
+        : "idle",
+    cancelled_active_task: obj.cancelled_active_task === true,
+  };
+}
+
+export async function fetchChatSession(sessionId: string): Promise<ChatSessionSnapshot> {
+  const r = await fetch(`${API_PREFIX}/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return normalizeChatSessionSnapshot(await r.json());
+}
+
+export async function cancelChatSession(sessionId: string): Promise<ChatSessionSnapshot> {
+  const r = await fetch(`${API_PREFIX}/api/chat/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+    method: "POST",
+    cache: "no-store",
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return normalizeChatSessionSnapshot(await r.json());
 }
 
 /**
@@ -267,6 +363,7 @@ function* yieldSseDataLine(
 export type ChatStreamOptions = ChatSearchOptions & {
   /** 为 false 时不附带 rawPayload，略减内存（默认附带，便于前端展示原始 SSE） */
   includeRawPayload?: boolean;
+  signal?: AbortSignal;
 };
 
 export async function* chatCompletionStream(
@@ -297,6 +394,7 @@ export async function* chatCompletionStream(
     },
     body: JSON.stringify(body),
     cache: "no-store",
+    signal: search?.signal,
   });
   if (!r.ok || !r.body) {
     const t = await r.text();

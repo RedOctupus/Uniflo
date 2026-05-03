@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-RunStatus = Literal["created", "running", "succeeded", "failed"]
+RunStatus = Literal["created", "running", "succeeded", "failed", "cancelled"]
 
 
 @dataclass(slots=True)

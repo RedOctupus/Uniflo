@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { ChatSessionProvider } from "@/context/ChatSessionContext";
+import { ChatStreamProvider } from "@/context/ChatStreamContext";
 import { AppStateProvider, useAppState } from "@/context/AppState";
 import { Layout } from "@/components/Layout";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -150,7 +151,9 @@ export default function App() {
   return (
     <AppStateProvider>
       <ChatSessionProvider>
-        <Shell />
+        <ChatStreamProvider>
+          <Shell />
+        </ChatStreamProvider>
       </ChatSessionProvider>
     </AppStateProvider>
   );

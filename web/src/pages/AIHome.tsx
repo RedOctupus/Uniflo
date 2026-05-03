@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  chatCompletionNonStream,
-  chatCompletionStream,
   chatMultipart,
+  fetchChatSession,
   fetchModelId,
   generateSessionTitle,
-  renderMarkdownToHtml,
 } from "@/lib/api";
 import { useChatSession } from "@/context/ChatSessionContext";
+import { useChatStream } from "@/context/ChatStreamContext";
 import { useAppState } from "@/context/AppState";
-import { useChatHistory } from "@/hooks/useChatHistory";
+import { type ChatBubble, useChatHistory } from "@/hooks/useChatHistory";
 import {
   getSpeechRecognitionConstructor,
   speechRecognitionErrorMessage,
@@ -55,8 +54,43 @@ function buildTitleTranscript(msgs: { role: "user" | "assistant"; content: strin
     .slice(0, 8000);
 }
 
+function bubblesFromServerMessages(messages: { role: "user" | "assistant"; content: string; html?: string }[]): ChatBubble[] {
+  const out: ChatBubble[] = [];
+  for (const msg of messages) {
+    if ((msg.role === "user" || msg.role === "assistant") && typeof msg.content === "string") {
+      if (msg.role === "assistant" && !msg.content.trim()) continue;
+      out.push({
+        role: msg.role,
+        content: msg.content,
+        ...(msg.html ? { html: msg.html } : {}),
+        status: msg.role === "assistant" ? "completed" : undefined,
+        source: "server",
+      });
+    }
+  }
+  return out;
+}
+
+function mergeAssistantDraft(base: ChatBubble[], draft: string, status: ChatBubble["status"]): ChatBubble[] {
+  const next = [...base];
+  const draftBubble: ChatBubble = {
+    role: "assistant",
+    content: draft,
+    status,
+    source: "server",
+  };
+  const last = next[next.length - 1];
+  if (last?.role === "assistant") {
+    next[next.length - 1] = { ...last, ...draftBubble };
+    return next;
+  }
+  next.push(draftBubble);
+  return next;
+}
+
 export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
   const { sessionId, touchSession } = useChatSession();
+  const { getStream, startStream, cancelStream } = useChatStream();
   const {
     proactiveSuggestions,
     voiceInput,
@@ -75,6 +109,9 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
   ]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [serverResumeStatus, setServerResumeStatus] = useState<"idle" | "streaming" | "interrupted" | "cancelled">(
+    "idle",
+  );
   const [dragOver, setDragOver] = useState(false);
   /** 处理拖入子元素时 dragleave 误触发 */
   const dragDepthRef = useRef(0);
@@ -92,15 +129,89 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
       .catch(() => setModel(null));
   }, []);
 
+  const activeStream = getStream(sessionId);
+  const streamBusy = activeStream?.status === "streaming";
+  const effectiveBusy = busy || streamBusy || serverResumeStatus === "streaming";
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, busy]);
+  }, [messages, effectiveBusy]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const loadSnapshot = async () => {
+      if (activeStream?.status === "streaming") return;
+      try {
+        const snapshot = await fetchChatSession(sessionId);
+        if (cancelled) return;
+        setServerResumeStatus(snapshot.status);
+        let next = bubblesFromServerMessages(snapshot.messages);
+        const draft = snapshot.metadata.runtime_checkpoint?.assistant_message?.content;
+        if (draft && snapshot.status !== "idle") {
+          next = mergeAssistantDraft(next, draft, snapshot.status === "cancelled" ? "cancelled" : "streaming");
+        } else if (snapshot.metadata.pending_user_turn && snapshot.status !== "idle") {
+          next = mergeAssistantDraft(next, "", snapshot.status === "cancelled" ? "cancelled" : "interrupted");
+        }
+        if (next.length > 0) {
+          setMessages(next);
+          const firstUser = next.find((m) => m.role === "user")?.content?.trim();
+          if (firstUser) touchSession(sessionId, firstUser);
+        }
+        if (snapshot.status === "streaming") {
+          timer = setTimeout(loadSnapshot, 1500);
+        }
+      } catch {
+        setServerResumeStatus("idle");
+      }
+    };
+
+    void loadSnapshot();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeStream?.status, sessionId, setMessages, touchSession]);
+
+  useEffect(() => {
+    if (!activeStream) return;
+    setServerResumeStatus(activeStream.status === "streaming" ? "streaming" : "idle");
+    setMessages((m) => {
+      const copy = [...m];
+      const last = copy[copy.length - 1];
+      const status =
+        activeStream.status === "streaming"
+          ? "streaming"
+          : activeStream.status === "completed"
+            ? "completed"
+            : activeStream.status;
+      const bubble: ChatBubble = {
+        role: "assistant",
+        content:
+          activeStream.status === "failed" && !activeStream.content
+            ? `请求失败：${activeStream.error || "未知错误"}`
+            : activeStream.content,
+        ...(activeStream.html ? { html: activeStream.html } : {}),
+        progressText: activeStream.progressText,
+        thinkingText: activeStream.thinkingText,
+        streamRawText: activeStream.streamRawText,
+        streamPulse: activeStream.streamPulse,
+        status,
+        source: "local",
+      };
+      if (last?.role === "assistant") {
+        copy[copy.length - 1] = bubble;
+        return copy;
+      }
+      return [...copy, bubble];
+    });
+  }, [activeStream, setMessages]);
 
   /** 无可用模型时：用首条用户消息作临时标题 */
   useEffect(() => {
     if (model) return;
     if (!messages.some((m) => m.role === "user")) {
-      touchSession(sessionId, "新对话");
       return;
     }
     const first = messages.find((m) => m.role === "user")?.content?.trim() ?? "";
@@ -109,8 +220,8 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
 
   /** 每轮助手回复结束后，用模型根据摘录生成列表标题 */
   useEffect(() => {
-    const finishedTurn = prevBusyRef.current && !busy;
-    prevBusyRef.current = busy;
+    const finishedTurn = prevBusyRef.current && !effectiveBusy;
+    prevBusyRef.current = effectiveBusy;
     if (!finishedTurn || !model) return;
 
     const msgs = messagesRef.current;
@@ -143,7 +254,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
     return () => {
       cancelled = true;
     };
-  }, [busy, model, sessionId, touchSession]);
+  }, [effectiveBusy, model, sessionId, touchSession]);
 
   const sendText = useCallback(
     async (text: string, files: File[] = []) => {
@@ -157,7 +268,8 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
         return;
       }
       const userLine = t || "请分析上传的文件";
-      setMessages((m) => [...m, { role: "user", content: userLine }]);
+      setMessages((m) => [...m, { role: "user", content: userLine, source: "local" }]);
+      touchSession(sessionId, userLine);
       setBusy(true);
       setInput("");
       try {
@@ -173,15 +285,11 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
               role: "assistant",
               content: reply,
               ...(html ? { html } : {}),
+              status: "completed",
+              source: "local",
             },
           ]);
         } else {
-          let acc = "";
-          let accProgress = "";
-          let accThinking = "";
-          let accRaw = "";
-          let streamPulse = 0;
-          const RAW_CAP = 200_000;
           setMessages((m) => [
             ...m,
             {
@@ -191,78 +299,11 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
               thinkingText: "",
               streamPulse: 0,
               streamRawText: "",
+              status: "streaming",
+              source: "local",
             },
           ]);
-          for await (const piece of chatCompletionStream(model, userLine, sessionId, searchOpts)) {
-            if (piece.content) acc += piece.content;
-            if (piece.progress) {
-              if (!accProgress || accProgress === STREAM_CONNECT_PLACEHOLDER) {
-                accProgress = piece.progress;
-              } else {
-                accProgress = `${accProgress}\n${piece.progress}`;
-              }
-            }
-            if (piece.thinking) accThinking += piece.thinking;
-            if (piece.rawPayload) {
-              const block = piece.rawPayload;
-              accRaw = accRaw ? `${accRaw}\n\n----\n\n${block}` : block;
-              if (accRaw.length > RAW_CAP) accRaw = accRaw.slice(-RAW_CAP);
-            }
-            if (piece.finishReason != null && piece.finishReason !== "") {
-              const fr = `\n[finish_reason: ${piece.finishReason}]`;
-              accRaw = accRaw ? accRaw + fr : fr.trim();
-              if (accRaw.length > RAW_CAP) accRaw = accRaw.slice(-RAW_CAP);
-            }
-            if (piece.heartbeat !== undefined) streamPulse += 1;
-            setMessages((m) => {
-              const copy = [...m];
-              const last = copy[copy.length - 1];
-              if (last?.role === "assistant") {
-                copy[copy.length - 1] = {
-                  role: "assistant",
-                  content: acc,
-                  progressText: accProgress,
-                  thinkingText: accThinking,
-                  streamPulse,
-                  streamRawText: accRaw,
-                };
-              }
-              return copy;
-            });
-          }
-          if (acc.trim()) {
-            const html = await renderMarkdownToHtml(acc);
-            setMessages((m) => {
-              const copy = [...m];
-              const last = copy[copy.length - 1];
-              if (last?.role === "assistant") {
-                copy[copy.length - 1] = {
-                  role: "assistant",
-                  content: acc,
-                  ...(html ? { html } : {}),
-                };
-              }
-              return copy;
-            });
-          }
-          if (!acc.trim()) {
-            // Streaming can yield no visible delta.content (e.g. tool-only responses).
-            // Fall back to a non-stream request to avoid showing a blank assistant bubble.
-            const { content: reply, html } = await chatCompletionNonStream(model, userLine, sessionId, {
-              fancyHtml: true,
-              ...searchOpts,
-            });
-            const text = reply?.trim() ? reply : "（空回复，请检查模型与密钥配置）";
-            setMessages((m) => {
-              const copy = [...m];
-              copy[copy.length - 1] = {
-                role: "assistant",
-                content: text,
-                ...(html ? { html } : {}),
-              };
-              return copy;
-            });
-          }
+          startStream({ model, userText: userLine, sessionId, search: searchOpts });
         }
       } catch (e) {
         const msg = formatSendError(e);
@@ -272,16 +313,16 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           const copy = [...m];
           const last = copy[copy.length - 1];
           if (last?.role === "assistant") {
-            copy[copy.length - 1] = { role: "assistant", content: `请求失败：${msg}` };
+            copy[copy.length - 1] = { role: "assistant", content: `请求失败：${msg}`, status: "failed", source: "local" };
             return copy;
           }
-          return [...copy, { role: "assistant", content: `请求失败：${msg}` }];
+          return [...copy, { role: "assistant", content: `请求失败：${msg}`, status: "failed", source: "local" }];
         });
       } finally {
         setBusy(false);
       }
     },
-    [model, sessionId, toast, aiWebSearch, aiWorkspaceSearch],
+    [model, sessionId, toast, aiWebSearch, aiWorkspaceSearch, setMessages, startStream, touchSession],
   );
 
   const onDrop = async (e: React.DragEvent) => {
@@ -466,12 +507,12 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                     {msg.content}
                     {msg.role === "assistant" &&
                       !msg.content?.trim() &&
-                      busy &&
+                      effectiveBusy &&
                       i === messages.length - 1 && (
                         <span className="text-ink-muted">{STREAM_CONNECT_PLACEHOLDER}</span>
                       )}
                     {msg.role === "assistant" &&
-                      busy &&
+                      effectiveBusy &&
                       i === messages.length - 1 &&
                       !!msg.content?.trim() && (
                         <span
@@ -490,7 +531,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                         </div>
                         <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-brand/5 px-2 py-1.5 font-mono text-[12px] text-ink dark:text-slate-200">
                           {msg.progressText}
-                          {busy && i === messages.length - 1 && (
+                          {effectiveBusy && i === messages.length - 1 && (
                             <span
                               key={`p-${msg.streamPulse ?? 0}`}
                               className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-brand/80 align-middle"
@@ -506,7 +547,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                         </div>
                         <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 px-2 py-1.5 font-mono text-[12px] leading-relaxed text-slate-700 dark:bg-slate-900/60 dark:text-slate-200">
                           {msg.thinkingText}
-                          {busy && i === messages.length - 1 && (
+                          {effectiveBusy && i === messages.length - 1 && (
                             <span
                               key={`t-${msg.streamPulse ?? 0}`}
                               className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-brand/80 align-middle"
@@ -518,7 +559,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                     {msg.streamRawText ? (
                       <details
                         className="group rounded-lg border border-brand/20 bg-surface-card/50 dark:bg-white/5"
-                        open={busy && i === messages.length - 1}
+                        open={effectiveBusy && i === messages.length - 1}
                       >
                         <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-medium text-ink-muted hover:text-brand">
                           API 原始流（SSE <code className="text-[10px]">data:</code> 帧）
@@ -610,7 +651,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
             type="button"
             className="shrink-0 rounded-xl p-2.5 text-ink-muted transition hover:bg-surface-card hover:text-brand dark:hover:bg-white/10"
             onClick={() => fileInputRef.current?.click()}
-            disabled={busy}
+            disabled={effectiveBusy}
             title="上传文件"
             aria-label="上传文件"
           >
@@ -639,7 +680,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                 void sendText(input);
               }
             }}
-            disabled={busy}
+            disabled={effectiveBusy}
           />
           <button
             type="button"
@@ -653,10 +694,16 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
             type="button"
             className="btn-brand shrink-0 !rounded-xl !py-2.5 !px-5"
             disabled={busy}
-            onClick={() => void sendText(input)}
+            onClick={() => {
+              if (streamBusy || serverResumeStatus === "streaming") {
+                void cancelStream(sessionId).catch((e) => toast(formatSendError(e), "err"));
+                return;
+              }
+              void sendText(input);
+            }}
             title="发送"
           >
-            {busy ? "…" : "发送"}
+            {streamBusy || serverResumeStatus === "streaming" ? "停止" : busy ? "…" : "发送"}
           </button>
         </div>
         {!model && (

@@ -51,6 +51,12 @@ __all__ = (
 
 API_SESSION_KEY = "api:default"
 API_CHAT_ID = "default"
+_CLIENT_DISCONNECT_ERRORS = (
+    getattr(aiohttp.client_exceptions, "ClientConnectionResetError", ConnectionResetError),
+    ConnectionResetError,
+    BrokenPipeError,
+)
+_ACTIVE_CHAT_TASKS_KEY = "active_chat_tasks"
 
 
 def _truthy_request_flag(value: Any, default: bool = True) -> bool:
@@ -79,6 +85,45 @@ def _disabled_tools_for_search_flags(enable_web: Any, enable_ws: Any) -> frozens
     if not _truthy_request_flag(enable_ws, True):
         names.extend(["grep", "glob", "list_dir"])
     return frozenset(names)
+
+
+def _api_session_key(session_id: str | None) -> str:
+    sid = (session_id or "").strip()
+    return f"api:{sid}" if sid else API_SESSION_KEY
+
+
+def _derive_chat_session_status(metadata: dict[str, Any]) -> str:
+    if metadata.get("cancelled"):
+        return "cancelled"
+    checkpoint = metadata.get("runtime_checkpoint")
+    if isinstance(checkpoint, dict):
+        phase = checkpoint.get("phase")
+        if phase in {"streaming", "awaiting_tools", "tools_completed", "final_response"}:
+            return "streaming"
+    if metadata.get("pending_user_turn"):
+        return "interrupted"
+    return "idle"
+
+
+def _chat_session_snapshot(agent_loop: Any, session_id: str) -> dict[str, Any]:
+    session_key = _api_session_key(session_id)
+    session = agent_loop.sessions.get_or_create(session_key)
+    metadata = session.metadata if isinstance(session.metadata, dict) else {}
+    runtime_checkpoint = metadata.get("runtime_checkpoint")
+    safe_metadata: dict[str, Any] = {
+        "pending_user_turn": bool(metadata.get("pending_user_turn")),
+    }
+    if isinstance(runtime_checkpoint, dict):
+        safe_metadata["runtime_checkpoint"] = runtime_checkpoint
+    if metadata.get("cancelled"):
+        safe_metadata["cancelled"] = True
+    return {
+        "session_id": session_id,
+        "session_key": session_key,
+        "messages": list(session.messages),
+        "metadata": safe_metadata,
+        "status": _derive_chat_session_status(metadata),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +419,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     if requested_model and requested_model != model_name:
         return _error_json(400, f"Only configured model '{model_name}' is available")
 
-    session_key = f"api:{session_id}" if session_id else API_SESSION_KEY
+    session_key = _api_session_key(session_id)
     session_locks: dict[str, asyncio.Lock] = request.app["session_locks"]
     session_lock = session_locks.setdefault(session_key, asyncio.Lock())
 
@@ -427,14 +472,61 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         stream_failed = False
         stream_had_body = False
+        stream_had_content = False
+        client_disconnected = False
+        assistant_draft = ""
+        last_checkpoint_at = 0.0
+        last_checkpoint_len = 0
         persist_holder: dict[str, Any] = {"t0": None}
         outbound_holder: dict[str, Any] = {"msg": None}
         first_content_event = asyncio.Event()
         first_model_chunk_logged = False
         ttft_warn_s = _env_float_api("UNIFLO_STREAM_TTFT_WARN_S", 30.0)
+        draft_checkpoint_interval_s = _env_float_api("UNIFLO_STREAM_DRAFT_CHECKPOINT_INTERVAL_S", 0.5)
+        draft_checkpoint_chars = int(_env_float_api("UNIFLO_STREAM_DRAFT_CHECKPOINT_CHARS", 80.0))
+
+        sessions = getattr(agent_loop, "sessions", None)
+        if sessions is not None:
+            session = sessions.get_or_create(session_key)
+            if session.metadata.pop("cancelled", None) is not None:
+                sessions.save(session)
+
+        async def _enqueue_sse(part: dict[str, Any] | None) -> bool:
+            if client_disconnected:
+                metrics = request.app.get("_chat_stream_metrics")
+                if isinstance(metrics, dict):
+                    metrics["dropped_after_disconnect"] = int(metrics.get("dropped_after_disconnect", 0)) + 1
+                return False
+            await queue.put(part)
+            return True
+
+        def _save_draft_checkpoint(*, force: bool = False) -> None:
+            nonlocal last_checkpoint_at, last_checkpoint_len
+            if not assistant_draft:
+                return
+            if sessions is None:
+                return
+            now = time.monotonic()
+            if not force:
+                if (
+                    now - last_checkpoint_at < draft_checkpoint_interval_s
+                    and len(assistant_draft) - last_checkpoint_len < draft_checkpoint_chars
+                ):
+                    return
+            session = sessions.get_or_create(session_key)
+            session.metadata["runtime_checkpoint"] = {
+                "phase": "streaming",
+                "assistant_message": {
+                    "role": "assistant",
+                    "content": assistant_draft,
+                },
+            }
+            sessions.save(session)
+            last_checkpoint_at = now
+            last_checkpoint_len = len(assistant_draft)
 
         async def _on_stream(token: str) -> None:
-            nonlocal first_model_chunk_logged
+            nonlocal first_model_chunk_logged, assistant_draft
             if token:
                 if not first_model_chunk_logged:
                     first_model_chunk_logged = True
@@ -452,11 +544,13 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             ttft_warn_s,
                             session_key,
                         )
-                await queue.put({"content": token})
+                assistant_draft += token
+                _save_draft_checkpoint()
+                await _enqueue_sse({"content": token})
 
         async def _on_reasoning_token(delta: str) -> None:
             if delta:
-                await queue.put({"uniflo_thinking": delta})
+                await _enqueue_sse({"uniflo_thinking": delta})
 
         async def _sse_on_progress(
             content: str,
@@ -483,13 +577,14 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         lines.append(f"工具结束：{name}（完成）")
             if not lines:
                 return
-            await queue.put({"uniflo_progress": "\n".join(lines)})
+            await _enqueue_sse({"uniflo_progress": "\n".join(lines)})
 
         async def _on_stream_end(*_a: Any, **kw: Any) -> None:
             # 仅最终结束时关闭 SSE；工具轮之间的 resuming=True 不得切断连接。
             if kw.get("resuming"):
                 return
-            await queue.put(None)
+            _save_draft_checkpoint(force=True)
+            await _enqueue_sse(None)
 
         lock_wait_max = _env_float_api("UNIFLO_SESSION_LOCK_WAIT_MAX_S", 300.0)
         lock_poll = _env_float_api("UNIFLO_SESSION_LOCK_POLL_S", 1.5)
@@ -514,23 +609,23 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                     except asyncio.TimeoutError:
                         if time.monotonic() >= deadline:
                             stream_failed = True
-                            await queue.put(
+                            await _enqueue_sse(
                                 {
                                     "uniflo_progress": "排队等待超时，请稍后再试。",
                                     "uniflo_heartbeat": True,
                                 }
                             )
-                            await queue.put(None)
+                            await _enqueue_sse(None)
                             return
-                        await queue.put(
+                        await _enqueue_sse(
                             {
                                 "uniflo_progress": wait_msg,
                                 "uniflo_heartbeat": True,
                             }
                         )
                 persist_holder["t0"] = time.monotonic()
-                await queue.put({"uniflo_progress": "校验会话与上下文…"})
-                await queue.put({"uniflo_progress": "已就绪，正在调用模型…"})
+                await _enqueue_sse({"uniflo_progress": "校验会话与上下文…"})
+                await _enqueue_sse({"uniflo_progress": "已就绪，正在调用模型…"})
                 outbound_holder["msg"] = await asyncio.wait_for(
                     agent_loop.process_direct(
                         content=text,
@@ -547,16 +642,25 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                     timeout=stream_total_s,
                 )
             except asyncio.CancelledError:
+                await _enqueue_sse(None)
                 raise
             except Exception:
                 stream_failed = True
                 logger.exception("Streaming error for session {}", session_key)
-                await queue.put(None)
+                await _enqueue_sse(None)
             finally:
                 if acquired:
                     session_lock.release()
 
         task = asyncio.create_task(_run())
+        active_chat_tasks: dict[str, asyncio.Task[Any]] = request.app[_ACTIVE_CHAT_TASKS_KEY]
+        active_chat_tasks[session_key] = task
+
+        def _clear_active_task(done_task: asyncio.Task[Any], *, key: str = session_key) -> None:
+            if active_chat_tasks.get(key) is done_task:
+                active_chat_tasks.pop(key, None)
+
+        task.add_done_callback(_clear_active_task)
         hb_interval = _env_float_api("UNIFLO_SSE_HEARTBEAT_INTERVAL_S", 1.5)
 
         async def _ttft_heartbeat() -> None:
@@ -567,7 +671,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         break
                     if first_content_event.is_set():
                         break
-                    await queue.put({"uniflo_heartbeat": True})
+                    await _enqueue_sse({"uniflo_heartbeat": True})
             except asyncio.CancelledError:
                 pass
 
@@ -584,20 +688,29 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                     hb_raw = part.get("uniflo_heartbeat")
                     if c:
                         first_content_event.set()
+                        stream_had_content = True
                     if c or p or th or hb_raw is not None:
                         stream_had_body = True
-                    await resp.write(
-                        _sse_chunk(
-                            model_name,
-                            chunk_id,
-                            content=part.get("content") or "",
-                            uniflo_progress=part.get("uniflo_progress"),
-                            uniflo_thinking=part.get("uniflo_thinking"),
-                            uniflo_heartbeat=(
-                                True if hb_raw is True else (hb_raw if isinstance(hb_raw, str) else None)
-                            ),
+                    try:
+                        await resp.write(
+                            _sse_chunk(
+                                model_name,
+                                chunk_id,
+                                content=part.get("content") or "",
+                                uniflo_progress=part.get("uniflo_progress"),
+                                uniflo_thinking=part.get("uniflo_thinking"),
+                                uniflo_heartbeat=(
+                                    True if hb_raw is True else (hb_raw if isinstance(hb_raw, str) else None)
+                                ),
+                            )
                         )
-                    )
+                    except _CLIENT_DISCONNECT_ERRORS:
+                        client_disconnected = True
+                        marker = getattr(agent_loop, "sse_disconnected", None)
+                        if marker is not None and hasattr(marker, "set"):
+                            marker.set()
+                        logger.info("SSE client disconnected for session {}; chat turn continues", session_key)
+                        break
         finally:
             hb_task.cancel()
             try:
@@ -605,19 +718,27 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             except asyncio.CancelledError:
                 pass
             if not task.done():
-                task.cancel()
+                _save_draft_checkpoint(force=True)
             try:
                 await task
             except asyncio.CancelledError:
-                pass
+                stream_failed = True
+                logger.info("Streaming task cancelled for session {}", session_key)
 
         persist_out = _response_text(outbound_holder.get("msg")).strip()
-        if not stream_failed and not stream_had_body and persist_out:
-            await resp.write(_sse_chunk(model_name, chunk_id, content=persist_out))
+        if not client_disconnected:
+            try:
+                if not stream_failed and not stream_had_content and persist_out:
+                    await resp.write(_sse_chunk(model_name, chunk_id, content=persist_out))
 
-        if not stream_failed:
-            await resp.write(_sse_chunk(model_name, chunk_id, finish_reason="stop"))
-            await resp.write(_SSE_DONE)
+                if not stream_failed:
+                    await resp.write(_sse_chunk(model_name, chunk_id, finish_reason="stop"))
+                    await resp.write(_SSE_DONE)
+            except _CLIENT_DISCONNECT_ERRORS:
+                marker = getattr(agent_loop, "sse_disconnected", None)
+                if marker is not None and hasattr(marker, "set"):
+                    marker.set()
+                logger.info("SSE client disconnected during final write for session {}", session_key)
 
         rt = request.app.get("runtime_config")
         if _dbms_chat_store_writes_pg(rt):
@@ -738,6 +859,52 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     )
 
 
+async def handle_get_chat_session(request: web.Request) -> web.Response:
+    """GET /api/chat/sessions/{session_id} — read-only API chat resume snapshot."""
+    session_id = request.match_info["session_id"]
+    if not session_id or not session_id.strip():
+        return _error_json(400, "Missing session_id")
+    agent_loop = request.app["agent_loop"]
+    if not hasattr(agent_loop, "sessions"):
+        return _error_json(503, "Session storage unavailable")
+    return web.json_response(_chat_session_snapshot(agent_loop, session_id))
+
+
+async def handle_cancel_chat_session(request: web.Request) -> web.Response:
+    """POST /api/chat/sessions/{session_id}/cancel — explicit user cancellation."""
+    session_id = request.match_info["session_id"]
+    if not session_id or not session_id.strip():
+        return _error_json(400, "Missing session_id")
+    session_key = _api_session_key(session_id)
+    agent_loop = request.app["agent_loop"]
+    if not hasattr(agent_loop, "sessions"):
+        return _error_json(503, "Session storage unavailable")
+
+    session = agent_loop.sessions.get_or_create(session_key)
+    session.metadata["cancelled"] = True
+    agent_loop.sessions.save(session)
+
+    task = request.app[_ACTIVE_CHAT_TASKS_KEY].get(session_key)
+    cancelled = False
+    if task is not None and not task.done():
+        task.cancel()
+        cancelled = True
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.debug("Cancelled chat task ended with an error for session {}", session_key, exc_info=True)
+    session = agent_loop.sessions.get_or_create(session_key)
+    session.metadata["cancelled"] = True
+    session.metadata.pop("pending_user_turn", None)
+    session.metadata.pop("runtime_checkpoint", None)
+    agent_loop.sessions.save(session)
+    payload = _chat_session_snapshot(agent_loop, session_id)
+    payload["cancelled_active_task"] = cancelled
+    return web.json_response(payload)
+
+
 async def handle_render_markdown(request: web.Request) -> web.Response:
     """POST /api/render/markdown — body ``{ "markdown": "..." }`` returns ``{ "html": "..." }``."""
     ct = request.content_type or ""
@@ -760,10 +927,7 @@ async def handle_render_markdown(request: web.Request) -> web.Response:
         html = markdown_to_fancy_html(text)
     except ImportError as exc:
         logger.warning("POST /api/render/markdown: missing deps: {}", exc)
-        return _error_json(
-            503,
-            "Fancy render unavailable: install API extras (markdown-it-py, mdit-py-plugins, beautifulsoup4, bleach)",
-        )
+        return web.json_response({"html": None, "available": False})
     except Exception:
         logger.exception("POST /api/render/markdown failed")
         return _error_json(500, "Render failed", err_type="server_error")
@@ -1517,6 +1681,8 @@ def create_app(
     app["model_name"] = model_name
     app["request_timeout"] = request_timeout
     app["session_locks"] = {}  # per-user locks, keyed by session_key
+    app[_ACTIVE_CHAT_TASKS_KEY] = {}  # active streaming chat tasks, keyed by session_key
+    app["_chat_stream_metrics"] = {"dropped_after_disconnect": 0}
     workspace = Path(getattr(agent_loop, "workspace", Path.home() / ".uniflo" / "workspace"))
     app["workspace_root"] = workspace.resolve()
     run_store = RunStore(workspace / "runs" / "runs.json")
@@ -1535,6 +1701,8 @@ def create_app(
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_get("/v1/models", handle_models)
     app.router.add_get("/health", handle_health)
+    app.router.add_get("/api/chat/sessions/{session_id}", handle_get_chat_session)
+    app.router.add_post("/api/chat/sessions/{session_id}/cancel", handle_cancel_chat_session)
     app.router.add_post("/api/render/markdown", handle_render_markdown)
     app.router.add_get("/api/fancy/download", handle_fancy_download)
     app.router.add_get("/api/runtime/status", handle_runtime_status)

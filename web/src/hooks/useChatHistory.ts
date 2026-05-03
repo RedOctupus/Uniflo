@@ -4,6 +4,8 @@ export type ChatBubble = {
   role: "user" | "assistant";
   content: string;
   html?: string;
+  status?: "streaming" | "completed" | "failed" | "interrupted" | "cancelled";
+  source?: "local" | "server";
   /** 流式阶段：工具/状态（仅内存；持久化时剥离） */
   progressText?: string;
   /** 流式阶段：模型 reasoning（仅内存；持久化时剥离） */
@@ -30,8 +32,20 @@ function safeParse(raw: string | null): ChatBubble[] | null {
       const content = (it as { content?: unknown }).content;
       if ((role === "user" || role === "assistant") && typeof content === "string") {
         const htmlVal = (it as { html?: unknown }).html;
+        const statusVal = (it as { status?: unknown }).status;
+        const sourceVal = (it as { source?: unknown }).source;
         const b: ChatBubble = { role, content };
         if (typeof htmlVal === "string" && htmlVal.length > 0) b.html = htmlVal;
+        if (
+          statusVal === "streaming" ||
+          statusVal === "completed" ||
+          statusVal === "failed" ||
+          statusVal === "interrupted" ||
+          statusVal === "cancelled"
+        ) {
+          b.status = statusVal;
+        }
+        if (sourceVal === "local" || sourceVal === "server") b.source = sourceVal;
         out.push(b);
       }
     }
@@ -49,6 +63,8 @@ function applyChatLimits(b: ChatBubble[]): ChatBubble[] {
       x.content.length > MAX_CONTENT_CHARS ? x.content.slice(-MAX_CONTENT_CHARS) : x.content;
     const t: ChatBubble = { role: x.role, content };
     if (x.html) t.html = x.html;
+    if (x.status) t.status = x.status;
+    if (x.source) t.source = x.source;
     if (x.role === "assistant") {
       if (x.progressText) t.progressText = x.progressText;
       if (x.thinkingText) t.thinkingText = x.thinkingText;
@@ -63,6 +79,8 @@ function applyChatLimits(b: ChatBubble[]): ChatBubble[] {
 function persistableBubble(x: ChatBubble): ChatBubble {
   const t: ChatBubble = { role: x.role, content: x.content };
   if (x.html) t.html = x.html;
+  if (x.status) t.status = x.status;
+  if (x.source) t.source = x.source;
   return t;
 }
 
@@ -106,4 +124,3 @@ export function useChatHistory(sessionId: string, initial: ChatBubble[]) {
 
   return { messages, setMessages, reset };
 }
-
