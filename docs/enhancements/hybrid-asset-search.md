@@ -2,13 +2,13 @@
 
 ## Summary
 
-P3.3 starts with deterministic keyword search for user assets. The final search
+P3.3 shipped deterministic keyword search for user assets. The final search
 shape should become hybrid retrieval: structured keyword scoring plus semantic
 embedding retrieval, with optional recency and asset-type weighting.
 
 ## Current First Version
 
-The first P3.3 version should keep search simple:
+The first P3.3 version keeps search simple:
 
 ```text
 LLM rewrites the user request into a short keyword query
@@ -56,5 +56,5 @@ final_score =
 
 ## Status
 
-Deferred. This is not part of P3.3 first cut. Revisit after keyword-based
-`assets.search` is implemented and validated with real saved Applications.
+Deferred. This is not part of the P3 first version. Revisit after more real
+Application assets exist and keyword-based misses are measurable.
