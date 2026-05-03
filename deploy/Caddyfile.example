@@ -1,0 +1,14 @@
+# 示例：Caddy 在 443 上终止 TLS，反代到本机 Uniflo（仅作模板，勿直接用于生产不经审计）
+#
+# 用法概要：
+# 1. 安装 Caddy：https://caddyserver.com/docs/install
+# 2. 将域名 DNS A 记录指向本机公网 IP，并放行路由器 443 -> 本机
+# 3. 把下方 uniflo.example.com 换成你的域名；首次运行由 Caddy 自动申请 Let's Encrypt
+# 4. uniflo serve 建议监听 127.0.0.1:8900，仅本机回环 + Caddy 对外
+#
+# caddy run --config /path/to/Caddyfile
+
+uniflo.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8900
+}

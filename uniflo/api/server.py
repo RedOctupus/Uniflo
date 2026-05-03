@@ -8,26 +8,37 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
+import os
+import shutil
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 from aiohttp import web
 from loguru import logger
 
 from uniflo.assets.store import AssetStore
-from uniflo.config.paths import get_media_dir
+from uniflo.config.paths import get_data_dir, get_media_dir
+from uniflo.config.schema import Config
 from uniflo.runs.second_level_skills import SecondLevelSkillService
 from uniflo.runs.service import RunService, RunStore
 from uniflo.trace.store import TraceStore
 from uniflo.utils.helpers import safe_filename
 from uniflo.utils.media_decode import (
-    FileSizeExceeded as _FileSizeExceeded,
     MAX_FILE_SIZE,
+)
+from uniflo.utils.media_decode import (
+    FileSizeExceeded as _FileSizeExceeded,
+)
+from uniflo.utils.media_decode import (
     save_base64_data_url as _save_base64_data_url,
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
+
+from uniflo.dbms.auth import get_dbms_user_from_token
+from uniflo.dbms.chat_persist import persist_chat_completion
 
 __all__ = (
     "MAX_FILE_SIZE",
@@ -42,6 +53,34 @@ API_SESSION_KEY = "api:default"
 API_CHAT_ID = "default"
 
 
+def _truthy_request_flag(value: Any, default: bool = True) -> bool:
+    """Coerce JSON/form flags; missing key uses *default*."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in ("false", "0", "no", "off"):
+            return False
+        if s in ("true", "1", "yes", "on"):
+            return True
+        return default
+    return bool(value)
+
+
+def _disabled_tools_for_search_flags(enable_web: Any, enable_ws: Any) -> frozenset[str]:
+    """Tools to hide/block when user disables web or workspace (folder) search."""
+    names: list[str] = []
+    if not _truthy_request_flag(enable_web, True):
+        names.extend(["web_search", "web_fetch"])
+    if not _truthy_request_flag(enable_ws, True):
+        names.extend(["grep", "glob", "list_dir"])
+    return frozenset(names)
+
+
 # ---------------------------------------------------------------------------
 # Response helpers
 # ---------------------------------------------------------------------------
@@ -54,7 +93,15 @@ def _error_json(status: int, message: str, err_type: str = "invalid_request_erro
     )
 
 
-def _chat_completion_response(content: str, model: str) -> dict[str, Any]:
+def _chat_completion_response(
+    content: str,
+    model: str,
+    *,
+    uniflo_html: str | None = None,
+) -> dict[str, Any]:
+    msg: dict[str, Any] = {"role": "assistant", "content": content}
+    if uniflo_html:
+        msg["uniflo_html"] = uniflo_html
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
@@ -63,7 +110,7 @@ def _chat_completion_response(content: str, model: str) -> dict[str, Any]:
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": content},
+                "message": msg,
                 "finish_reason": "stop",
             }
         ],
@@ -84,8 +131,35 @@ def _response_text(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _sse_chunk(delta: str, model: str, chunk_id: str, finish_reason: str | None = None) -> bytes:
-    """Format a single OpenAI-compatible SSE chunk."""
+def _sse_chunk(
+    model: str,
+    chunk_id: str,
+    *,
+    content: str = "",
+    uniflo_progress: str | None = None,
+    uniflo_thinking: str | None = None,
+    uniflo_heartbeat: bool | str | None = None,
+    finish_reason: str | None = None,
+) -> bytes:
+    """Format a single OpenAI-compatible SSE chunk.
+
+    Extended delta keys (Uniflo Web UI):
+    - ``uniflo_progress``: tool / status lines (streamed while tools run).
+    - ``uniflo_thinking``: model reasoning stream when provider exposes it.
+    - ``uniflo_heartbeat``: keep-alive ping while waiting for TTFT or lock (bool or ``\"ping\"``).
+    """
+    delta: dict[str, Any] = {}
+    if content:
+        delta["content"] = content
+    if uniflo_progress:
+        delta["uniflo_progress"] = uniflo_progress
+    if uniflo_thinking:
+        delta["uniflo_thinking"] = uniflo_thinking
+    if uniflo_heartbeat is not None:
+        if uniflo_heartbeat is True:
+            delta["uniflo_heartbeat"] = "ping"
+        else:
+            delta["uniflo_heartbeat"] = uniflo_heartbeat
     payload = {
         "id": chunk_id,
         "object": "chat.completion.chunk",
@@ -94,12 +168,22 @@ def _sse_chunk(delta: str, model: str, chunk_id: str, finish_reason: str | None 
         "choices": [
             {
                 "index": 0,
-                "delta": {"content": delta} if delta else {},
+                "delta": delta,
                 "finish_reason": finish_reason,
             }
         ],
     }
     return f"data: {_json.dumps(payload)}\n\n".encode()
+
+
+def _env_float_api(key: str, default: float) -> float:
+    try:
+        raw = os.environ.get(key)
+        if raw is None or not str(raw).strip():
+            return default
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
 
 
 _SSE_DONE = b"data: [DONE]\n\n"
@@ -149,13 +233,15 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
     return text, media_paths
 
 
-async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | None, str | None]:
-    """Parse multipart/form-data. Returns (text, media_paths, session_id, model)."""
+async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | None, str | None, Any, Any]:
+    """Parse multipart/form-data. Returns (text, media_paths, session_id, model, enable_web, enable_ws)."""
     media_dir = get_media_dir("api")
     reader = await request.multipart()
     text = ""
     session_id = None
     model = None
+    enable_web: Any = None
+    enable_ws: Any = None
     media_paths: list[str] = []
 
     while True:
@@ -168,6 +254,10 @@ async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | 
             session_id = (await part.read()).decode("utf-8").strip()
         elif part.name == "model":
             model = (await part.read()).decode("utf-8").strip()
+        elif part.name == "enable_web_search":
+            enable_web = (await part.read()).decode("utf-8").strip()
+        elif part.name == "enable_workspace_search":
+            enable_ws = (await part.read()).decode("utf-8").strip()
         elif part.name == "files":
             raw = await part.read()
             if len(raw) > MAX_FILE_SIZE:
@@ -183,7 +273,55 @@ async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | 
     if not text:
         text = "请分析上传的文件"
 
-    return text, media_paths, session_id, model
+    return text, media_paths, session_id, model, enable_web, enable_ws
+
+
+def _dbms_chat_store_writes_pg(rt: Config | None) -> bool:
+    if rt is None or not getattr(rt, "dbms", None) or not rt.dbms.enabled:
+        return False
+    return rt.dbms.chat_run_store in ("pg", "both")
+
+
+async def _run_dbms_chat_persist(
+    request: web.Request,
+    *,
+    session_id_val: Any,
+    session_key: str,
+    request_text: str,
+    response_text: str,
+    model_name: str,
+    duration_ms: int,
+    status: str,
+) -> None:
+    rt = request.app.get("runtime_config")
+    if not _dbms_chat_store_writes_pg(rt):
+        return
+    user = get_dbms_user_from_token(request)
+    uid_s = user.get("sub") if user else None
+    if not uid_s:
+        return
+    try:
+        user_uuid = uuid.UUID(str(uid_s))
+    except ValueError:
+        return
+    ext_key = (
+        str(session_id_val).strip()
+        if session_id_val is not None and str(session_id_val).strip() != ""
+        else session_key
+    )[:256]
+    pool = request.app.get("dbms_pool")
+    if pool is None:
+        return
+    await persist_chat_completion(
+        pool,
+        user_id=user_uuid,
+        external_session_key=ext_key,
+        model=model_name,
+        request_text=request_text,
+        response_text=response_text,
+        duration_ms=max(0, duration_ms),
+        status=status,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -198,13 +336,20 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         content_type = ""
 
     agent_loop = request.app["agent_loop"]
-    timeout_s: float = request.app.get("request_timeout", 120.0)
+    timeout_s: float = float(request.app.get("request_timeout", 480.0))
     model_name: str = request.app.get("model_name", "uniflo")
+    stream_debug = os.environ.get("UNIFLO_STREAM_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
+    request_t0 = time.monotonic()
 
     stream = False
+    uniflo_render: str | None = None
+    enable_web: Any = None
+    enable_ws: Any = None
     try:
         if content_type.startswith("multipart/"):
-            text, media_paths, session_id, requested_model = await _parse_multipart(request)
+            text, media_paths, session_id, requested_model, enable_web, enable_ws = await _parse_multipart(
+                request,
+            )
         else:
             try:
                 body = await request.json()
@@ -212,8 +357,12 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 return _error_json(400, "Invalid JSON body")
             stream = body.get("stream", False)
             requested_model = body.get("model")
+            ur = body.get("uniflo_render")
+            uniflo_render = ur if isinstance(ur, str) else None
             text, media_paths = _parse_json_content(body)
             session_id = body.get("session_id")
+            enable_web = body.get("enable_web_search")
+            enable_ws = body.get("enable_workspace_search")
     except ValueError as e:
         return _error_json(400, str(e))
     except _FileSizeExceeded as e:
@@ -229,70 +378,291 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     session_locks: dict[str, asyncio.Lock] = request.app["session_locks"]
     session_lock = session_locks.setdefault(session_key, asyncio.Lock())
 
+    disabled_tools = _disabled_tools_for_search_flags(enable_web, enable_ws)
+
     logger.info(
-        "API request session_key={} media={} text={} stream={}",
-        session_key, len(media_paths), text[:80], stream,
+        "API request session_key={} media={} text={} stream={} disabled_tools={}",
+        session_key, len(media_paths), text[:80], stream, sorted(disabled_tools),
     )
+    if stream_debug and stream:
+        logger.info(
+            "UNIFLO_STREAM_DEBUG after_body_parse dt_ms={:.1f} session_key={}",
+            (time.monotonic() - request_t0) * 1000,
+            session_key,
+        )
+
     # -- streaming path --
     if stream:
+        # 整段对话（含工具轮）兜底超时：默认 max(应用配置, 480s)，与默认 request_timeout 8min 对齐
+        stream_total_s = _env_float_api(
+            "UNIFLO_API_STREAM_TOTAL_TIMEOUT_S",
+            max(timeout_s, 480.0),
+        )
         resp = web.StreamResponse()
         resp.content_type = "text/event-stream"
         resp.headers["Cache-Control"] = "no-cache"
         resp.headers["Connection"] = "keep-alive"
-        resp.enable_compression()
-        await resp.prepare(request)
-
+        resp.headers["Pragma"] = "no-cache"
+        # 反向代理（如 nginx）默认会缓冲 SSE，导致浏览器直到缓冲满才显示；显式关闭
+        resp.headers["X-Accel-Buffering"] = "no"
+        # Do not gzip SSE: small chunks stay buffered and clients see an empty
+        # stream until disconnect, which breaks fetch()-based parsers.
         chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        await resp.prepare(request)
+        # 首包：让浏览器立刻收到进度，避免长时间只显示「正在连接」；真正耗时在首 token / 会话锁。
+        await resp.write(
+            _sse_chunk(
+                model_name,
+                chunk_id,
+                uniflo_progress="请求已接入，校验会话中…",
+            )
+        )
+        if stream_debug:
+            logger.info(
+                "UNIFLO_STREAM_DEBUG first_sse_write dt_ms={:.1f} session_key={}",
+                (time.monotonic() - request_t0) * 1000,
+                session_key,
+            )
+
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         stream_failed = False
+        stream_had_body = False
+        persist_holder: dict[str, Any] = {"t0": None}
+        outbound_holder: dict[str, Any] = {"msg": None}
+        first_content_event = asyncio.Event()
+        first_model_chunk_logged = False
+        ttft_warn_s = _env_float_api("UNIFLO_STREAM_TTFT_WARN_S", 30.0)
 
         async def _on_stream(token: str) -> None:
-            await queue.put(token)
+            nonlocal first_model_chunk_logged
+            if token:
+                if not first_model_chunk_logged:
+                    first_model_chunk_logged = True
+                    dt_s = time.monotonic() - request_t0
+                    if stream_debug:
+                        logger.info(
+                            "UNIFLO_STREAM_DEBUG first_model_chunk dt_ms={:.1f} session_key={}",
+                            dt_s * 1000,
+                            session_key,
+                        )
+                    elif ttft_warn_s > 0 and dt_s > ttft_warn_s:
+                        logger.warning(
+                            "First model content chunk slow: {:.1f}s (threshold {}s) session_key={}",
+                            dt_s,
+                            ttft_warn_s,
+                            session_key,
+                        )
+                await queue.put({"content": token})
 
-        async def _on_stream_end(*_a: Any, **_kw: Any) -> None:
+        async def _on_reasoning_token(delta: str) -> None:
+            if delta:
+                await queue.put({"uniflo_thinking": delta})
+
+        async def _sse_on_progress(
+            content: str,
+            *,
+            tool_hint: bool = False,
+            tool_events: list[dict[str, Any]] | None = None,
+        ) -> None:
+            lines: list[str] = []
+            t = (content or "").strip()
+            if t:
+                lines.append(t)
+            for ev in tool_events or []:
+                if not isinstance(ev, dict):
+                    continue
+                phase = ev.get("phase", "")
+                name = ev.get("name") or "?"
+                if phase == "start":
+                    lines.append(f"调用工具：{name}")
+                elif phase == "end":
+                    err = ev.get("error")
+                    if err:
+                        lines.append(f"工具结束：{name}（失败）")
+                    else:
+                        lines.append(f"工具结束：{name}（完成）")
+            if not lines:
+                return
+            await queue.put({"uniflo_progress": "\n".join(lines)})
+
+        async def _on_stream_end(*_a: Any, **kw: Any) -> None:
+            # 仅最终结束时关闭 SSE；工具轮之间的 resuming=True 不得切断连接。
+            if kw.get("resuming"):
+                return
             await queue.put(None)
+
+        lock_wait_max = _env_float_api("UNIFLO_SESSION_LOCK_WAIT_MAX_S", 300.0)
+        lock_poll = _env_float_api("UNIFLO_SESSION_LOCK_POLL_S", 1.5)
+        wait_msg = (
+            os.environ.get(
+                "UNIFLO_SESSION_LOCK_WAIT_MESSAGE",
+                "当前会话正在处理上一轮请求，排队中…",
+            ).strip()
+            or "当前会话正在处理上一轮请求，排队中…"
+        )
 
         async def _run() -> None:
             nonlocal stream_failed
+            deadline = time.monotonic() + max(5.0, lock_wait_max)
+            acquired = False
             try:
-                async with session_lock:
-                    await asyncio.wait_for(
-                        agent_loop.process_direct(
-                            content=text,
-                            media=media_paths if media_paths else None,
-                            session_key=session_key,
-                            channel="api",
-                            chat_id=API_CHAT_ID,
-                            on_stream=_on_stream,
-                            on_stream_end=_on_stream_end,
-                        ),
-                        timeout=timeout_s,
-                    )
+                while True:
+                    try:
+                        await asyncio.wait_for(session_lock.acquire(), timeout=lock_poll)
+                        acquired = True
+                        break
+                    except asyncio.TimeoutError:
+                        if time.monotonic() >= deadline:
+                            stream_failed = True
+                            await queue.put(
+                                {
+                                    "uniflo_progress": "排队等待超时，请稍后再试。",
+                                    "uniflo_heartbeat": True,
+                                }
+                            )
+                            await queue.put(None)
+                            return
+                        await queue.put(
+                            {
+                                "uniflo_progress": wait_msg,
+                                "uniflo_heartbeat": True,
+                            }
+                        )
+                persist_holder["t0"] = time.monotonic()
+                await queue.put({"uniflo_progress": "校验会话与上下文…"})
+                await queue.put({"uniflo_progress": "已就绪，正在调用模型…"})
+                outbound_holder["msg"] = await asyncio.wait_for(
+                    agent_loop.process_direct(
+                        content=text,
+                        media=media_paths if media_paths else None,
+                        session_key=session_key,
+                        channel="api",
+                        chat_id=API_CHAT_ID,
+                        on_stream=_on_stream,
+                        on_stream_end=_on_stream_end,
+                        on_progress=_sse_on_progress,
+                        on_reasoning_stream=_on_reasoning_token,
+                        disabled_tool_names=disabled_tools,
+                    ),
+                    timeout=stream_total_s,
+                )
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 stream_failed = True
                 logger.exception("Streaming error for session {}", session_key)
                 await queue.put(None)
+            finally:
+                if acquired:
+                    session_lock.release()
 
         task = asyncio.create_task(_run())
+        hb_interval = _env_float_api("UNIFLO_SSE_HEARTBEAT_INTERVAL_S", 1.5)
+
+        async def _ttft_heartbeat() -> None:
+            try:
+                while not task.done():
+                    await asyncio.sleep(hb_interval)
+                    if task.done():
+                        break
+                    if first_content_event.is_set():
+                        break
+                    await queue.put({"uniflo_heartbeat": True})
+            except asyncio.CancelledError:
+                pass
+
+        hb_task = asyncio.create_task(_ttft_heartbeat())
         try:
             while True:
-                token = await queue.get()
-                if token is None:
+                part = await queue.get()
+                if part is None:
                     break
-                await resp.write(_sse_chunk(token, model_name, chunk_id))
+                if isinstance(part, dict):
+                    c = (part.get("content") or "").strip()
+                    p = (part.get("uniflo_progress") or "").strip()
+                    th = (part.get("uniflo_thinking") or "").strip()
+                    hb_raw = part.get("uniflo_heartbeat")
+                    if c:
+                        first_content_event.set()
+                    if c or p or th or hb_raw is not None:
+                        stream_had_body = True
+                    await resp.write(
+                        _sse_chunk(
+                            model_name,
+                            chunk_id,
+                            content=part.get("content") or "",
+                            uniflo_progress=part.get("uniflo_progress"),
+                            uniflo_thinking=part.get("uniflo_thinking"),
+                            uniflo_heartbeat=(
+                                True if hb_raw is True else (hb_raw if isinstance(hb_raw, str) else None)
+                            ),
+                        )
+                    )
         finally:
-            task.cancel()
+            hb_task.cancel()
+            try:
+                await hb_task
+            except asyncio.CancelledError:
+                pass
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        persist_out = _response_text(outbound_holder.get("msg")).strip()
+        if not stream_failed and not stream_had_body and persist_out:
+            await resp.write(_sse_chunk(model_name, chunk_id, content=persist_out))
 
         if not stream_failed:
-            await resp.write(_sse_chunk("", model_name, chunk_id, finish_reason="stop"))
+            await resp.write(_sse_chunk(model_name, chunk_id, finish_reason="stop"))
             await resp.write(_SSE_DONE)
+
+        rt = request.app.get("runtime_config")
+        if _dbms_chat_store_writes_pg(rt):
+            t0 = persist_holder.get("t0")
+            dur_ms = int((time.monotonic() - float(t0)) * 1000) if t0 is not None else 0
+            st = "failed" if stream_failed else "success"
+            asyncio.create_task(
+                _run_dbms_chat_persist(
+                    request,
+                    session_id_val=session_id,
+                    session_key=session_key,
+                    request_text=text,
+                    response_text=persist_out,
+                    model_name=model_name,
+                    duration_ms=dur_ms,
+                    status=st,
+                ),
+                name="dbms-chat-persist-stream",
+            )
         return resp
 
-    # -- non-streaming path (original logic) --
+    # -- non-streaming path（与同 session 流式请求共享锁；等待过久返回 503） --
     _FALLBACK = EMPTY_FINAL_RESPONSE_MESSAGE
 
+    ns_deadline = time.monotonic() + max(5.0, _env_float_api("UNIFLO_SESSION_LOCK_WAIT_MAX_S", 300.0))
+    ns_poll = _env_float_api("UNIFLO_SESSION_LOCK_POLL_S", 1.5)
+    acquired_ns = False
+    response_text = ""
+    ns_persist_start: float | None = None
+
     try:
-        async with session_lock:
+        while True:
+            try:
+                await asyncio.wait_for(session_lock.acquire(), timeout=ns_poll)
+                acquired_ns = True
+                break
+            except asyncio.TimeoutError:
+                if time.monotonic() >= ns_deadline:
+                    return _error_json(
+                        503,
+                        "会话繁忙：等待同会话锁超时，请稍后再试。",
+                        err_type="session_busy",
+                    )
+        try:
+            ns_persist_start = time.monotonic()
             try:
                 response = await asyncio.wait_for(
                     agent_loop.process_direct(
@@ -301,6 +671,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         session_key=session_key,
                         channel="api",
                         chat_id=API_CHAT_ID,
+                        disabled_tool_names=disabled_tools,
                     ),
                     timeout=timeout_s,
                 )
@@ -315,6 +686,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             session_key=session_key,
                             channel="api",
                             chat_id=API_CHAT_ID,
+                            disabled_tool_names=disabled_tools,
                         ),
                         timeout=timeout_s,
                     )
@@ -328,11 +700,141 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             except Exception:
                 logger.exception("Error processing request for session {}", session_key)
                 return _error_json(500, "Internal server error", err_type="server_error")
+        finally:
+            if acquired_ns:
+                session_lock.release()
     except Exception:
         logger.exception("Unexpected API lock error for session {}", session_key)
         return _error_json(500, "Internal server error", err_type="server_error")
 
-    return web.json_response(_chat_completion_response(response_text, model_name))
+    uniflo_html: str | None = None
+    if uniflo_render == "fancy_html":
+        try:
+            from uniflo.utils.fancy_markdown import markdown_to_fancy_html
+
+            uniflo_html = markdown_to_fancy_html(response_text)
+        except ImportError as exc:
+            logger.warning("uniflo_html skipped (missing optional deps): {}", exc)
+        except Exception:
+            logger.exception("uniflo_html render failed")
+
+    rt_ns = request.app.get("runtime_config")
+    if ns_persist_start is not None and _dbms_chat_store_writes_pg(rt_ns):
+        asyncio.create_task(
+            _run_dbms_chat_persist(
+                request,
+                session_id_val=session_id,
+                session_key=session_key,
+                request_text=text,
+                response_text=response_text,
+                model_name=model_name,
+                duration_ms=int((time.monotonic() - ns_persist_start) * 1000),
+                status="success",
+            ),
+            name="dbms-chat-persist-ns",
+        )
+    return web.json_response(
+        _chat_completion_response(response_text, model_name, uniflo_html=uniflo_html)
+    )
+
+
+async def handle_render_markdown(request: web.Request) -> web.Response:
+    """POST /api/render/markdown — body ``{ "markdown": "..." }`` returns ``{ "html": "..." }``."""
+    ct = request.content_type or ""
+    if "json" not in ct:
+        return _error_json(400, "Content-Type must be application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        return _error_json(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        return _error_json(400, "Body must be a JSON object")
+    text = body.get("markdown")
+    if text is None:
+        text = body.get("text", "")
+    if not isinstance(text, str):
+        return _error_json(400, "markdown must be a string")
+    try:
+        from uniflo.utils.fancy_markdown import markdown_to_fancy_html
+
+        html = markdown_to_fancy_html(text)
+    except ImportError as exc:
+        logger.warning("POST /api/render/markdown: missing deps: {}", exc)
+        return _error_json(
+            503,
+            "Fancy render unavailable: install API extras (markdown-it-py, mdit-py-plugins, beautifulsoup4, bleach)",
+        )
+    except Exception:
+        logger.exception("POST /api/render/markdown failed")
+        return _error_json(500, "Render failed", err_type="server_error")
+    return web.json_response({"html": html})
+
+
+async def handle_fancy_download(request: web.Request) -> web.Response:
+    """GET /api/fancy/download?id=<token> — CSV blob or proxied http(s) file."""
+    if request.method != "GET":
+        return _error_json(405, "Method not allowed")
+    token = request.query.get("id") or request.query.get("token")
+    if not token:
+        return _error_json(400, "Missing id")
+    from urllib.parse import unquote, urlparse
+
+    from uniflo.utils.fancy_store import get_entry
+    from uniflo.utils.url_safe import is_safe_http_url
+
+    entry = get_entry(token)
+    if not entry:
+        return _error_json(404, "Invalid or expired download")
+
+    kind = entry.get("kind")
+    if kind == "csv":
+        blob = entry.get("blob") or b""
+        fn = entry.get("filename") or "table.csv"
+        return web.Response(
+            body=blob,
+            headers={
+                "Content-Type": "text/csv; charset=utf-8",
+                "Content-Disposition": f'attachment; filename="{fn}"',
+            },
+        )
+
+    if kind in ("image", "file"):
+        url = (entry.get("url") or "").strip()
+        if not is_safe_http_url(url):
+            return _error_json(400, "Invalid URL")
+        timeout = aiohttp.ClientTimeout(total=90, sock_read=60)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url) as resp:
+                    if resp.status >= 400:
+                        return _error_json(502, f"Upstream HTTP {resp.status}")
+                    ct = resp.headers.get("Content-Type", "application/octet-stream")
+                    if ct:
+                        ct = ct.split(";")[0].strip()
+                    else:
+                        ct = "application/octet-stream"
+                    data = await resp.read()
+        except asyncio.TimeoutError:
+            return _error_json(504, "Download timed out")
+        except aiohttp.ClientError as exc:
+            return _error_json(502, str(exc) or "Download failed")
+
+        if len(data) > 25 * 1024 * 1024:
+            return _error_json(413, "File too large")
+        path = urlparse(url).path
+        name = unquote(path.rsplit("/", 1)[-1] or "download")
+        if kind == "image" and not (ct or "").startswith("image/"):
+            if "octet" in (ct or ""):
+                pass
+        return web.Response(
+            body=data,
+            headers={
+                "Content-Type": ct,
+                "Content-Disposition": f'attachment; filename="{name}"',
+            },
+        )
+
+    return _error_json(400, "Unknown asset kind")
 
 
 async def handle_models(request: web.Request) -> web.Response:
@@ -354,8 +856,400 @@ async def handle_models(request: web.Request) -> web.Response:
 
 
 async def handle_health(request: web.Request) -> web.Response:
-    """GET /health"""
-    return web.json_response({"status": "ok"})
+    """GET /health — liveness plus model / workspace paths for the Web UI."""
+    model_name = request.app.get("model_name", "uniflo")
+    ws = request.app.get("workspace_root")
+    return web.json_response(
+        {
+            "status": "ok",
+            "model": model_name,
+            "workspace": str(ws) if ws else None,
+        }
+    )
+
+
+def _workspace_root(request: web.Request) -> Path:
+    return Path(request.app["workspace_root"])
+
+
+_EXTRA_ROOTS_CACHE: dict[str, Path] | None = None
+
+
+def _parse_uniflo_web_extra_roots() -> list[dict[str, str]]:
+    """Parse UNIFLO_WEB_EXTRA_ROOTS JSON: [{\"id\",\"label\",\"path\"}, ...]."""
+    raw = os.environ.get("UNIFLO_WEB_EXTRA_ROOTS", "").strip()
+    if not raw:
+        return []
+    try:
+        data = _json.loads(raw)
+    except _json.JSONDecodeError:
+        logger.warning("UNIFLO_WEB_EXTRA_ROOTS is not valid JSON; ignoring")
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[dict[str, str]] = []
+    reserved = {"workspace", "media", "data", "home"}
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id", "")).strip()
+        label = str(item.get("label", "")).strip()
+        path_s = str(item.get("path", "")).strip()
+        if not rid or not path_s:
+            continue
+        if rid.lower() in reserved:
+            logger.warning("UNIFLO_WEB_EXTRA_ROOTS: id {!r} reserved; skipped", rid)
+            continue
+        if not rid.replace("_", "").replace("-", "").isalnum():
+            logger.warning("UNIFLO_WEB_EXTRA_ROOTS: invalid id {!r}; skipped", rid)
+            continue
+        out.append({"id": rid, "label": label or rid, "path": path_s})
+    return out
+
+
+def _get_extra_roots_resolved() -> dict[str, Path]:
+    """Resolve env-configured mount points (e.g. synced cloud folders). Cached per process."""
+    global _EXTRA_ROOTS_CACHE
+    if _EXTRA_ROOTS_CACHE is not None:
+        return _EXTRA_ROOTS_CACHE
+    resolved: dict[str, Path] = {}
+    for spec in _parse_uniflo_web_extra_roots():
+        try:
+            p = Path(spec["path"]).expanduser().resolve()
+        except OSError:
+            continue
+        if p.is_dir():
+            resolved[spec["id"]] = p
+        else:
+            logger.warning("UNIFLO_WEB_EXTRA_ROOTS path for {!r} is not a directory: {}", spec["id"], spec["path"])
+    _EXTRA_ROOTS_CACHE = resolved
+    return _EXTRA_ROOTS_CACHE
+
+
+def _resolve_browser_root(request: web.Request, root_id: str | None) -> Path:
+    """Allowlisted roots for the Web UI directory browser."""
+    rid = (root_id or "workspace").strip()
+    rid_lower = rid.lower()
+    if rid_lower == "workspace":
+        return _workspace_root(request).resolve()
+    if rid_lower == "media":
+        return get_media_dir().resolve()
+    if rid_lower == "data":
+        return get_data_dir().resolve()
+    if rid_lower == "home":
+        return Path.home().resolve()
+    extras = _get_extra_roots_resolved()
+    if rid in extras:
+        return extras[rid]
+    raise ValueError(f"Unknown root id: {root_id!r}")
+
+
+async def handle_runtime_status(request: web.Request) -> web.Response:
+    """GET /api/runtime/status — MCP and config facts for the Web UI (no secrets)."""
+    loop = request.app["agent_loop"]
+    mcp_cfg = getattr(loop, "_mcp_servers", None) or {}
+    mcp_names = sorted(mcp_cfg.keys()) if isinstance(mcp_cfg, dict) else []
+    mcp_connected = bool(getattr(loop, "_mcp_connected", False))
+    restrict = bool(getattr(loop, "restrict_to_workspace", False))
+    try:
+        from uniflo.config.loader import get_config_path
+
+        cfg_path = str(get_config_path())
+    except Exception:
+        cfg_path = ""
+    dbms_payload: dict[str, Any] = {
+        "enabled": False,
+        "require_auth_for_chat": False,
+        "ui_auth_scope": "off",
+        "allow_public_registration": False,
+        "chat_run_store": "json",
+        "workspace_write_requires_admin": False,
+    }
+    rt = request.app.get("runtime_config")
+    if rt is not None and getattr(rt, "dbms", None) is not None:
+        d = rt.dbms
+        dbms_payload = {
+            "enabled": bool(d.enabled),
+            "require_auth_for_chat": bool(d.require_auth_for_chat),
+            "ui_auth_scope": str(d.ui_auth_scope),
+            "allow_public_registration": bool(getattr(d, "allow_public_registration", False)),
+            "chat_run_store": str(getattr(d, "chat_run_store", "json")),
+            "workspace_write_requires_admin": bool(getattr(d, "workspace_write_requires_admin", False)),
+        }
+    return web.json_response(
+        {
+            "model": request.app.get("model_name"),
+            "workspace": str(request.app.get("workspace_root", "")),
+            "config_path": cfg_path,
+            "mcp_connected": mcp_connected,
+            "mcp_servers": mcp_names,
+            "restrict_to_workspace": restrict,
+            "extra_storage_roots_configured": len(_parse_uniflo_web_extra_roots()),
+            "extra_storage_roots_active": len(_get_extra_roots_resolved()),
+            "dbms": dbms_payload,
+        }
+    )
+
+
+def _safe_subpath(root: Path, rel: str) -> Path:
+    """Resolve a path relative to root; raise ValueError if outside root."""
+    root = root.resolve()
+    rel = rel.replace("\\", "/").strip("/")
+    target = (root / rel).resolve() if rel else root
+    target.relative_to(root)
+    return target
+
+
+async def handle_workspace_roots(request: web.Request) -> web.Response:
+    """GET /api/workspace/roots — builtin + UNIFLO_WEB_EXTRA_ROOTS mount points."""
+    ws = _workspace_root(request).resolve()
+    roots: list[dict[str, Any]] = [
+        {
+            "id": "workspace",
+            "source": "builtin",
+            "label": "AI 默认工作区",
+            "description": "助手和技能共用的主工作目录（最常用）",
+            "path": str(ws),
+        },
+        {
+            "id": "media",
+            "source": "builtin",
+            "label": "聊天与上传缓存",
+            "description": "对话里上传的文件、图片等媒体缓存",
+            "path": str(get_media_dir().resolve()),
+        },
+        {
+            "id": "data",
+            "source": "builtin",
+            "label": "程序数据目录",
+            "description": "Uniflo 在本机的数据与配置存储",
+            "path": str(get_data_dir().resolve()),
+        },
+        {
+            "id": "home",
+            "source": "builtin",
+            "label": "我的用户文件夹",
+            "description": "当前登录用户的家目录（桌面、文档等常见位置）",
+            "path": str(Path.home().resolve()),
+        },
+    ]
+    extras_res = _get_extra_roots_resolved()
+    for spec in _parse_uniflo_web_extra_roots():
+        rid = spec["id"]
+        p = extras_res.get(rid)
+        roots.append(
+            {
+                "id": rid,
+                "source": "extra",
+                "label": spec["label"],
+                "description": "环境变量 UNIFLO_WEB_EXTRA_ROOTS 配置的挂载点（如云盘同步目录）",
+                "path": str(p) if p else spec["path"],
+                "available": p is not None,
+            }
+        )
+    return web.json_response({"roots": roots})
+
+
+async def handle_workspace_list(request: web.Request) -> web.Response:
+    """GET /api/workspace/list?path=&root= — directory listing under an allowlisted root."""
+    root_id = request.query.get("root", "workspace")
+    if not isinstance(root_id, str):
+        root_id = "workspace"
+    try:
+        base = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    rel = request.query.get("path", "")
+    if not isinstance(rel, str):
+        rel = ""
+    try:
+        target = _safe_subpath(base, rel)
+    except ValueError:
+        return _error_json(403, "Path escapes workspace")
+
+    if not target.exists():
+        return _error_json(404, "Path not found")
+    if not target.is_dir():
+        return _error_json(400, "Not a directory")
+
+    entries: list[dict[str, Any]] = []
+    max_entries = 500
+    try:
+        for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if len(entries) >= max_entries:
+                break
+            name = child.name
+            if name.startswith("."):
+                continue
+            try:
+                st = child.stat()
+                is_dir = child.is_dir()
+                entries.append(
+                    {
+                        "name": name,
+                        "type": "dir" if is_dir else "file",
+                        "size": None if is_dir else st.st_size,
+                        "mtime": int(st.st_mtime),
+                    }
+                )
+            except OSError:
+                continue
+    except OSError as exc:
+        return _error_json(500, str(exc))
+
+    return web.json_response(
+        {
+            "root": root_id,
+            "path": str(Path(rel).as_posix()) if rel else "",
+            "root_abs": str(base.resolve()),
+            "truncated": len(entries) >= max_entries,
+            "entries": entries,
+        }
+    )
+
+
+async def handle_workspace_search(request: web.Request) -> web.Response:
+    """GET /api/workspace/search?q=&root= — filename substring search (bounded scan)."""
+    root_id = request.query.get("root", "workspace")
+    if not isinstance(root_id, str):
+        root_id = "workspace"
+    try:
+        root = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    q_raw = request.query.get("q", "")
+    q = q_raw.strip().lower() if isinstance(q_raw, str) else ""
+    if not q:
+        return web.json_response({"data": [], "truncated": False, "scanned": 0, "root": root_id})
+
+    root = root.resolve()
+    matches: list[dict[str, Any]] = []
+    max_matches = 200
+    max_scan = 40_000
+    scanned = 0
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            for fn in filenames:
+                scanned += 1
+                if scanned > max_scan or len(matches) >= max_matches:
+                    break
+                if q not in fn.lower():
+                    continue
+                fp = Path(dirpath) / fn
+                try:
+                    rel = fp.relative_to(root)
+                    st = fp.stat()
+                    matches.append(
+                        {
+                            "path": str(rel).replace("\\", "/"),
+                            "name": fn,
+                            "size": st.st_size,
+                            "mtime": int(st.st_mtime),
+                        }
+                    )
+                except OSError:
+                    continue
+            if scanned > max_scan or len(matches) >= max_matches:
+                break
+    except OSError as exc:
+        return _error_json(500, str(exc))
+
+    truncated = scanned >= max_scan or len(matches) >= max_matches
+    return web.json_response(
+        {"data": matches, "truncated": truncated, "scanned": scanned, "root": root_id}
+    )
+
+
+async def handle_workspace_stats(request: web.Request) -> web.Response:
+    """GET /api/workspace/stats?root= — directory size sample and disk usage for the volume."""
+    root_id = request.query.get("root", "workspace")
+    if not isinstance(root_id, str):
+        root_id = "workspace"
+    try:
+        root = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    root = root.resolve()
+    workspace_bytes = 0
+    file_count = 0
+    max_files = 50_000
+    truncated = False
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            for fn in filenames:
+                if file_count >= max_files:
+                    truncated = True
+                    break
+                fp = Path(dirpath) / fn
+                try:
+                    if fp.is_file():
+                        workspace_bytes += fp.stat().st_size
+                        file_count += 1
+                except OSError:
+                    continue
+            if truncated:
+                break
+    except OSError as exc:
+        return _error_json(500, str(exc))
+
+    disk_total = disk_used = disk_free = None
+    disk_pct = None
+    try:
+        du = shutil.disk_usage(str(root))
+        disk_total, disk_used, disk_free = du.total, du.used, du.free
+        if disk_total:
+            disk_pct = int(round(100 * disk_used / disk_total))
+    except OSError:
+        pass
+
+    return web.json_response(
+        {
+            "root": root_id,
+            "workspace_path": str(root),
+            "workspace_bytes": workspace_bytes,
+            "file_count": file_count,
+            "file_count_truncated": truncated,
+            "disk_total_bytes": disk_total,
+            "disk_used_bytes": disk_used,
+            "disk_free_bytes": disk_free,
+            "disk_used_percent": disk_pct,
+        }
+    )
+
+
+async def handle_chat_completions_get(request: web.Request) -> web.Response:
+    """GET /v1/chat/completions — browsers default to GET; return JSON instead of a bare 405 page."""
+    return web.json_response(
+        {
+            "error": {
+                "message": (
+                    "HTTP GET is not supported on /v1/chat/completions. "
+                    "Use HTTP POST with Content-Type: application/json (OpenAI chat completions format: "
+                    "model, messages, optional stream/session_id)."
+                ),
+                "type": "invalid_request_error",
+                "code": 405,
+            }
+        },
+        status=405,
+        headers={"Allow": "POST, OPTIONS"},
+    )
+
+
+async def handle_chat_completions_options(request: web.Request) -> web.Response:
+    """OPTIONS /v1/chat/completions — CORS preflight when the browser calls the API origin directly."""
+    return web.Response(
+        status=204,
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+            "Access-Control-Max-Age": "86400",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -506,26 +1400,125 @@ async def handle_run_second_level_skill(request: web.Request) -> web.Response:
 
 
 # ---------------------------------------------------------------------------
+# Browser CORS (static UI on another port / origin)
+# ---------------------------------------------------------------------------
+
+
+@web.middleware
+async def _cors_allow_browser_middleware(request: web.Request, handler):
+    """Allow SPA / static frontends to call this API cross-origin."""
+    if request.method == "OPTIONS":
+        return web.Response(
+            status=204,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept",
+                "Access-Control-Max-Age": "86400",
+            },
+        )
+    resp = await handler(request)
+    resp.headers.setdefault("Access-Control-Allow-Origin", "*")
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Bundled Web UI (Vite dist) — same origin as API
+# ---------------------------------------------------------------------------
+
+
+def _discover_web_dist() -> Path | None:
+    """Resolve ``web/dist`` (``index.html``) for serving alongside the API."""
+    env = (os.environ.get("UNIFLO_WEB_DIST") or "").strip()
+    if env:
+        p = Path(env).expanduser().resolve()
+        if (p / "index.html").is_file():
+            return p
+    candidates = [
+        Path.cwd() / "web" / "dist",
+        Path(__file__).resolve().parents[2] / "web" / "dist",
+    ]
+    for c in candidates:
+        if (c / "index.html").is_file():
+            return c.resolve()
+    return None
+
+
+def _mount_web_ui(app: web.Application, root: Path) -> None:
+    """Register static assets + SPA fallback (must run after all API routes)."""
+    root = root.resolve()
+    assets = root / "assets"
+    if assets.is_dir():
+        app.router.add_static("/assets", assets)
+
+    async def _web_index(_request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(root / "index.html")
+
+    app.router.add_get("/", _web_index)
+
+    async def _web_spa(request: web.Request) -> web.StreamResponse:
+        raw = request.match_info.get("tail", "") or ""
+        if ".." in raw or raw.startswith("/"):
+            raise web.HTTPNotFound()
+        rel = raw.strip("/")
+        if rel:
+            candidate = (root / rel).resolve()
+            try:
+                candidate.relative_to(root)
+            except ValueError:
+                raise web.HTTPNotFound() from None
+            if candidate.is_file():
+                return web.FileResponse(candidate)
+        return web.FileResponse(root / "index.html")
+
+    app.router.add_get(r"/{tail:.*}", _web_spa)
+
+
+# ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
 
 
 def create_app(
-    agent_loop, model_name: str = "uniflo", request_timeout: float = 120.0
+    agent_loop,
+    model_name: str = "uniflo",
+    request_timeout: float = 480.0,
+    *,
+    runtime_config: Config | None = None,
 ) -> web.Application:
     """Create the aiohttp application.
 
     Args:
         agent_loop: An initialized AgentLoop instance.
         model_name: Model name reported in responses.
-        request_timeout: Per-request timeout in seconds.
+        request_timeout: Non-stream and base cap (seconds). Streaming uses
+        ``max(request_timeout, 480)`` unless ``UNIFLO_API_STREAM_TOTAL_TIMEOUT_S`` is set.
+        runtime_config: Full uniflo config (optional). When ``dbms.enabled``, registers
+            DBMS routes, pool lifecycle, and optional chat JWT gate.
     """
-    app = web.Application(client_max_size=20 * 1024 * 1024)  # 20MB for base64 images
+    middlewares: list[Any] = [_cors_allow_browser_middleware]
+    if runtime_config is not None and runtime_config.dbms.enabled:
+        from uniflo.dbms.audit_async import dbms_request_audit_middleware, workspace_write_admin_middleware
+        from uniflo.dbms.auth import create_require_dbms_chat_middleware, dbms_api_bearer_middleware
+
+        middlewares.append(
+            create_require_dbms_chat_middleware(runtime_config.dbms.require_auth_for_chat)
+        )
+        middlewares.append(workspace_write_admin_middleware)
+        middlewares.append(dbms_api_bearer_middleware)
+        middlewares.append(dbms_request_audit_middleware)
+
+    app = web.Application(
+        middlewares=middlewares,
+        client_max_size=20 * 1024 * 1024,  # 20MB for base64 images
+    )
+    app["runtime_config"] = runtime_config
     app["agent_loop"] = agent_loop
     app["model_name"] = model_name
     app["request_timeout"] = request_timeout
     app["session_locks"] = {}  # per-user locks, keyed by session_key
     workspace = Path(getattr(agent_loop, "workspace", Path.home() / ".uniflo" / "workspace"))
+    app["workspace_root"] = workspace.resolve()
     run_store = RunStore(workspace / "runs" / "runs.json")
     trace_store = TraceStore(workspace / "trace" / "events.jsonl")
     asset_store = AssetStore(workspace / "assets" / "assets.json")
@@ -537,9 +1530,18 @@ def create_app(
         run_store=run_store,
     )
 
+    app.router.add_get("/v1/chat/completions", handle_chat_completions_get)
+    app.router.add_options("/v1/chat/completions", handle_chat_completions_options)
     app.router.add_post("/v1/chat/completions", handle_chat_completions)
     app.router.add_get("/v1/models", handle_models)
     app.router.add_get("/health", handle_health)
+    app.router.add_post("/api/render/markdown", handle_render_markdown)
+    app.router.add_get("/api/fancy/download", handle_fancy_download)
+    app.router.add_get("/api/runtime/status", handle_runtime_status)
+    app.router.add_get("/api/workspace/roots", handle_workspace_roots)
+    app.router.add_get("/api/workspace/list", handle_workspace_list)
+    app.router.add_get("/api/workspace/search", handle_workspace_search)
+    app.router.add_get("/api/workspace/stats", handle_workspace_stats)
     app.router.add_post("/api/runs", handle_create_run)
     app.router.add_get("/api/runs", handle_list_runs)
     app.router.add_get("/api/runs/{run_id}/trace", handle_get_run_trace)
@@ -559,4 +1561,26 @@ def create_app(
         "/api/second-level-skills/{skill_id}",
         handle_get_second_level_skill,
     )
+
+    if runtime_config is not None and runtime_config.dbms.enabled:
+        from uniflo.dbms.audit_async import start_dbms_audit_worker, stop_dbms_audit_worker
+        from uniflo.dbms.pool import close_dbms_pool, init_dbms_pool
+        from uniflo.dbms.routes import setup_dbms_routes
+
+        async def _dbms_startup(app_: web.Application) -> None:
+            await init_dbms_pool(app_, runtime_config.dbms.database_url)
+            start_dbms_audit_worker(app_)
+
+        async def _dbms_cleanup(app_: web.Application) -> None:
+            await stop_dbms_audit_worker(app_)
+            await close_dbms_pool(app_)
+
+        app.on_startup.append(_dbms_startup)
+        app.on_cleanup.append(_dbms_cleanup)
+        setup_dbms_routes(app)
+
+    web_dist = _discover_web_dist()
+    if web_dist is not None:
+        _mount_web_ui(app, web_dist)
+        app["web_dist"] = str(web_dist)
     return app

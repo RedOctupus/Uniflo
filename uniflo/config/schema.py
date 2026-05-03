@@ -161,7 +161,30 @@ class ApiConfig(Base):
 
     host: str = "127.0.0.1"  # Safer default: local-only bind.
     port: int = 8900
-    timeout: float = 120.0  # Per-request timeout in seconds.
+    timeout: float = 480.0  # Per-request timeout in seconds (default 8 min).
+
+
+class DbmsConfig(Base):
+    """PostgreSQL-backed DBMS admin (accounts, JWT, login audit).
+
+    Environment variables use nested keys, e.g. ``UNIFLO_DBMS__ENABLED``,
+    ``UNIFLO_DBMS__DATABASE_URL`` (see pydantic-settings ``env_nested_delimiter``).
+    """
+
+    enabled: bool = False
+    database_url: str = "postgresql://uniflo:uniflo@127.0.0.1:5432/uniflo_dbms"
+    require_auth_for_chat: bool = False
+    jwt_secret: str = "change_in_production_use_long_random_string"
+    token_expire_seconds: int = Field(default=86_400, ge=60, le=7 * 86_400)
+    ui_auth_scope: Literal["off", "settings", "full"] = "off"
+    allow_public_registration: bool = False  # POST /api/dbms/auth/register without admin JWT
+    # Chat / Run persistence: json = file RunStore only; pg = PostgreSQL dbms_chat_* only; both = dual write
+    chat_run_store: Literal["json", "pg", "both"] = "json"
+    # When True, POST/PUT/PATCH/DELETE under /api/workspace require admin JWT (GET unchanged)
+    workspace_write_requires_admin: bool = False
+    # Optional async audit of /api/dbms (queued in-process); use sample_rate < 1 to reduce volume
+    audit_dbms_requests: bool = False
+    audit_dbms_sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
 class GatewayConfig(Base):
@@ -196,6 +219,7 @@ class ExecToolConfig(Base):
     """Shell exec tool configuration."""
 
     enable: bool = True
+    allow_exec_for_file_ops: bool = True  # When False, block common rm/mv/del-style shell file ops (use file_manage).
     timeout: int = 60
     path_append: str = ""
     sandbox: str = ""  # sandbox backend: "" (none) or "bwrap"
@@ -238,6 +262,7 @@ class Config(BaseSettings):
     channels: ChannelsConfig = Field(default_factory=ChannelsConfig)
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
+    dbms: DbmsConfig = Field(default_factory=DbmsConfig)
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
 

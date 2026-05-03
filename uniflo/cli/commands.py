@@ -3,7 +3,9 @@
 import asyncio
 import os
 import select
+import shutil
 import signal
+import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -421,6 +423,50 @@ def _make_provider(config: Config):
         raise typer.Exit(1) from exc
 
 
+def _load_dotenv_for_cli() -> None:
+    """Load ``.env`` from cwd or repo root into ``os.environ`` (no override of existing keys).
+
+    Avoids requiring ``set -a && source .env`` before ``uniflo serve``.
+    """
+    candidates: list[Path] = [Path.cwd() / ".env"]
+    try:
+        here = Path(__file__).resolve()
+        # uniflo/cli/commands.py -> parents[2] is the installed package root; in dev it is the repo root.
+        pkg_root = here.parents[2]
+        candidates.append(pkg_root / ".env")
+    except (IndexError, OSError):
+        pass
+    seen: set[Path] = set()
+    for path in candidates:
+        try:
+            p = path.resolve()
+        except OSError:
+            continue
+        if p in seen or not p.is_file():
+            continue
+        seen.add(p)
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, _, val = line.partition("=")
+            key = key.strip()
+            if not key or key in os.environ:
+                continue
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
+                val = val[1:-1]
+            os.environ[key] = val
+
+
 def _load_runtime_config(config: str | None = None, workspace: str | None = None) -> Config:
     """Load config and optionally override the active workspace."""
     from uniflo.config.loader import load_config, resolve_config_env_vars, set_config_path
@@ -481,6 +527,20 @@ def _migrate_cron_store(config: "Config") -> None:
 # ============================================================================
 
 
+def _discover_web_package_dir() -> Path | None:
+    """Directory containing ``web/package.json`` (for ``npm run build``)."""
+    env = (os.environ.get("UNIFLO_WEB_SRC") or "").strip()
+    if env:
+        p = Path(env).expanduser().resolve()
+        if (p / "package.json").is_file():
+            return p
+    for base in (Path.cwd(), Path(__file__).resolve().parents[2]):
+        d = base / "web"
+        if (d / "package.json").is_file():
+            return d.resolve()
+    return None
+
+
 @app.command()
 def serve(
     port: int | None = typer.Option(None, "--port", "-p", help="API server port"),
@@ -489,8 +549,14 @@ def serve(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show uniflo runtime logs"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="Workspace directory"),
     config: str | None = typer.Option(None, "--config", "-c", help="Path to config file"),
+    build_web: bool = typer.Option(
+        False,
+        "--build-web",
+        help="Run npm run build in web/ before start (enables same-origin Web UI + /api)",
+    ),
 ):
     """Start the OpenAI-compatible API server (/v1/chat/completions)."""
+    _load_dotenv_for_cli()
     try:
         from aiohttp import web  # noqa: F401
     except ImportError:
@@ -554,7 +620,52 @@ def serve(
         )
     console.print()
 
-    api_app = create_app(agent_loop, model_name=model_name, request_timeout=timeout)
+    if build_web:
+        web_src = _discover_web_package_dir()
+        if web_src is None:
+            console.print(
+                "[red]未找到 web/package.json。[/red]请在仓库根目录执行，或设置环境变量 "
+                "[cyan]UNIFLO_WEB_SRC[/cyan] 指向前端目录（含 package.json）。"
+            )
+            raise typer.Exit(1)
+        npm_exe = shutil.which("npm")
+        if not npm_exe:
+            console.print("[red]未找到 npm，无法执行 npm run build。[/red]")
+            raise typer.Exit(1)
+        console.print(f"[cyan]构建 Web UI[/cyan]：{web_src} …")
+        br = subprocess.run([npm_exe, "run", "build"], cwd=web_src, check=False)
+        if br.returncode != 0:
+            console.print("[red]npm run build 失败。[/red]")
+            raise typer.Exit(br.returncode)
+        console.print("[green]✓[/green] 已生成 web/dist\n")
+
+    if runtime_config.dbms.enabled:
+        try:
+            import asyncpg  # noqa: F401
+        except ImportError:
+            console.print(
+                "[red]已启用 DBMS（config / UNIFLO_DBMS__ENABLED），但未安装 asyncpg。[/red]请执行："
+                "[cyan]pip install 'uniflo[dbms]'[/cyan]"
+            )
+            raise typer.Exit(1)
+
+    api_app = create_app(
+        agent_loop,
+        model_name=model_name,
+        request_timeout=timeout,
+        runtime_config=runtime_config,
+    )
+    if api_app.get("web_dist"):
+        console.print(
+            f"  [cyan]Web UI[/cyan]   : http://{host}:{port}/  "
+            f"[dim](与 API 同源，无需单独 npm run dev)[/dim]"
+        )
+    else:
+        console.print(
+            f"  [dim]Web UI[/dim]    : [dim]未找到 web/dist；可执行[/dim] "
+            f"[cyan]uniflo serve --build-web[/cyan] [dim]或手动[/dim] [cyan]cd web && npm run build[/cyan] "
+            f"[dim]后重启。浏览器打开[/dim] [cyan]http://{host}:{port}/[/cyan]"
+        )
 
     async def on_startup(_app):
         await agent_loop._connect_mcp()
@@ -566,6 +677,91 @@ def serve(
     api_app.on_cleanup.append(on_cleanup)
 
     web.run_app(api_app, host=host, port=port, print=lambda msg: logger.info(msg))
+
+
+@app.command("dbms-migrate")
+def dbms_migrate(
+    revision: str = typer.Option("head", "--revision", "-r", help="Alembic target revision"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to uniflo config.json"),
+):
+    """Run Alembic migrations for the DBMS PostgreSQL schema (requires uniflo[dbms])."""
+    _load_dotenv_for_cli()
+    try:
+        from alembic import command
+        from alembic.config import Config as AlembicConfig
+    except ImportError as exc:
+        console.print(
+            "[red]未安装 Alembic。[/red]请执行：[cyan]pip install 'uniflo[dbms]'[/cyan]"
+        )
+        raise typer.Exit(1) from exc
+
+    from uniflo.config.loader import load_config
+
+    cfg_path = Path(config).expanduser().resolve() if config else None
+    rt = load_config(cfg_path)
+    if not os.environ.get("UNIFLO_DBMS__DATABASE_URL", "").strip():
+        os.environ["UNIFLO_DBMS__DATABASE_URL"] = rt.dbms.database_url
+
+    repo_root = Path(__file__).resolve().parents[2]
+    ini_path = repo_root / "alembic.ini"
+    if not ini_path.is_file():
+        console.print(f"[red]未找到 {ini_path}。[/red]")
+        raise typer.Exit(1)
+
+    alembic_cfg = AlembicConfig(str(ini_path))
+    command.upgrade(alembic_cfg, revision)
+    console.print(f"[green]✓[/green] DBMS migrations upgraded to [cyan]{revision}[/cyan]")
+
+
+@app.command("dbms-migrate-data")
+def dbms_migrate_data(
+    username: str = typer.Option(..., "--username", "-u", help="sys_users.username to own imported rows"),
+    runs_json: Path | None = typer.Option(
+        None,
+        "--runs-json",
+        help="Path to runs.json (default: <workspace>/runs/runs.json)",
+    ),
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="Workspace root"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to uniflo config.json"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report counts only; no writes"),
+    batch_size: int = typer.Option(50, "--batch-size", help="Transaction batch size"),
+):
+    """Import workspace/runs/runs.json into PostgreSQL dbms_chat_* (idempotent by source_run_id)."""
+    _load_dotenv_for_cli()
+    from uniflo.config.loader import load_config
+
+    cfg_path = Path(config).expanduser().resolve() if config else None
+    rt = load_config(cfg_path)
+    dsn = os.environ.get("UNIFLO_DBMS__DATABASE_URL", "").strip() or rt.dbms.database_url
+    if not dsn:
+        console.print("[red]缺少数据库 URL：设置 UNIFLO_DBMS__DATABASE_URL 或在配置中填写 dbms.database_url。[/red]")
+        raise typer.Exit(1)
+
+    ws = Path(workspace).expanduser().resolve() if workspace else Path(rt.workspace_path).resolve()
+    path = runs_json.expanduser().resolve() if runs_json else ws / "runs" / "runs.json"
+    if not path.is_file():
+        console.print(f"[red]未找到 runs 文件：{path}[/red]")
+        raise typer.Exit(1)
+
+    from uniflo.dbms.migrate_runs_json import run_import_sync
+
+    try:
+        sess_c, ins, skip = run_import_sync(
+            dsn,
+            user_id=username,
+            runs_path=path,
+            dry_run=dry_run,
+            batch_size=batch_size,
+        )
+    except Exception as exc:
+        console.print(f"[red]导入失败：{exc}[/red]")
+        raise typer.Exit(1) from exc
+
+    mode = "dry-run" if dry_run else "done"
+    console.print(
+        f"[green]✓[/green] dbms-migrate-data [{mode}]: "
+        f"session_created={sess_c}, to_insert_or_inserted={ins}, skipped_existing={skip}"
+    )
 
 
 # ============================================================================

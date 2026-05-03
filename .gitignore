@@ -12,6 +12,7 @@ venv/
 .env
 .env.*
 !.env.example
+!.env.development
 
 # Python caches / test artifacts
 __pycache__/

@@ -47,10 +47,12 @@ class ExecTool(Tool):
         sandbox: str = "",
         path_append: str = "",
         allowed_env_keys: list[str] | None = None,
+        allow_exec_for_file_ops: bool = True,
     ):
         self.timeout = timeout
         self.working_dir = working_dir
         self.sandbox = sandbox
+        self.allow_exec_for_file_ops = allow_exec_for_file_ops
         self.deny_patterns = deny_patterns or [
             r"\brm\s+-[rf]{1,2}\b",          # rm -r, rm -rf, rm -fr
             r"\bdel\s+/[fq]\b",              # del /f, del /q
@@ -119,6 +121,11 @@ class ExecTool(Tool):
         guard_error = self._guard_command(command, cwd)
         if guard_error:
             return guard_error
+
+        if not self.allow_exec_for_file_ops:
+            block = self._guard_shell_file_ops(command)
+            if block:
+                return block
 
         if self.sandbox:
             if _IS_WINDOWS:
@@ -269,6 +276,27 @@ class ExecTool(Tool):
             if val is not None:
                 env[key] = val
         return env
+
+    _FILE_OP_BLOCK_PATTERNS = (
+        r"\brm\b",
+        r"\bmv\b",
+        r"\brmdir\b",
+        r"\bdel\b\s+[\\/]",
+        r"\bRemove-Item\b",
+        r"\bMove-Item\b",
+        r"\bshred\b",
+        r"\bunlink\b",
+    )
+
+    def _guard_shell_file_ops(self, command: str) -> str | None:
+        """When allow_exec_for_file_ops is False, refuse commands that often mutate paths."""
+        for pattern in self._FILE_OP_BLOCK_PATTERNS:
+            if re.search(pattern, command, re.IGNORECASE):
+                return (
+                    "Error: Shell file operations are disabled (tools.exec.allow_exec_for_file_ops=false). "
+                    "Use the file_manage tool for copy/move/delete/mkdir."
+                )
+        return None
 
     def _guard_command(self, command: str, cwd: str) -> str | None:
         """Best-effort safety guard for potentially destructive commands."""
