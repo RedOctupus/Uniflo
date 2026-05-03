@@ -4,11 +4,10 @@ import { useWorkspaceDiskPercent } from "@/hooks/useWorkspaceStats";
 import { StorageRing } from "./StorageRing";
 
 const NAV = [
-  { to: "/", label: "AI", title: "AI 对话", glyph: "◆" },
-  { to: "/storage", label: "存储", title: "存储", glyph: "▰" },
-  { to: "/search", label: "搜索", title: "智能搜索", glyph: "◈" },
-  { to: "/summarize", label: "摘要", title: "音视频摘要", glyph: "▶" },
-  { to: "/settings", label: "设置", title: "设置", glyph: "◑" },
+  { to: "/", label: "AI", title: "AI 对话", glyph: "◉" },
+  { to: "/library", label: "资料库", title: "Library", glyph: "▣" },
+  { to: "/summarize", label: "摘要", title: "音视频摘要", glyph: "▷" },
+  { to: "/settings", label: "设置", title: "设置", glyph: "⋯" },
 ] as const;
 
 export function Sidebar() {
@@ -21,23 +20,17 @@ export function Sidebar() {
       className={`hidden shrink-0 flex-col border-r border-surface-border bg-white px-2 py-4 dark:bg-ink md:flex ${w}`}
     >
       <div className="mb-4 px-2">
-        <div className="text-xs font-semibold tracking-wide text-brand">◆ Uniflo</div>
-        {!sidebarCollapsed && (
+        <div className="text-xs font-semibold tracking-wide text-brand">Uniflo</div>
+        {!sidebarCollapsed ? (
           <p className="mt-1 text-[11px] leading-snug text-ink-muted">个人云端 AI</p>
-        )}
+        ) : null}
       </div>
       <nav className="flex flex-1 flex-col gap-1">
         {NAV.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
-            end={
-              item.to === "/"
-                ? true
-                : item.to === "/settings"
-                  ? false
-                  : true
-            }
+            end={item.to === "/" ? true : item.to === "/settings" || item.to === "/library" ? false : true}
             title={item.title}
             className={({ isActive }) =>
               [
@@ -50,7 +43,7 @@ export function Sidebar() {
             }
           >
             <span className="w-5 text-center text-base text-brand">{item.glyph}</span>
-            {!sidebarCollapsed && <span>{item.label}</span>}
+            {!sidebarCollapsed ? <span>{item.label}</span> : null}
           </NavLink>
         ))}
       </nav>

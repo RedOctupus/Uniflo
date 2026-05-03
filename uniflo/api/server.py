@@ -21,6 +21,9 @@ from loguru import logger
 
 from uniflo.config.paths import get_data_dir, get_media_dir
 from uniflo.config.schema import Config
+from uniflo.desktop_organize.service import DesktopOrganizeService, RestoreConflictError
+from uniflo.library.api import register_library_routes
+from uniflo.library.service import LibraryService
 from uniflo.runs.second_level_skills import SecondLevelSkillService
 from uniflo.runs.service import RunService, RunStore
 from uniflo.trace.store import TraceStore
@@ -871,6 +874,14 @@ def _workspace_root(request: web.Request) -> Path:
     return Path(request.app["workspace_root"])
 
 
+def _library_service(request: web.Request) -> LibraryService:
+    return request.app["library_service"]
+
+
+def _desktop_organize_service(request: web.Request) -> DesktopOrganizeService:
+    return request.app["desktop_organize_service"]
+
+
 _EXTRA_ROOTS_CACHE: dict[str, Path] | None = None
 
 
@@ -1219,6 +1230,175 @@ async def handle_workspace_stats(request: web.Request) -> web.Response:
     )
 
 
+def _resolve_library_source_root(request: web.Request, root_id: str | None) -> Path:
+    """Allow Library imports from workspace, home, and configured extra roots only."""
+    rid = (root_id or "workspace").strip()
+    rid_lower = rid.lower()
+    if rid_lower in {"workspace", "home"}:
+        return _resolve_browser_root(request, rid_lower)
+    extras = _get_extra_roots_resolved()
+    if rid in extras:
+        return extras[rid]
+    if rid_lower in {"media", "data"}:
+        raise ValueError(f"Library import does not allow root id: {rid!r}")
+    raise ValueError(f"Unknown root id: {rid!r}")
+
+
+def _coerce_library_tags(value: Any) -> list[str] | str | None:
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return str(value)
+
+
+async def handle_library_import(request: web.Request) -> web.Response:
+    """POST /api/library/import."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+
+    root_id = body.get("root")
+    rel_path = body.get("path")
+    if not isinstance(root_id, str) or not root_id.strip():
+        return _error_json(400, "Field 'root' must be a non-empty string")
+    if not isinstance(rel_path, str) or not rel_path.strip():
+        return _error_json(400, "Field 'path' must be a non-empty string")
+
+    try:
+        base = _resolve_library_source_root(request, root_id)
+        source_path = _safe_subpath(base, rel_path)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    if not source_path.exists():
+        return _error_json(404, "Path not found")
+    if not source_path.is_file():
+        return _error_json(400, "Only files can be imported into the library")
+
+    try:
+        data = source_path.read_bytes()
+    except OSError as exc:
+        return _error_json(500, str(exc), err_type="server_error")
+
+    source_value = body.get("source")
+    if isinstance(source_value, str) and source_value.strip():
+        source = source_value.strip()
+    else:
+        source = f"{root_id}:{Path(rel_path).as_posix()}"
+
+    try:
+        record = _library_service(request).ingest_bytes(
+            filename=source_path.name,
+            data=data,
+            tags=_coerce_library_tags(body.get("tags")),
+            category=body.get("category") if isinstance(body.get("category"), str) else None,
+            source=source,
+            notes=body.get("notes") if isinstance(body.get("notes"), str) else None,
+            display_name=(
+                body.get("display_name")
+                if isinstance(body.get("display_name"), str)
+                else None
+            ),
+        )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    payload = record.to_dict()
+    payload["imported_from"] = {
+        "root": root_id,
+        "path": Path(rel_path).as_posix(),
+        "absolute_path": str(source_path),
+    }
+    return web.json_response(payload, status=201)
+
+
+async def handle_desktop_organize_status(request: web.Request) -> web.Response:
+    return web.json_response(_desktop_organize_service(request).status())
+
+
+async def handle_desktop_organize_plan(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    rules = body.get("rules") if isinstance(body.get("rules"), dict) else {}
+    try:
+        plan = await _desktop_organize_service(request).build_plan(
+            {str(key): bool(value) for key, value in rules.items()}
+        )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except RuntimeError as exc:
+        return _error_json(503, str(exc), err_type="server_error")
+    except Exception as exc:
+        return _error_json(500, str(exc), err_type="server_error")
+    return web.json_response(plan.to_dict(), status=201)
+
+
+async def handle_desktop_organize_apply(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    plan_id = body.get("plan_id")
+    if not isinstance(plan_id, str) or not plan_id.strip():
+        return _error_json(400, "Field 'plan_id' must be a non-empty string")
+    try:
+        result = _desktop_organize_service(request).apply_plan(plan_id.strip())
+    except KeyError:
+        return _error_json(404, f"Desktop organize plan not found: {plan_id}")
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        return _error_json(409, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc), err_type="server_error")
+    return web.json_response(result)
+
+
+async def handle_desktop_organize_snapshots(request: web.Request) -> web.Response:
+    data = _desktop_organize_service(request).list_snapshots()
+    return web.json_response({"data": data, "total": len(data)})
+
+
+async def handle_desktop_organize_snapshot(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info["snapshot_id"]
+    try:
+        payload = _desktop_organize_service(request).get_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, f"Desktop organize snapshot not found: {snapshot_id}")
+    return web.json_response(payload)
+
+
+async def handle_desktop_organize_restore(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info["snapshot_id"]
+    try:
+        payload = _desktop_organize_service(request).restore_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, f"Desktop organize snapshot not found: {snapshot_id}")
+    except RestoreConflictError as exc:
+        return web.json_response(
+            {
+                "error": {
+                    "message": "Desktop snapshot restore has conflicts",
+                    "type": "conflict_error",
+                    "code": 409,
+                    "conflicts": exc.conflicts,
+                }
+            },
+            status=409,
+        )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    return web.json_response(payload)
+
+
+async def handle_desktop_organize_delete_snapshot(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info["snapshot_id"]
+    try:
+        payload = _desktop_organize_service(request).delete_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, f"Desktop organize snapshot not found: {snapshot_id}")
+    return web.json_response(payload)
+
+
 async def handle_chat_completions_get(request: web.Request) -> web.Response:
     """GET /v1/chat/completions — browsers default to GET; return JSON instead of a bare 405 page."""
     return web.json_response(
@@ -1401,6 +1581,35 @@ async def _cors_allow_browser_middleware(request: web.Request, handler):
     return resp
 
 
+@web.middleware
+async def _require_dbms_local_data_auth_middleware(request: web.Request, handler):
+    rt = request.app.get("runtime_config")
+    if rt is None or not getattr(rt, "dbms", None) or not rt.dbms.enabled:
+        return await handler(request)
+    if not (
+        request.path.startswith("/api/library")
+        or request.path.startswith("/api/desktop-organize")
+    ):
+        return await handler(request)
+    if request.method == "OPTIONS":
+        return await handler(request)
+    user = request.get("dbms_user") or get_dbms_user_from_token(request)
+    if not user:
+        target = "desktop organize" if request.path.startswith("/api/desktop-organize") else "library"
+        return web.json_response(
+            {
+                "ok": False,
+                "error": {
+                    "code": "UNAUTHORIZED",
+                    "message": f"DBMS authentication required for {target}",
+                },
+            },
+            status=401,
+        )
+    request["dbms_user"] = user
+    return await handler(request)
+
+
 # ---------------------------------------------------------------------------
 # Bundled Web UI (Vite dist) — same origin as API
 # ---------------------------------------------------------------------------
@@ -1485,6 +1694,7 @@ def create_app(
         )
         middlewares.append(workspace_write_admin_middleware)
         middlewares.append(dbms_api_bearer_middleware)
+        middlewares.append(_require_dbms_local_data_auth_middleware)
         middlewares.append(dbms_request_audit_middleware)
 
     app = web.Application(
@@ -1502,6 +1712,11 @@ def create_app(
     trace_store = TraceStore(workspace / "trace" / "events.jsonl")
     app["trace_store"] = trace_store
     app["run_service"] = RunService(store=run_store, trace_store=trace_store)
+    app["library_service"] = LibraryService()
+    app["desktop_organize_service"] = DesktopOrganizeService(
+        provider_getter=lambda: getattr(agent_loop, "provider", None),
+        model_getter=lambda: getattr(agent_loop, "model", None) or model_name,
+    )
     app["second_level_skill_service"] = SecondLevelSkillService(
         root=workspace / "skills" / "second_level",
         run_store=run_store,
@@ -1519,6 +1734,15 @@ def create_app(
     app.router.add_get("/api/workspace/list", handle_workspace_list)
     app.router.add_get("/api/workspace/search", handle_workspace_search)
     app.router.add_get("/api/workspace/stats", handle_workspace_stats)
+    app.router.add_post("/api/library/import", handle_library_import)
+    register_library_routes(app)
+    app.router.add_get("/api/desktop-organize/status", handle_desktop_organize_status)
+    app.router.add_post("/api/desktop-organize/plan", handle_desktop_organize_plan)
+    app.router.add_post("/api/desktop-organize/apply", handle_desktop_organize_apply)
+    app.router.add_get("/api/desktop-organize/snapshots", handle_desktop_organize_snapshots)
+    app.router.add_get("/api/desktop-organize/snapshots/{snapshot_id}", handle_desktop_organize_snapshot)
+    app.router.add_post("/api/desktop-organize/snapshots/{snapshot_id}/restore", handle_desktop_organize_restore)
+    app.router.add_delete("/api/desktop-organize/snapshots/{snapshot_id}", handle_desktop_organize_delete_snapshot)
     app.router.add_post("/api/runs", handle_create_run)
     app.router.add_get("/api/runs", handle_list_runs)
     app.router.add_get("/api/runs/{run_id}/trace", handle_get_run_trace)

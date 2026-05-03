@@ -1,11 +1,10 @@
 import { NavLink } from "react-router-dom";
 
 const MOBILE = [
-  { to: "/", label: "AI", glyph: "◆" },
-  { to: "/storage", label: "存储", glyph: "▰" },
-  { to: "/search", label: "搜索", glyph: "◈" },
-  { to: "/summarize", label: "摘要", glyph: "▶" },
-  { to: "/settings", label: "设置", glyph: "◑" },
+  { to: "/", label: "AI", glyph: "◉" },
+  { to: "/library", label: "资料库", glyph: "▣" },
+  { to: "/summarize", label: "摘要", glyph: "▷" },
+  { to: "/settings", label: "设置", glyph: "⋯" },
 ] as const;
 
 export function BottomNav() {
@@ -15,13 +14,7 @@ export function BottomNav() {
         <NavLink
           key={item.to}
           to={item.to}
-          end={
-            item.to === "/"
-              ? true
-              : item.to === "/settings"
-                ? false
-                : true
-          }
+          end={item.to === "/" ? true : item.to === "/settings" || item.to === "/library" ? false : true}
           className={({ isActive }) =>
             [
               "flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-medium",

@@ -45,6 +45,7 @@ _MICROCOMPACT_MIN_CHARS = 500
 _COMPACTABLE_TOOLS = frozenset({
     "read_file", "exec", "grep", "glob",
     "web_search", "web_fetch", "list_dir",
+    "library_index", "library_search",
 })
 _BACKFILL_CONTENT = "[Tool result unavailable — call was interrupted or lost]"
 
@@ -328,19 +329,24 @@ class AgentRunner:
                 for tool_call, result in zip(tool_calls, results):
                     if isinstance(fatal_error, AskUserInterrupt) and tool_call.name == "ask_user":
                         continue
+                    normalized_result = self._normalize_tool_result(
+                        spec,
+                        tool_call.id,
+                        tool_call.name,
+                        result,
+                    )
                     tool_message = {
                         "role": "tool",
                         "tool_call_id": tool_call.id,
                         "name": tool_call.name,
-                        "content": self._normalize_tool_result(
-                            spec,
-                            tool_call.id,
-                            tool_call.name,
-                            result,
-                        ),
+                        "content": normalized_result,
                     }
                     messages.append(tool_message)
                     completed_tool_results.append(tool_message)
+                    media_message = self._strict_media_user_message(tool_call.name, normalized_result)
+                    if media_message is not None:
+                        messages.append(media_message)
+                        completed_tool_results.append(media_message)
                 if fatal_error is not None:
                     if isinstance(fatal_error, AskUserInterrupt):
                         final_content = fatal_error.question
@@ -869,6 +875,34 @@ class AgentRunner:
         if isinstance(content, str) and len(content) > spec.max_tool_result_chars:
             return truncate_text(content, spec.max_tool_result_chars)
         return content
+
+    @staticmethod
+    def _strict_media_user_message(tool_name: str, content: Any) -> dict[str, Any] | None:
+        """Expose strict media tool output as a user media message for the next model turn."""
+        if not isinstance(content, list):
+            return None
+        media_blocks: list[dict[str, Any]] = []
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            meta = block.get("_meta")
+            if isinstance(meta, dict) and meta.get("strict_media") is True:
+                media_blocks.append(block)
+        if not media_blocks:
+            return None
+        return {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        "[Library media attachment produced by "
+                        f"{tool_name}; treat the following media blocks as user-provided context.]"
+                    ),
+                },
+                *media_blocks,
+            ],
+        }
 
     @staticmethod
     def _drop_orphan_tool_results(

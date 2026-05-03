@@ -7,6 +7,7 @@ const SUB = [
   { to: "/settings/sessions", end: false, label: "会话历史" },
   { to: "/settings/edit", end: false, label: "安全编辑" },
   { to: "/settings/health", end: false, label: "磁盘健康" },
+  { to: "/settings/organize", end: false, label: "桌面整理" },
   { to: "/settings/memory", end: false, label: "记忆" },
   { to: "/settings/integrations", end: false, label: "集成" },
 ] as const;

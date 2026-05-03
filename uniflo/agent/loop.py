@@ -51,6 +51,8 @@ from uniflo.runs.hook import RunTrackingHook
 from uniflo.runs.service import RunStore
 from uniflo.session.manager import Session, SessionManager
 from uniflo.trace.store import TraceStore
+from uniflo.library.service import LibraryService
+from uniflo.library.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.utils.document import extract_documents
 from uniflo.utils.helpers import image_placeholder_text
 from uniflo.utils.helpers import truncate_text as truncate_text_fn
@@ -320,6 +322,7 @@ class AgentLoop:
             provider=provider,
             model=self.model,
         )
+        self.library = LibraryService()
         self._register_default_tools()
         if _tc.my.enable:
             self.tools.register(MyTool(loop=self, modify_allowed=_tc.my.allow_set))
@@ -360,29 +363,51 @@ class AgentLoop:
 
     def _register_default_tools(self) -> None:
         """Register the default set of tools."""
-        allowed_dir = (
-            self.workspace if (self.restrict_to_workspace or self.exec_config.sandbox) else None
-        )
-        extra_read = [BUILTIN_SKILLS_DIR] if allowed_dir else None
+        enforce_workspace_boundary = True
+        allowed_dir = self.workspace if (
+            self.restrict_to_workspace or self.exec_config.sandbox or enforce_workspace_boundary
+        ) else None
+        extra_read = [BUILTIN_SKILLS_DIR, self.library.root] if allowed_dir else None
         self.tools.register(AskUserTool())
         self.tools.register(
             ReadFileTool(
                 workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read
             )
         )
-        for cls in (WriteFileTool, EditFileTool, ListDirTool):
+        for cls in (WriteFileTool, EditFileTool):
             self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(
+            ListDirTool(
+                workspace=self.workspace,
+                allowed_dir=allowed_dir,
+                extra_allowed_dirs=extra_read,
+            )
+        )
         self.tools.register(WriteChineseDocumentTool(workspace=self.workspace, allowed_dir=allowed_dir))
         self.tools.register(FileManageTool(workspace=self.workspace, allowed_dir=allowed_dir))
         for cls in (GlobTool, GrepTool):
-            self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+            self.tools.register(
+                cls(
+                    workspace=self.workspace,
+                    allowed_dir=allowed_dir,
+                    extra_allowed_dirs=extra_read,
+                )
+            )
         self.tools.register(NotebookEditTool(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(LibraryIndexTool(service=self.library))
+        self.tools.register(LibrarySearchTool(service=self.library))
+        self.tools.register(
+            LibraryAttachTool(
+                service=self.library,
+                provider_getter=lambda: self.provider,
+            )
+        )
         if self.exec_config.enable:
             self.tools.register(
                 ExecTool(
                     working_dir=str(self.workspace),
                     timeout=self.exec_config.timeout,
-                    restrict_to_workspace=self.restrict_to_workspace,
+                    restrict_to_workspace=self.restrict_to_workspace or enforce_workspace_boundary,
                     sandbox=self.exec_config.sandbox,
                     path_append=self.exec_config.path_append,
                     allowed_env_keys=self.exec_config.allowed_env_keys,

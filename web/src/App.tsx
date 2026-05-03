@@ -10,8 +10,8 @@ import { fetchRuntimeStatus } from "@/lib/api";
 import { resolveDbmsUiAuthScope } from "@/lib/dbmsUiScope";
 import type { DbmsUiAuthScope } from "@/types/dbms";
 import { AIHome } from "@/pages/AIHome";
-import { Storage } from "@/pages/Storage";
-import { SmartSearch } from "@/pages/SmartSearch";
+import { Library } from "@/pages/Library";
+import { Organize } from "@/pages/Organize";
 import { Summarize } from "@/pages/Summarize";
 import { SafeEdit } from "@/pages/SafeEdit";
 import { DriveHealth } from "@/pages/DriveHealth";
@@ -48,6 +48,7 @@ function Shell() {
   const toast = useToast();
   const push = (m: string, t?: "ok" | "err" | "info") => toast.push(m, t);
   const [uiScope, setUiScope] = useState<DbmsUiAuthScope>("off");
+  const [dbmsEnabled, setDbmsEnabled] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -56,6 +57,7 @@ function Shell() {
       if (!alive) return;
       const merged = resolveDbmsUiAuthScope(import.meta.env.VITE_DBMS_AUTH_SCOPE, st?.dbms?.ui_auth_scope);
       setUiScope(merged);
+      setDbmsEnabled(Boolean(st?.dbms?.enabled));
     })();
     return () => {
       alive = false;
@@ -64,6 +66,21 @@ function Shell() {
 
   const layout = <Layout onNotify={push} />;
   const layoutEl = uiScope === "full" ? <ProtectedRoute>{layout}</ProtectedRoute> : layout;
+  const libraryEl = dbmsEnabled ? (
+    <ProtectedRoute>
+      <Library toast={push} />
+    </ProtectedRoute>
+  ) : (
+    <Library toast={push} />
+  );
+  const organizeEl =
+    uiScope === "settings" || dbmsEnabled ? (
+      <ProtectedRoute>
+        <Organize />
+      </ProtectedRoute>
+    ) : (
+      <Organize />
+    );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -74,10 +91,11 @@ function Shell() {
           <Route path="/register" element={<Register />} />
           <Route element={layoutEl}>
             <Route path="/" element={<AIHome toast={push} />} />
-            <Route path="/storage" element={<Storage toast={push} />} />
-            <Route path="/drive" element={<Navigate to="/storage" replace />} />
-            <Route path="/organize" element={<Navigate to="/storage" replace />} />
-            <Route path="/search" element={<SmartSearch />} />
+            <Route path="/library/*" element={libraryEl} />
+            <Route path="/storage" element={<Navigate to="/library/sources" replace />} />
+            <Route path="/drive" element={<Navigate to="/library/sources" replace />} />
+            <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />
+            <Route path="/search" element={<Navigate to="/library/source-search" replace />} />
             <Route path="/summarize" element={<Summarize toast={push} />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>
               <Route index element={<SettingsIndex />} />
@@ -95,6 +113,7 @@ function Shell() {
               />
               <Route path="edit" element={<SafeEdit />} />
               <Route path="health" element={<DriveHealth />} />
+              <Route path="organize" element={organizeEl} />
               <Route path="memory" element={<Memory />} />
               <Route path="integrations" element={<Integrations />} />
               <Route

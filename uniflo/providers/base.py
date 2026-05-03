@@ -546,6 +546,8 @@ class LLMProvider(ABC):
                 new_content = []
                 for b in content:
                     if isinstance(b, dict) and b.get("type") == "image_url":
+                        if (b.get("_meta") or {}).get("strict_media"):
+                            return None
                         path = (b.get("_meta") or {}).get("path", "")
                         placeholder = image_placeholder_text(path, empty="[image omitted]")
                         new_content.append({"type": "text", "text": placeholder})
@@ -571,6 +573,8 @@ class LLMProvider(ABC):
             if isinstance(content, list):
                 for i, b in enumerate(content):
                     if isinstance(b, dict) and b.get("type") == "image_url":
+                        if (b.get("_meta") or {}).get("strict_media"):
+                            return False
                         path = (b.get("_meta") or {}).get("path", "")
                         placeholder = image_placeholder_text(path, empty="[image omitted]")
                         content[i] = {"type": "text", "text": placeholder}

@@ -560,6 +560,417 @@ export async function fetchWorkspaceStats(
   }
 }
 
+export type LibraryStatus = "active" | "archived" | "deleted";
+
+export type LibraryRecord = {
+  file_id: string;
+  filename: string;
+  display_name: string;
+  path: string;
+  mime: string;
+  size: number;
+  sha256: string;
+  created_at: string;
+  updated_at: string;
+  tags: string[];
+  category?: string | null;
+  source?: string | null;
+  notes?: string | null;
+  status: LibraryStatus;
+  archived_at?: string | null;
+  deleted_at?: string | null;
+  purge_after?: string | null;
+  extracted_text_path?: string | null;
+  preview: string;
+  snippet?: string;
+  absolute_path?: string | null;
+  absolute_extracted_text_path?: string | null;
+};
+
+export type LibraryListResponse = {
+  data: LibraryRecord[];
+  total: number;
+  limit?: number;
+  offset?: number;
+};
+
+export type LibrarySnapshotRecord = {
+  snapshot_id: string;
+  created_at: string;
+  library_root: string;
+  snapshot_path: string;
+  record_count: number;
+  active_count: number;
+  archived_count: number;
+  deleted_count: number;
+  restored_at?: string | null;
+};
+
+export async function fetchLibraryFiles(opts?: {
+  includeArchived?: boolean;
+  includeDeleted?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<LibraryListResponse> {
+  const q = new URLSearchParams();
+  if (opts?.includeArchived) q.set("include_archived", "true");
+  if (opts?.includeDeleted) q.set("include_deleted", "true");
+  if (opts?.limit != null) q.set("limit", String(opts.limit));
+  if (opts?.offset != null) q.set("offset", String(opts.offset));
+  const suffix = q.toString() ? `?${q.toString()}` : "";
+  const r = await fetch(`${API_PREFIX}/api/library${suffix}`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibraryListResponse;
+}
+
+export async function searchLibraryFiles(payload: {
+  query?: string;
+  tags?: string[] | string;
+  category?: string;
+  includeArchived?: boolean;
+  includeDeleted?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<LibraryListResponse> {
+  const r = await fetch(`${API_PREFIX}/api/library/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibraryListResponse;
+}
+
+export async function uploadLibraryFiles(
+  files: File[],
+  meta?: {
+    tags?: string[] | string;
+    category?: string;
+    source?: string;
+    notes?: string;
+    displayName?: string;
+  },
+): Promise<LibraryRecord[]> {
+  const fd = new FormData();
+  for (const file of files) fd.append("files", file);
+  if (meta?.tags !== undefined) {
+    fd.append(
+      "tags",
+      Array.isArray(meta.tags) ? JSON.stringify(meta.tags) : String(meta.tags),
+    );
+  }
+  if (meta?.category) fd.append("category", meta.category);
+  if (meta?.source) fd.append("source", meta.source);
+  if (meta?.notes) fd.append("notes", meta.notes);
+  if (meta?.displayName) fd.append("display_name", meta.displayName);
+  const r = await fetch(`${API_PREFIX}/api/library`, {
+    method: "POST",
+    headers: { ...sessionDbmsAuthHeaders() },
+    body: fd,
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  const j = (await r.json()) as { data?: LibraryRecord[] };
+  return j.data ?? [];
+}
+
+export async function importLibrarySourceFile(payload: {
+  root: string;
+  path: string;
+  display_name?: string;
+  tags?: string[] | string;
+  category?: string;
+  notes?: string;
+  source?: string;
+}): Promise<LibraryRecord> {
+  const r = await fetch(`${API_PREFIX}/api/library/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibraryRecord;
+}
+
+export async function fetchLibraryFileContent(fileId: string): Promise<string> {
+  const r = await fetch(`${API_PREFIX}/api/library/${encodeURIComponent(fileId)}/content`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  const j = (await r.json()) as { content?: string };
+  return typeof j.content === "string" ? j.content : "";
+}
+
+export async function downloadLibraryFile(fileId: string): Promise<Blob> {
+  const r = await fetch(`${API_PREFIX}/api/library/${encodeURIComponent(fileId)}/download`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return await r.blob();
+}
+
+async function postLibraryMutation(path: string, method: "POST" | "DELETE"): Promise<LibraryRecord> {
+  const r = await fetch(`${API_PREFIX}${path}`, {
+    method,
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibraryRecord;
+}
+
+export async function archiveLibraryFile(fileId: string): Promise<LibraryRecord> {
+  return postLibraryMutation(`/api/library/${encodeURIComponent(fileId)}/archive`, "POST");
+}
+
+export async function unarchiveLibraryFile(fileId: string): Promise<LibraryRecord> {
+  return postLibraryMutation(`/api/library/${encodeURIComponent(fileId)}/unarchive`, "POST");
+}
+
+export async function deleteLibraryFile(fileId: string): Promise<LibraryRecord> {
+  return postLibraryMutation(`/api/library/${encodeURIComponent(fileId)}`, "DELETE");
+}
+
+export async function updateLibraryFileMetadata(
+  fileId: string,
+  payload: {
+    tags?: string[] | string;
+    category?: string;
+    source?: string;
+    notes?: string;
+    display_name?: string;
+  },
+): Promise<LibraryRecord> {
+  const r = await fetch(`${API_PREFIX}/api/library/${encodeURIComponent(fileId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibraryRecord;
+}
+
+export async function createLibrarySnapshot(): Promise<LibrarySnapshotRecord> {
+  const r = await fetch(`${API_PREFIX}/api/library/snapshots`, {
+    method: "POST",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibrarySnapshotRecord;
+}
+
+export async function fetchLibrarySnapshots(): Promise<{ data: LibrarySnapshotRecord[]; total: number }> {
+  const r = await fetch(`${API_PREFIX}/api/library/snapshots`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as { data: LibrarySnapshotRecord[]; total: number };
+}
+
+export async function restoreLibrarySnapshot(snapshotId: string): Promise<LibrarySnapshotRecord> {
+  const r = await fetch(`${API_PREFIX}/api/library/snapshots/${encodeURIComponent(snapshotId)}/restore`, {
+    method: "POST",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibrarySnapshotRecord;
+}
+
+export async function deleteLibrarySnapshot(snapshotId: string): Promise<LibrarySnapshotRecord> {
+  const r = await fetch(`${API_PREFIX}/api/library/snapshots/${encodeURIComponent(snapshotId)}`, {
+    method: "DELETE",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as LibrarySnapshotRecord;
+}
+
+export type DesktopOrganizeRuleSet = {
+  byTopic?: boolean;
+  byTime?: boolean;
+  autoTag?: boolean;
+};
+
+export type DesktopOrganizeOperation = {
+  op: "mkdir" | "move" | "rename";
+  path?: string | null;
+  source?: string | null;
+  destination?: string | null;
+  reason?: string | null;
+};
+
+export type DesktopOrganizePlan = {
+  plan_id: string;
+  created_at: string;
+  desktop_root: string;
+  summary: string;
+  rules: DesktopOrganizeRuleSet;
+  operations: DesktopOrganizeOperation[];
+  entry_names: string[];
+  status: "draft" | "applied";
+  snapshot_id?: string | null;
+};
+
+export type DesktopSnapshotRecord = {
+  snapshot_id: string;
+  plan_id: string;
+  created_at: string;
+  desktop_root: string;
+  summary: string;
+  operations: DesktopOrganizeOperation[];
+  restored_at?: string | null;
+  entry_count: number;
+  operation_count: number;
+  entries?: Array<{
+    path: string;
+    type: "file" | "dir";
+    size?: number | null;
+    mtime: number;
+  }>;
+};
+
+export type DesktopOrganizeStatus = {
+  available: boolean;
+  desktop_root: string | null;
+  reason?: string | null;
+  top_level_count: number;
+  top_level_truncated?: boolean;
+  last_snapshot?: DesktopSnapshotRecord | null;
+};
+
+export async function fetchDesktopOrganizeStatus(): Promise<DesktopOrganizeStatus> {
+  const r = await fetch(`${API_PREFIX}/api/desktop-organize/status`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as DesktopOrganizeStatus;
+}
+
+export async function createDesktopOrganizePlan(
+  rules: DesktopOrganizeRuleSet,
+): Promise<DesktopOrganizePlan> {
+  const r = await fetch(`${API_PREFIX}/api/desktop-organize/plan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+    body: JSON.stringify({ rules }),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as DesktopOrganizePlan;
+}
+
+export async function applyDesktopOrganizePlan(planId: string): Promise<{
+  plan: DesktopOrganizePlan;
+  snapshot: DesktopSnapshotRecord | null;
+  already_applied: boolean;
+}> {
+  const r = await fetch(`${API_PREFIX}/api/desktop-organize/apply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+    body: JSON.stringify({ plan_id: planId }),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as {
+    plan: DesktopOrganizePlan;
+    snapshot: DesktopSnapshotRecord | null;
+    already_applied: boolean;
+  };
+}
+
+export async function fetchDesktopOrganizeSnapshots(): Promise<{
+  data: DesktopSnapshotRecord[];
+  total: number;
+}> {
+  const r = await fetch(`${API_PREFIX}/api/desktop-organize/snapshots`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as { data: DesktopSnapshotRecord[]; total: number };
+}
+
+export async function restoreDesktopOrganizeSnapshot(snapshotId: string): Promise<{
+  snapshot: DesktopSnapshotRecord;
+  plan: DesktopOrganizePlan;
+}> {
+  const r = await fetch(
+    `${API_PREFIX}/api/desktop-organize/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+    {
+      method: "POST",
+      headers: { ...sessionDbmsAuthHeaders() },
+    },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as { snapshot: DesktopSnapshotRecord; plan: DesktopOrganizePlan };
+}
+
+export async function deleteDesktopOrganizeSnapshot(snapshotId: string): Promise<{
+  snapshot: DesktopSnapshotRecord;
+  plan: DesktopOrganizePlan | null;
+}> {
+  const r = await fetch(
+    `${API_PREFIX}/api/desktop-organize/snapshots/${encodeURIComponent(snapshotId)}`,
+    {
+      method: "DELETE",
+      headers: { ...sessionDbmsAuthHeaders() },
+    },
+  );
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as { snapshot: DesktopSnapshotRecord; plan: DesktopOrganizePlan | null };
+}
+
 // --- DBMS (optional PostgreSQL admin) ---
 
 function _dbmsJsonError(json: unknown, fallback: string): string {
