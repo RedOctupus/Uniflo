@@ -490,6 +490,20 @@ class AgentLoop:
         return None
 
     @staticmethod
+    def _runtime_context_lines_from_metadata(metadata: dict[str, Any] | None) -> list[str] | None:
+        """Parse request-scoped runtime context lines from API/UI metadata."""
+        if not metadata:
+            return None
+        raw = metadata.get("_uniflo_runtime_context_lines")
+        if isinstance(raw, str):
+            line = raw.strip()
+            return [line] if line else None
+        if isinstance(raw, (list, tuple, set, frozenset)):
+            lines = [str(x).strip() for x in raw if str(x).strip()]
+            return lines or None
+        return None
+
+    @staticmethod
     def _strip_think(text: str | None) -> str | None:
         """Remove <think>…</think> blocks that some models embed in content."""
         if not text:
@@ -566,6 +580,7 @@ class AgentLoop:
         session_key: str | None = None,
         pending_queue: asyncio.Queue | None = None,
         disabled_tool_names: frozenset[str] | None = None,
+        tools: ToolRegistry | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -683,7 +698,7 @@ class AgentLoop:
         try:
             result = await self.runner.run(AgentRunSpec(
                 initial_messages=initial_messages,
-                tools=self.tools,
+                tools=tools or self.tools,
                 model=self.model,
                 max_iterations=self.max_iterations,
                 max_tool_result_chars=self.max_tool_result_chars,
@@ -934,6 +949,7 @@ class AgentLoop:
         on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         pending_queue: asyncio.Queue | None = None,
+        tools: ToolRegistry | None = None,
     ) -> OutboundMessage | None:
         """Process a single inbound message and return the response."""
         self._refresh_provider_snapshot()
@@ -981,6 +997,7 @@ class AgentLoop:
                 chat_id=chat_id,
                 session_summary=pending,
                 current_role=current_role,
+                runtime_context_lines=self._runtime_context_lines_from_metadata(msg.metadata),
             )
             final_content, _, all_msgs, stop_reason, _ = await self._run_agent_loop(
                 messages,
@@ -992,6 +1009,7 @@ class AgentLoop:
                 session_key=key,
                 pending_queue=pending_queue,
                 disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
+                tools=tools,
             )
             self._save_turn(session, all_msgs, 1 + len(history))
             self._clear_runtime_checkpoint(session)
@@ -1068,6 +1086,7 @@ class AgentLoop:
                 media=msg.media if msg.media else None,
                 channel=msg.channel,
                 chat_id=msg.chat_id,
+                runtime_context_lines=self._runtime_context_lines_from_metadata(msg.metadata),
             )
 
         async def _bus_progress(
@@ -1133,6 +1152,7 @@ class AgentLoop:
                 session_key=key,
                 pending_queue=pending_queue,
                 disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
+                tools=tools,
             )
         except asyncio.CancelledError:
             if self._restore_runtime_checkpoint(session):
@@ -1410,6 +1430,8 @@ class AgentLoop:
         on_reasoning_stream: Callable[[str], Awaitable[None]] | None = None,
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         disabled_tool_names: frozenset[str] | list[str] | None = None,
+        tools: ToolRegistry | None = None,
+        runtime_context_lines: list[str] | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
@@ -1420,6 +1442,8 @@ class AgentLoop:
                 if isinstance(disabled_tool_names, frozenset)
                 else list(disabled_tool_names)
             )
+        if runtime_context_lines:
+            meta["_uniflo_runtime_context_lines"] = runtime_context_lines
         msg = InboundMessage(
             channel=channel, sender_id="user", chat_id=chat_id,
             content=content, media=media or [],
@@ -1432,4 +1456,5 @@ class AgentLoop:
             on_stream=on_stream,
             on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
+            tools=tools,
         )

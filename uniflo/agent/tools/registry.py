@@ -21,6 +21,12 @@ class ToolRegistry:
         self._tools[tool.name] = tool
         self._cached_definitions = None
 
+    def clone(self) -> "ToolRegistry":
+        """Create a shallow copy of the registry for request-scoped overrides."""
+        registry = ToolRegistry()
+        registry._tools = dict(self._tools)
+        return registry
+
     def unregister(self, name: str) -> None:
         """Unregister a tool by name."""
         self._tools.pop(name, None)

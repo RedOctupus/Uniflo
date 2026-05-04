@@ -5,6 +5,7 @@ import { StorageRing } from "./StorageRing";
 
 const NAV = [
   { to: "/", label: "AI", title: "AI 对话", glyph: "◉" },
+  { to: "/storage", label: "存储", title: "存储浏览", glyph: "▤" },
   { to: "/library", label: "资料库", title: "Library", glyph: "▣" },
   { to: "/summarize", label: "摘要", title: "音视频摘要", glyph: "▷" },
   { to: "/settings", label: "设置", title: "设置", glyph: "⋯" },

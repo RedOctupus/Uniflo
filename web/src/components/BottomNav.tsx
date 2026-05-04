@@ -2,6 +2,7 @@ import { NavLink } from "react-router-dom";
 
 const MOBILE = [
   { to: "/", label: "AI", glyph: "◉" },
+  { to: "/storage", label: "存储", glyph: "▤" },
   { to: "/library", label: "资料库", glyph: "▣" },
   { to: "/summarize", label: "摘要", glyph: "▷" },
   { to: "/settings", label: "设置", glyph: "⋯" },

@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from aiohttp import web, ClientSession
 
+import uniflo.api.server as server_mod
 from uniflo.api.server import create_app
+from uniflo.agent.loop import AgentLoop
+from uniflo.agent.tools.registry import ToolRegistry
+from uniflo.bus.queue import MessageBus
 from uniflo.bus.events import OutboundMessage
+from uniflo.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 from uniflo.session.manager import SessionManager
 
 
@@ -129,6 +135,54 @@ class _NoisyAfterDisconnectFakeAgentLoop:
         return OutboundMessage(channel="api", chat_id="direct", content="done", metadata={})
 
 
+class _CaptureAgentLoop:
+    def __init__(self, root) -> None:
+        self.workspace = root
+        self.sessions = SessionManager(root)
+        self.tools = ToolRegistry()
+        self.last_kwargs = None
+
+    async def process_direct(self, **kwargs):
+        self.last_kwargs = kwargs
+        return OutboundMessage(channel="api", chat_id="direct", content="ok", metadata={})
+
+
+class _ReadFileProvider(LLMProvider):
+    def __init__(self, path: str) -> None:
+        super().__init__()
+        self.path = path
+        self.calls: list[list[dict]] = []
+
+    async def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model: str | None = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
+        tool_choice: str | dict | None = None,
+    ) -> LLMResponse:
+        self.calls.append(messages)
+        if len(self.calls) == 1:
+            return LLMResponse(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(
+                        id="call_read",
+                        name="read_file",
+                        arguments={"path": self.path},
+                    )
+                ],
+                finish_reason="tool_calls",
+            )
+        tool_content = str(messages[-1].get("content", ""))
+        return LLMResponse(content=tool_content, finish_reason="stop")
+
+    def get_default_model(self) -> str:
+        return "fake"
+
+
 def test_chat_completions_stream_includes_progress_thinking_content(tmp_path) -> None:
     asyncio.run(_test_chat_completions_stream_includes_progress_thinking_content(tmp_path))
 
@@ -170,6 +224,112 @@ async def _test_chat_completions_stream_includes_progress_thinking_content(tmp_p
     assert "qa_think_token" in text
     assert "A" in text and "B" in text
     assert "[DONE]" in text
+
+
+def test_chat_completions_applies_storage_root_to_read_tools(tmp_path, monkeypatch) -> None:
+    asyncio.run(_test_chat_completions_applies_storage_root_to_read_tools(tmp_path, monkeypatch))
+
+
+async def _test_chat_completions_applies_storage_root_to_read_tools(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "ws"
+    extra = tmp_path / "documents"
+    root.mkdir()
+    extra.mkdir()
+    (extra / "notes.txt").write_text("storage root note", encoding="utf-8")
+    monkeypatch.setenv(
+        "UNIFLO_WEB_EXTRA_ROOTS",
+        json.dumps([{"id": "docs", "label": "Docs", "path": str(extra)}]),
+    )
+    monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    loop = _CaptureAgentLoop(root)
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        async with ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "list files"}],
+                    "workspace_root_id": "docs",
+                    "session_id": "storage-root",
+                },
+            ) as resp:
+                assert resp.status == 200
+                await resp.read()
+    finally:
+        await runner.cleanup()
+        monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    assert loop.last_kwargs is not None
+    assert "exec" in loop.last_kwargs["disabled_tool_names"]
+    assert str(extra) in loop.last_kwargs["runtime_context_lines"][0]
+    assert "read_file, list_dir, glob, and grep tools are rooted there" in (
+        loop.last_kwargs["runtime_context_lines"][0]
+    )
+    tools = loop.last_kwargs["tools"]
+    listed = await tools.execute("list_dir", {"path": "."})
+    assert "notes.txt" in listed
+    blocked = await tools.execute("list_dir", {"path": str(root)})
+    assert "outside allowed directory" in blocked
+
+
+def test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monkeypatch) -> None:
+    asyncio.run(_test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monkeypatch))
+
+
+async def _test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monkeypatch) -> None:
+    workspace = tmp_path / "ws"
+    extra = tmp_path / "documents"
+    workspace.mkdir()
+    extra.mkdir()
+    target = extra / "__missing__.txt"
+    monkeypatch.setenv(
+        "UNIFLO_WEB_EXTRA_ROOTS",
+        json.dumps([{"id": "docs", "label": "Docs", "path": str(extra)}]),
+    )
+    monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    provider = _ReadFileProvider(str(target))
+    loop = AgentLoop(
+        bus=MessageBus(),
+        provider=provider,
+        workspace=workspace,
+        max_iterations=3,
+    )
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        async with ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "read missing file"}],
+                    "workspace_root_id": "docs",
+                    "session_id": "storage-root-runner",
+                },
+            ) as resp:
+                body = await resp.text()
+                assert resp.status == 200
+    finally:
+        await runner.cleanup()
+        monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    assert "File not found" in body
+    assert "outside allowed directory" not in body
+    assert str(extra) in str(provider.calls[0])
 
 
 def test_stream_progress_only_turn_still_emits_final_content(tmp_path) -> None:

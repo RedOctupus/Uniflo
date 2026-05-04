@@ -25,6 +25,16 @@ const SUGGESTIONS = [
 
 /** 首包未到前占位，避免在「处理进度」空白时长期只显示「等待服务器响应」 */
 const STREAM_CONNECT_PLACEHOLDER = "正在连接服务器…";
+const STORAGE_ROOT_ID_KEY = "uniflo.storageRootId";
+
+function selectedStorageRootId(): string {
+  try {
+    const value = window.localStorage.getItem(STORAGE_ROOT_ID_KEY);
+    return value && value.trim() ? value.trim() : "workspace";
+  } catch {
+    return "workspace";
+  }
+}
 
 function formatSendError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
@@ -276,6 +286,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
         const searchOpts = {
           enableWebSearch: aiWebSearch,
           enableWorkspaceSearch: aiWorkspaceSearch,
+          workspaceRootId: selectedStorageRootId(),
         };
         if (files.length > 0) {
           const { content: reply, html } = await chatMultipart(userLine, files, sessionId, searchOpts);

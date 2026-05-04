@@ -66,6 +66,7 @@ export type ChatAssistantPayload = { content: string; html?: string };
 export type ChatSearchOptions = {
   enableWebSearch?: boolean;
   enableWorkspaceSearch?: boolean;
+  workspaceRootId?: string;
 };
 
 export type HealthInfo = {
@@ -210,6 +211,7 @@ export async function chatCompletionNonStream(
   if (opts?.fancyHtml) body.uniflo_render = "fancy_html";
   if (opts?.enableWebSearch !== undefined) body.enable_web_search = opts.enableWebSearch;
   if (opts?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = opts.enableWorkspaceSearch;
+  if (opts?.workspaceRootId) body.workspace_root_id = opts.workspaceRootId;
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
@@ -381,6 +383,7 @@ export async function* chatCompletionStream(
   const includeRaw = search?.includeRawPayload !== false;
   if (search?.enableWebSearch !== undefined) body.enable_web_search = search.enableWebSearch;
   if (search?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = search.enableWorkspaceSearch;
+  if (search?.workspaceRootId) body.workspace_root_id = search.workspaceRootId;
   // 清单要求「EventSource」仅适用于 GET 长连接。OpenAI 兼容 chat 为 POST，浏览器标准做法是
   // fetch + ReadableStream.getReader() 分段读；与 EventSource 一样不会把整段 body 攒完再解析，
   // 前提是服务端逐块写入且代理不缓冲（见 vite 代理与后端 SSE 头）。
@@ -469,6 +472,7 @@ export async function chatMultipart(
   if (search?.enableWorkspaceSearch !== undefined) {
     fd.append("enable_workspace_search", search.enableWorkspaceSearch ? "true" : "false");
   }
+  if (search?.workspaceRootId) fd.append("workspace_root_id", search.workspaceRootId);
   for (const f of files) fd.append("files", f);
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",

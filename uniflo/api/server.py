@@ -25,6 +25,9 @@ from uniflo.config.schema import Config
 from uniflo.desktop_organize.service import DesktopOrganizeService, RestoreConflictError
 from uniflo.library.api import register_library_routes
 from uniflo.library.service import LibraryService
+from uniflo.agent.tools.filesystem import ListDirTool, ReadFileTool
+from uniflo.agent.tools.registry import ToolRegistry
+from uniflo.agent.tools.search import GlobTool, GrepTool
 from uniflo.runs.second_level_skills import SecondLevelSkillService
 from uniflo.runs.service import RunService, RunStore
 from uniflo.trace.store import TraceStore
@@ -88,6 +91,13 @@ def _disabled_tools_for_search_flags(enable_web: Any, enable_ws: Any) -> frozens
     if not _truthy_request_flag(enable_ws, True):
         names.extend(["grep", "glob", "list_dir"])
     return frozenset(names)
+
+
+def _workspace_root_id_from_value(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    rid = value.strip()
+    return rid or None
 
 
 def _api_session_key(session_id: str | None) -> str:
@@ -281,8 +291,10 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
     return text, media_paths
 
 
-async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | None, str | None, Any, Any]:
-    """Parse multipart/form-data. Returns (text, media_paths, session_id, model, enable_web, enable_ws)."""
+async def _parse_multipart(
+    request: web.Request,
+) -> tuple[str, list[str], str | None, str | None, Any, Any, str | None]:
+    """Parse multipart/form-data."""
     media_dir = get_media_dir("api")
     reader = await request.multipart()
     text = ""
@@ -290,6 +302,7 @@ async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | 
     model = None
     enable_web: Any = None
     enable_ws: Any = None
+    workspace_root_id: str | None = None
     media_paths: list[str] = []
 
     while True:
@@ -306,6 +319,8 @@ async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | 
             enable_web = (await part.read()).decode("utf-8").strip()
         elif part.name == "enable_workspace_search":
             enable_ws = (await part.read()).decode("utf-8").strip()
+        elif part.name == "workspace_root_id":
+            workspace_root_id = _workspace_root_id_from_value((await part.read()).decode("utf-8"))
         elif part.name == "files":
             raw = await part.read()
             if len(raw) > MAX_FILE_SIZE:
@@ -321,7 +336,7 @@ async def _parse_multipart(request: web.Request) -> tuple[str, list[str], str | 
     if not text:
         text = "请分析上传的文件"
 
-    return text, media_paths, session_id, model, enable_web, enable_ws
+    return text, media_paths, session_id, model, enable_web, enable_ws, workspace_root_id
 
 
 def _dbms_chat_store_writes_pg(rt: Config | None) -> bool:
@@ -393,9 +408,18 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     uniflo_render: str | None = None
     enable_web: Any = None
     enable_ws: Any = None
+    workspace_root_id: str | None = None
     try:
         if content_type.startswith("multipart/"):
-            text, media_paths, session_id, requested_model, enable_web, enable_ws = await _parse_multipart(
+            (
+                text,
+                media_paths,
+                session_id,
+                requested_model,
+                enable_web,
+                enable_ws,
+                workspace_root_id,
+            ) = await _parse_multipart(
                 request,
             )
         else:
@@ -411,6 +435,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             session_id = body.get("session_id")
             enable_web = body.get("enable_web_search")
             enable_ws = body.get("enable_workspace_search")
+            workspace_root_id = _workspace_root_id_from_value(body.get("workspace_root_id"))
     except ValueError as e:
         return _error_json(400, str(e))
     except _FileSizeExceeded as e:
@@ -426,11 +451,40 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     session_locks: dict[str, asyncio.Lock] = request.app["session_locks"]
     session_lock = session_locks.setdefault(session_key, asyncio.Lock())
 
+    tools_override: ToolRegistry | None = None
+    effective_workspace_root: Path | None = None
+    if workspace_root_id and workspace_root_id.strip().lower() != "workspace":
+        try:
+            tools_override, effective_workspace_root = _chat_tools_for_workspace_root(
+                agent_loop.tools,
+                request,
+                workspace_root_id,
+            )
+        except ValueError as e:
+            return _error_json(400, str(e))
+
     disabled_tools = _disabled_tools_for_search_flags(enable_web, enable_ws)
+    if tools_override is not None:
+        disabled_tools = disabled_tools | frozenset({"exec"})
+    runtime_context_lines: list[str] | None = None
+    if effective_workspace_root is not None:
+        runtime_context_lines = [
+            (
+                "Storage browser location selected for this chat: "
+                f"{effective_workspace_root}. "
+                "The read_file, list_dir, glob, and grep tools are rooted there for this request. "
+                "Use those tools for local file access; exec remains restricted to the default workspace."
+            )
+        ]
 
     logger.info(
-        "API request session_key={} media={} text={} stream={} disabled_tools={}",
-        session_key, len(media_paths), text[:80], stream, sorted(disabled_tools),
+        "API request session_key={} media={} text={} stream={} workspace_root={} disabled_tools={}",
+        session_key,
+        len(media_paths),
+        text[:80],
+        stream,
+        str(effective_workspace_root) if effective_workspace_root else "workspace",
+        sorted(disabled_tools),
     )
     if stream_debug and stream:
         logger.info(
@@ -641,6 +695,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         on_progress=_sse_on_progress,
                         on_reasoning_stream=_on_reasoning_token,
                         disabled_tool_names=disabled_tools,
+                        tools=tools_override,
+                        runtime_context_lines=runtime_context_lines,
                     ),
                     timeout=stream_total_s,
                 )
@@ -796,6 +852,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         channel="api",
                         chat_id=API_CHAT_ID,
                         disabled_tool_names=disabled_tools,
+                        tools=tools_override,
+                        runtime_context_lines=runtime_context_lines,
                     ),
                     timeout=timeout_s,
                 )
@@ -811,6 +869,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             channel="api",
                             chat_id=API_CHAT_ID,
                             disabled_tool_names=disabled_tools,
+                            tools=tools_override,
+                            runtime_context_lines=runtime_context_lines,
                         ),
                         timeout=timeout_s,
                     )
@@ -1117,6 +1177,24 @@ def _resolve_browser_root(request: web.Request, root_id: str | None) -> Path:
     if rid in extras:
         return extras[rid]
     raise ValueError(f"Unknown root id: {root_id!r}")
+
+
+def _chat_tools_for_workspace_root(
+    base_tools: ToolRegistry,
+    request: web.Request,
+    root_id: str | None,
+) -> tuple[ToolRegistry | None, Path | None]:
+    """Return per-request read/search tools rooted at the Storage selection."""
+    if not root_id or root_id.strip().lower() == "workspace":
+        return None, None
+
+    root = _resolve_browser_root(request, root_id)
+    tools = base_tools.clone()
+    tools.register(ReadFileTool(workspace=root, allowed_dir=root))
+    tools.register(ListDirTool(workspace=root, allowed_dir=root))
+    tools.register(GlobTool(workspace=root, allowed_dir=root))
+    tools.register(GrepTool(workspace=root, allowed_dir=root))
+    return tools, root
 
 
 async def handle_runtime_status(request: web.Request) -> web.Response:
