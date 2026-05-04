@@ -7,12 +7,19 @@ import {
 } from "@/lib/api";
 import { useChatHistory } from "@/hooks/useChatHistory";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
+import { useAppState } from "@/context/AppState";
 import { useChatSession } from "@/context/ChatSessionContext";
+import {
+  recordVoiceCorrectionPair,
+  runVoiceComposerPipeline,
+} from "@/lib/voiceCorrectionMemory";
 import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
 import {
   githubIssueAssistantLine,
   subscribeGithubIssueWatchEvents,
 } from "@/lib/githubIssueAlerts";
+import { BrandLogoAnimated, BrandLogoStatic } from "@/components/BrandLogo";
+import { UniFloIconClose, UniFloIconTrash } from "@/components/UniFloIcons";
 
 const STREAM_CONNECT_PLACEHOLDER = "正在连接服务器…";
 const SCROLL_STICKY_BOTTOM_PX = 96;
@@ -36,8 +43,8 @@ const MD_STYLES = `
 .ws-md code {
   font-family: ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
   font-size: 0.8em;
-  background: rgba(204,120,92,0.08);
-  color: #b05a38;
+  background: rgba(120,107,62,0.08);
+  color: #5e522f;
   padding: 0.15em 0.35em;
   border-radius: 4px;
 }
@@ -60,8 +67,8 @@ const MD_STYLES = `
 .ws-md blockquote {
   margin: 0.5em 0;
   padding: 0.4em 0.9em;
-  border-left: 3px solid #cc785c;
-  background: rgba(204,120,92,0.04);
+  border-left: 3px solid #786b3e;
+  background: rgba(120,107,62,0.04);
   border-radius: 0 6px 6px 0;
   color: #555;
 }
@@ -70,11 +77,11 @@ const MD_STYLES = `
 .ws-md th,.ws-md td { border:1px solid rgba(0,0,0,0.09); padding:4px 8px; text-align:left; }
 .ws-md th { background:rgba(0,0,0,0.03); font-weight:600; }
 .ws-md hr { border:none; border-top:1px solid rgba(0,0,0,0.08); margin:0.7em 0; }
-.ws-md a { color:#cc785c; text-decoration:none; }
+.ws-md a { color:#786b3e; text-decoration:none; }
 .ws-md a:hover { text-decoration:underline; }
-.dark .ws-md code { background:rgba(204,120,92,0.14); color:#e8a88a; }
+.dark .ws-md code { background:rgba(120,107,62,0.14); color:#d8ca98; }
 .dark .ws-md pre { background:#1a1918; }
-.dark .ws-md blockquote { background:rgba(204,120,92,0.06); color:#bbb; border-left-color:#cc785c; }
+.dark .ws-md blockquote { background:rgba(120,107,62,0.06); color:#bbb; border-left-color:#786b3e; }
 .dark .ws-md th,.dark .ws-md td { border-color:rgba(255,255,255,0.08); }
 .dark .ws-md th { background:rgba(255,255,255,0.04); }
 .dark .ws-md h2 { border-bottom-color:rgba(255,255,255,0.1); }
@@ -89,6 +96,7 @@ type Props = {
 };
 
 export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props) {
+  const { voiceInput, memorySwitches } = useAppState();
   const { sessionId } = useChatSession();
   const [model, setModel] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -103,9 +111,35 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
   /** Latest turn only: `null` = default expand while streaming. */
   const [progressOpenOverride, setProgressOpenOverride] = useState<boolean | null>(null);
 
+  const voicePrefixRef = useRef("");
+  voicePrefixRef.current = input;
+  const voiceAsrBaselineRef = useRef<string | null>(null);
+  const pipelineFinalRef = useRef<string | null>(null);
+
   const { listening, startListening } = useVoiceInput({
     onTranscript: (text) => setInput(text),
+    prefixSourceRef: voicePrefixRef,
+    enabled: voiceInput,
     toast,
+    onRecognitionComplete: ({ combinedText, hadTranscript }) => {
+      if (!hadTranscript || !combinedText.trim()) {
+        voiceAsrBaselineRef.current = null;
+        pipelineFinalRef.current = null;
+        return;
+      }
+      const trimmed = combinedText.trim();
+      voiceAsrBaselineRef.current = trimmed;
+      pipelineFinalRef.current = trimmed;
+      if (!memorySwitches.voiceCorrections || !model) return;
+      void runVoiceComposerPipeline({
+        asrCombined: trimmed,
+        model,
+        memoryEnabled: memorySwitches.voiceCorrections,
+        setInput,
+      }).then(({ pipelineFinal }) => {
+        pipelineFinalRef.current = pipelineFinal;
+      });
+    },
   });
 
   const { messages, reset, patchMessagesForScope } = useChatHistory(chatHistoryScope, [
@@ -170,6 +204,15 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
     async (text: string) => {
       const t = text.trim();
       if (!t || !model) return;
+      const asr = voiceAsrBaselineRef.current?.trim() ?? "";
+      if (asr && memorySwitches.voiceCorrections) {
+        const pf = (pipelineFinalRef.current?.trim() || asr).trim();
+        if (t !== pf) {
+          recordVoiceCorrectionPair(asr, t);
+        }
+      }
+      voiceAsrBaselineRef.current = null;
+      pipelineFinalRef.current = null;
       const scopeId = chatHistoryScope;
       const baseline = messagesRef.current;
       const wid = workspaceId;
@@ -269,7 +312,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
         setBusy(false);
       }
     },
-    [model, workspaceId, chatHistoryScope, patchMessagesForScope, toast],
+    [model, workspaceId, chatHistoryScope, memorySwitches.voiceCorrections, patchMessagesForScope, toast],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -282,15 +325,13 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
     <>
       <style>{MD_STYLES}</style>
       <div
-        className="fixed right-4 bottom-20 z-50 flex w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-surface-border bg-white shadow-2xl dark:border-night-border panel-night"
+        className="fixed right-4 bottom-20 z-50 flex w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-surface-border bg-cream shadow-2xl dark:border-night-border panel-night"
         style={{ height: "min(640px, calc(100vh - 8rem))" }}
       >
         <header className="flex shrink-0 items-center justify-between border-b border-surface-border bg-gradient-to-r from-brand/5 to-transparent px-4 py-2.5 dark:from-brand/10">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand/10">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-brand">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
+            <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-brand/10">
+              <BrandLogoStatic size={26} className="h-[26px] w-[26px]" />
             </div>
             <div>
               <span className="block text-[13px] font-semibold leading-tight text-ink dark:text-onDark">工作区助手</span>
@@ -303,10 +344,10 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
           </div>
           <div className="flex items-center gap-0.5">
             <button type="button" className="rounded-md p-1.5 text-ink-muted transition hover:bg-surface-card hover:text-ink dark:text-onDark/60 dark:hover:bg-night-soft dark:hover:text-onDark" onClick={() => reset()} title="清空对话">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /></svg>
+              <UniFloIconTrash className="h-3.5 w-3.5" />
             </button>
             <button type="button" className="rounded-md p-1.5 text-ink-muted transition hover:bg-surface-card hover:text-ink dark:text-onDark/60 dark:hover:bg-night-soft dark:hover:text-onDark" onClick={onClose} title="关闭">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+              <UniFloIconClose className="h-3.5 w-3.5" />
             </button>
           </div>
         </header>
@@ -317,7 +358,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                 <div className={`max-w-[90%] ${msg.role === "user"
                   ? "rounded-2xl rounded-br-md bg-brand px-3.5 py-2.5"
-                  : "rounded-2xl rounded-bl-md border border-surface-border/70 bg-white px-3.5 py-2.5 shadow-sm dark:border-night-border dark:bg-night-soft"
+                  : "rounded-2xl rounded-bl-md border border-surface-border/70 bg-cream px-3.5 py-2.5 shadow-sm dark:border-night-border dark:bg-night-soft"
                 }`}>
                   {msg.role === "assistant" && msg.html ? (
                     <div className="ws-md" dangerouslySetInnerHTML={{ __html: msg.html }} />
@@ -369,13 +410,13 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
           </div>
         </div>
 
-        <footer className="shrink-0 border-t border-surface-border bg-white p-3 dark:border-night-border panel-night">
+        <footer className="shrink-0 border-t border-surface-border bg-cream p-3 dark:border-night-border panel-night">
           <div className="flex items-end gap-2 rounded-xl border border-surface-border bg-surface-card px-3.5 py-2.5 transition focus-within:border-brand/50 focus-within:bg-cream dark:border-night-border dark:bg-night-soft dark:focus-within:bg-night dark:focus-within:border-brand/40">
             <textarea value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyDown}
               placeholder={busy ? "处理中…" : listening ? "正在聆听…" : "输入指令…"}
               disabled={busy} rows={1}
               className="min-h-[34px] max-h-20 min-w-0 flex-1 resize-none bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted/60 dark:text-onDark dark:placeholder:text-onDark/35"
-              style={{ caretColor: "#cc785c" }}
+              style={{ caretColor: "#786b3e" }}
             />
             <button type="button"
               className={`shrink-0 rounded-xl p-1.5 transition ${
@@ -387,21 +428,11 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               onClick={() => startListening()}
               title={listening ? "正在聆听…" : "语音输入"}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 20" fill="none" className="h-5 w-[22px]">
-                <rect x="0.5" y="0.5" width="27" height="19" rx="6.5" stroke="currentColor" strokeWidth={1.2} />
-                <rect x="7.5" y="5.5" width="4" height="9" rx="2" fill="currentColor" opacity={listening ? 1 : 0.35}>
-                  {listening && <animate attributeName="height" values="9;4;9" dur="0.8s" repeatCount="indefinite" />}
-                  {listening && <animate attributeName="y" values="5.5;8;5.5" dur="0.8s" repeatCount="indefinite" />}
-                </rect>
-                <rect x="12.5" y="3.5" width="4" height="13" rx="2" fill="currentColor" opacity={listening ? 1 : 0.55}>
-                  {listening && <animate attributeName="height" values="13;6;13" dur="0.8s" repeatCount="indefinite" begin="0.15s" />}
-                  {listening && <animate attributeName="y" values="3.5;7;3.5" dur="0.8s" repeatCount="indefinite" begin="0.15s" />}
-                </rect>
-                <rect x="17.5" y="5.5" width="4" height="9" rx="2" fill="currentColor" opacity={listening ? 1 : 0.35}>
-                  {listening && <animate attributeName="height" values="9;4;9" dur="0.8s" repeatCount="indefinite" begin="0.3s" />}
-                  {listening && <animate attributeName="y" values="5.5;8;5.5" dur="0.8s" repeatCount="indefinite" begin="0.3s" />}
-                </rect>
-              </svg>
+              {listening ? (
+                <BrandLogoAnimated tone="onBrand" size={22} className="h-5 w-5 shrink-0" />
+              ) : (
+                <BrandLogoStatic size={22} className="h-5 w-5 shrink-0 opacity-[0.92]" />
+              )}
             </button>
             <button type="button"
               className="shrink-0 rounded-lg bg-brand px-3.5 py-2 text-[13px] font-semibold text-white transition hover:bg-brand/90 active:scale-95 disabled:opacity-35"

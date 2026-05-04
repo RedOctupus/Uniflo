@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { NavLink } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { Toggle } from "@/components/Toggle";
+import { UniFloIconArrowRight } from "@/components/UniFloIcons";
 import { fetchHealth, type HealthInfo } from "@/lib/api";
 import { useSettingsOutlet } from "@/hooks/useSettingsOutlet";
 
@@ -39,11 +41,11 @@ export function SettingsIndex() {
 
   return (
     <div className="space-y-8">
-      <section className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">外观</h2>
+      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">外观</h2>
         <button
           type="button"
-          className="mt-3 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
+          className="mt-3 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left text-ink hover:border-brand/40 dark:text-goldNight-bright"
           onClick={() => {
             const order: Array<"system" | "light" | "dark"> = ["system", "light", "dark"];
             const i = order.indexOf(
@@ -53,52 +55,73 @@ export function SettingsIndex() {
             toast("已切换主题模式", "ok");
           }}
         >
-          <span className="font-medium text-ink dark:text-white">深色模式</span>
-          <span className="text-sm text-ink-muted">
-            {theme === "system" ? "跟随系统" : theme === "dark" ? "始终开启" : "始终关闭"} →
+          <span className="font-medium dark:text-goldNight-bright">深色模式</span>
+          <span className="inline-flex items-center gap-1 text-sm text-ink-muted dark:text-goldNight-muted/90">
+            {theme === "system" ? "跟随系统" : theme === "dark" ? "始终开启" : "始终关闭"}
+            <UniFloIconArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
           </span>
         </button>
         <button
           type="button"
-          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
+          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left text-ink hover:border-brand/40 dark:text-goldNight-bright"
           onClick={() => {
             setSidebarCollapsed(!sidebarCollapsed);
             toast(sidebarCollapsed ? "侧栏已展开（宽屏）" : "侧栏已收起", "ok");
           }}
         >
-          <span className="font-medium text-ink dark:text-white">侧栏折叠</span>
-          <span className="text-sm text-ink-muted">{sidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
+          <span className="font-medium dark:text-goldNight-bright">侧栏折叠</span>
+          <span className="inline-flex items-center gap-1 text-sm text-ink-muted dark:text-goldNight-muted/90">
+            {sidebarCollapsed ? "已收起" : "展开中"}
+            <UniFloIconArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
+          </span>
         </button>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">后端与工作区</h2>
-        <p className="mt-2 text-sm text-ink-muted">
-          以下信息来自 <code className="text-ink">GET /health</code>，与 Agent 使用同一 API 进程。
+      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">后端与运行时</h2>
+        <p className="mt-2 text-sm text-ink-muted dark:text-goldNight-muted/95">
+          以下信息来自 <code className="text-ink dark:text-goldNight-muted">GET /health</code>，与 Agent 使用同一 API 进程。
         </p>
         {health?.status === "ok" ? (
-          <div className="mt-3 space-y-2 rounded-xl border border-surface-border px-4 py-3 text-sm">
-            <p className="text-ink dark:text-onDark">
-              <span className="text-ink-muted">模型：</span> {health.model ?? "—"}
+          <div className="mt-3 space-y-2 rounded-xl border border-surface-border px-4 py-3 text-sm text-ink dark:text-goldNight-bright">
+            <p>
+              <span className="text-ink-muted dark:text-goldNight-muted">模型：</span>{" "}
+              <span className="text-ink dark:text-goldNight-bright">{health.model ?? "—"}</span>
             </p>
-            <p className="break-all text-ink dark:text-onDark">
-              <span className="text-ink-muted">工作区：</span> {health.workspace ?? "—"}
+            <p className="break-all">
+              <span className="text-ink-muted dark:text-goldNight-muted">工作台：</span>{" "}
+              <span className="text-ink dark:text-goldNight-bright">{health.workspace ?? "—"}</span>
             </p>
           </div>
         ) : (
-          <p className="mt-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-ink">
-            未连接 API。请运行 <code className="rounded bg-surface-card px-1">uniflo serve</code>{" "}
+          <p className="mt-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-ink dark:text-goldNight-bright">
+            未连接 API。请运行 <code className="rounded bg-surface-card px-1 dark:bg-night-soft dark:text-goldNight-muted">uniflo serve</code>{" "}
             （默认端口 8900），并确保本页通过 Vite 代理访问后端。
           </p>
         )}
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">AI 选项</h2>
+      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">界面语言</h2>
         <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="font-medium text-ink dark:text-white">主动建议</p>
-            <p className="text-xs text-ink-muted">AI 建议快捷短语</p>
+            <p className="font-medium text-ink dark:text-goldNight-bright">多语言</p>
+            <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">
+              多语言切换将在 i18n 就绪后启用
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full border border-surface-border px-2.5 py-0.5 text-xs text-ink dark:text-goldNight-bright dark:border-goldNight-muted/45">
+            即将推出
+          </span>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">AI 选项</h2>
+        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-ink dark:text-goldNight-bright">主动建议</p>
+            <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">AI 建议快捷短语</p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle
@@ -110,8 +133,8 @@ export function SettingsIndex() {
         </div>
         <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="font-medium text-ink dark:text-white">语音输入</p>
-            <p className="text-xs text-ink-muted">浏览器麦克风</p>
+            <p className="font-medium text-ink dark:text-goldNight-bright">语音输入</p>
+            <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">浏览器麦克风</p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle checked={voiceInput} onChange={setVoiceInput} ariaLabel="语音输入" />
@@ -119,21 +142,32 @@ export function SettingsIndex() {
         </div>
         <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="font-medium text-ink dark:text-white">任务工作区模式</p>
-            <p className="text-xs text-ink-muted">对话每轮创建或复用独立任务工作区（与首页输入区开关同步）</p>
+            <p className="font-medium text-ink dark:text-goldNight-bright">任务工作台模式</p>
+            <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">
+              开启后，对话在满足阈值时可自动创建或复用任务工作台；关闭时需在工作台手动关联
+            </p>
           </div>
           <div className="flex shrink-0 items-center">
-            <Toggle checked={taskWorkspaceMode} onChange={setTaskWorkspaceMode} ariaLabel="任务工作区模式" />
+            <Toggle checked={taskWorkspaceMode} onChange={setTaskWorkspaceMode} ariaLabel="任务工作台模式" />
           </div>
         </div>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">通知</h2>
+      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+        <NavLink
+          to="/logo-preview"
+          className="-m-5 block rounded-2xl p-5 text-lg font-semibold text-ink transition hover:bg-surface-card/60 dark:text-goldNight-bright dark:hover:bg-night-soft"
+        >
+          品牌故事
+        </NavLink>
+      </section>
+
+      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">通知</h2>
         <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
           <div className="min-w-0 flex-1">
-            <span className="font-medium leading-snug text-ink dark:text-white">桌面通知</span>
-            <p className="text-xs text-ink-muted">由浏览器控制；与后端推送无关。</p>
+            <span className="font-medium leading-snug text-ink dark:text-goldNight-bright">桌面通知</span>
+            <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">由浏览器控制；与后端推送无关。</p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle checked={desktopAlerts} onChange={setDesktopAlerts} ariaLabel="桌面通知" />
@@ -141,8 +175,10 @@ export function SettingsIndex() {
         </div>
         <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
           <div className="min-w-0 flex-1">
-            <span className="font-medium leading-snug text-ink dark:text-white">任务台账变更</span>
-            <p className="text-xs text-ink-muted">轮询当前关联任务（约 5s），台账变化时用弹框提示。</p>
+            <span className="font-medium leading-snug text-ink dark:text-goldNight-bright">任务台账变更</span>
+            <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">
+              轮询当前关联任务（约 5s），台账变化时用弹框提示。
+            </p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle
@@ -152,7 +188,9 @@ export function SettingsIndex() {
             />
           </div>
         </div>
-        <p className="mt-4 text-center text-xs text-ink-muted">Uniflo Web · 本地前端</p>
+        <p className="mt-4 text-center text-xs text-ink-muted dark:text-goldNight-muted/90">
+          Uniflo Web · 本地前端
+        </p>
       </section>
     </div>
   );

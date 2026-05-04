@@ -18,7 +18,7 @@ export function SafeEdit() {
   return (
     <div className="mx-auto max-w-2xl space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-ink dark:text-white">安全编辑</h1>
+        <h1 className="text-2xl font-bold text-ink dark:text-goldNight-bright">安全编辑</h1>
         <p className="mt-1 text-sm text-ink-muted">
           本页不托管文件版本库。请通过 AI 对话让 Agent 使用 <code className="text-ink">read_file</code> /{" "}
           <code className="text-ink">edit_file</code> 等工作区工具。
@@ -32,8 +32,8 @@ export function SafeEdit() {
           <span className="text-warn"> 未连接（请运行 uniflo serve）</span>
         )}
       </p>
-      <div className="rounded-2xl border border-dashed border-surface-border bg-white px-6 py-12 text-center text-sm text-ink-muted panel-night">
-        无独立「安全编辑」API。请在 <strong className="text-ink dark:text-white">AI Home</strong>{" "}
+      <div className="rounded-2xl border border-dashed border-surface-border bg-cream px-6 py-12 text-center text-sm text-ink-muted panel-night">
+        无独立「安全编辑」API。请在 <strong className="text-ink dark:text-goldNight-bright">AI Home</strong>{" "}
         用自然语言描述修改需求。
       </div>
     </div>

@@ -37,7 +37,7 @@ export function DriveHealth() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-2xl font-bold text-ink dark:text-white">磁盘健康</h1>
+      <h1 className="text-2xl font-bold text-ink dark:text-goldNight-bright">磁盘健康</h1>
       <p className="rounded-xl border border-surface-border bg-surface-card px-4 py-3 text-sm text-ink-muted dark:bg-night-soft">
         数据来自 <code className="text-ink">GET /api/workspace/stats</code>：工作区抽样体积与所在磁盘分区用量。
       </p>
@@ -48,11 +48,11 @@ export function DriveHealth() {
 
       {stats && (
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
+          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
             <h2 className="text-sm font-semibold text-ink-muted">工作区路径</h2>
             <p className="mt-2 break-all text-sm text-ink dark:text-onDark">{stats.workspace_path}</p>
           </div>
-          <div className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
+          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
             <h2 className="text-sm font-semibold text-ink-muted">工作区文件（抽样）</h2>
             <p className="mt-2 text-2xl font-bold text-brand">
               {stats.file_count}
@@ -60,16 +60,16 @@ export function DriveHealth() {
             </p>
             <p className="text-xs text-ink-muted">约 {formatBytes(stats.workspace_bytes)}（上限 5 万文件）</p>
           </div>
-          <div className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
+          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
             <h2 className="text-sm font-semibold text-ink-muted">磁盘已用</h2>
-            <p className="mt-2 text-2xl font-bold text-ink dark:text-white">
+            <p className="mt-2 text-2xl font-bold text-ink dark:text-goldNight-bright">
               {stats.disk_used_percent != null ? `${stats.disk_used_percent}%` : "—"}
             </p>
             <p className="text-xs text-ink-muted">
               {formatBytes(stats.disk_used_bytes)} / {formatBytes(stats.disk_total_bytes)}
             </p>
           </div>
-          <div className="rounded-2xl border border-surface-border bg-white p-5 panel-night">
+          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
             <h2 className="text-sm font-semibold text-ink-muted">可用空间</h2>
             <p className="mt-2 text-2xl font-bold text-success">{formatBytes(stats.disk_free_bytes)}</p>
           </div>
