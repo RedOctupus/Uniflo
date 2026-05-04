@@ -113,9 +113,85 @@ export async function clearVoiceCorrectionMemory(): Promise<void> {
   localStorage.removeItem(LEGACY_STORAGE_KEY);
 }
 
-/**
- * After a successful send: if user changed text vs pipeline final, remember raw → corrected.
- */
+function samePairSnapshot(a: VoiceCorrectionPair, b: VoiceCorrectionPair): boolean {
+  return a.raw === b.raw && a.corrected === b.corrected && a.ts === b.ts;
+}
+
+/** 在记忆页手动改某条对照后写回磁盘；会更新 `ts`。若改后识别稿与发送稿相同或过短则删除该条。 */
+export async function replaceVoiceCorrectionPair(
+  old: VoiceCorrectionPair,
+  nextRaw: string,
+  nextCorrected: string,
+): Promise<void> {
+  await ensureVoiceCorrectionsLoaded();
+  const store = pairsCache ?? [];
+  const rmIdx = store.findIndex((p) => samePairSnapshot(p, old));
+  if (rmIdx < 0) {
+    throw new Error("找不到要修改的条目，请先从服务端同步后再试");
+  }
+  const rest = [...store.slice(0, rmIdx), ...store.slice(rmIdx + 1)];
+  const r = nextRaw.trim();
+  const c = nextCorrected.trim();
+  if (r.length < 2 || c.length < 2 || r === c) {
+    pairsCache = rest;
+    try {
+      await saveVoiceCorrections(pairsCache);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch (e) {
+      persistLegacyFallback(pairsCache);
+      throw e;
+    }
+    return;
+  }
+
+  const mergeIdx = rest.findIndex((p) => p.raw === r);
+  const keepHits = old.hits ?? 1;
+  const next: VoiceCorrectionPair =
+    mergeIdx >= 0
+      ? {
+          raw: r,
+          corrected: c,
+          ts: Date.now(),
+          hits: Math.max(rest[mergeIdx].hits ?? 1, keepHits),
+        }
+      : { raw: r, corrected: c, ts: Date.now(), hits: keepHits };
+
+  const withoutDupRaw =
+    mergeIdx >= 0 ? [...rest.slice(0, mergeIdx), ...rest.slice(mergeIdx + 1)] : rest;
+
+  pairsCache = [next, ...withoutDupRaw.filter((p) => !(p.raw === r && p.corrected === c))].slice(
+    0,
+    MAX_PAIRS,
+  );
+
+  try {
+    await saveVoiceCorrections(pairsCache);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch (e) {
+    persistLegacyFallback(pairsCache);
+    throw e;
+  }
+}
+
+/** 删除单条对照（与列表展示一致：按 raw / corrected / ts 匹配）。 */
+export async function removeVoiceCorrectionPair(old: VoiceCorrectionPair): Promise<void> {
+  await ensureVoiceCorrectionsLoaded();
+  const store = pairsCache ?? [];
+  const next = store.filter((p) => !samePairSnapshot(p, old));
+  if (next.length === store.length) {
+    throw new Error("找不到要删除的条目，请先从服务端同步后再试");
+  }
+  pairsCache = next;
+  try {
+    await saveVoiceCorrections(pairsCache);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch (e) {
+    persistLegacyFallback(pairsCache);
+    throw e;
+  }
+}
+
+/** After a successful send: if user changed text vs pipeline final, remember raw → corrected. */
 export async function recordVoiceCorrectionPair(raw: string, corrected: string): Promise<void> {
   const r = raw.trim();
   const c = corrected.trim();
