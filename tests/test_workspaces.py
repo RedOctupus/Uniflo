@@ -185,10 +185,78 @@ def test_ensure_for_task_force_short_input(tmp_path: Path):
     (ws / "USER.md").write_text("u", encoding="utf-8")
     service = TaskWorkspaceService.for_runtime_workspace(ws)
     assert service.ensure_for_task(user_input="no", session_key="api:forced0", force=False) is None
-    one = service.ensure_for_task(user_input="no", session_key="api:forced1", force=True)
+    assert service.ensure_for_task(user_input="no", session_key="api:forced1", force=True) is None
+    long_for_relaxed = "x" * 48
+    one = service.ensure_for_task(
+        user_input=f"请基于以下背景帮我展开说明{long_for_relaxed}",
+        session_key="api:forced1",
+        force=True,
+    )
     assert one is not None
     two = service.ensure_for_task(user_input="yes", session_key="api:forced1", force=True)
     assert two is not None and two.id == one.id
+
+
+def test_ensure_for_task_skips_lightweight_digest_even_when_forced(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    (ws / "memory").mkdir(parents=True)
+    (ws / "USER.md").write_text("u", encoding="utf-8")
+    service = TaskWorkspaceService.for_runtime_workspace(ws)
+    assert (
+        service.ensure_for_task(
+            user_input="把今天的ai资讯帮我总结一下",
+            session_key="api:lite-digest",
+            force=True,
+        )
+        is None
+    )
+
+
+def test_ensure_for_task_skips_short_weather_qa(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    (ws / "memory").mkdir(parents=True)
+    (ws / "USER.md").write_text("u", encoding="utf-8")
+    service = TaskWorkspaceService.for_runtime_workspace(ws)
+    assert service.ensure_for_task(user_input="今天天气怎么样", session_key="api:weather", force=False) is None
+
+
+def test_ensure_for_task_no_heuristic_auto_without_force(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    (ws / "memory").mkdir(parents=True)
+    (ws / "USER.md").write_text("u", encoding="utf-8")
+    service = TaskWorkspaceService.for_runtime_workspace(ws)
+    long_complex = (
+        "根据上一轮会议纪要整理需求，并输出迁移方案；请先分析现状再写计划，"
+        "附件里有多份表格需要汇总，步骤要拆开并说明依赖。"
+    )
+    assert service.ensure_for_task(user_input=long_complex, session_key="api:no-force", force=False) is None
+
+
+def test_ensure_for_task_reuses_similar_when_conversation_context_matches(tmp_path: Path):
+    """Later short follow-up + prior-turn context should link to an existing workbench task."""
+    ws = tmp_path / "workspace"
+    (ws / "memory").mkdir(parents=True)
+    (ws / "USER.md").write_text("u", encoding="utf-8")
+    service = TaskWorkspaceService.for_runtime_workspace(ws)
+    existing = service.create(
+        title="UniFlo 项目跟进",
+        goal="跟踪 UniFlo 交付与运维",
+        user_input="关于 UNIFLO 的项目最近怎么样了",
+        status="active",
+        session_key=None,
+    )
+    long_for_relaxed = "x" * 48
+    follow_up = f"我想看一下定时监控的日志{long_for_relaxed}"
+    ctx = f"关于UNIFLO的项目最近怎么样了\n{follow_up}"
+    got = service.ensure_for_task(
+        user_input=follow_up,
+        session_key="api:ctx-match",
+        force=True,
+        conversation_context=ctx,
+    )
+    assert got is not None
+    assert got.id == existing.id
+    assert len(service.list()) == 1
 
 
 def test_workspace_service_auto_bootstrap_discovers_asset_run_and_memory_refs(tmp_path: Path):
@@ -217,6 +285,7 @@ def test_workspace_service_auto_bootstrap_discovers_asset_run_and_memory_refs(tm
     record = service.ensure_for_task(
         user_input="overlap_keyword 根据客户会议记录准备下一次方案，并输出执行计划。\n- 整理客户需求\n- 生成方案初稿",
         session_key="api:session-1",
+        force=True,
     )
 
     assert record is not None
@@ -380,6 +449,7 @@ def test_workspace_hook_auto_creates_draft_and_captures_plan(tmp_path: Path):
         trace_store=trace_store,
         run_id_getter=lambda: run.id,
         session_key="api:default",
+        force_task_workspace=True,
     )
     tool = WorkflowTool(workspace=workspace)
     result = asyncio.run(tool.execute(action="validate_plan", plan=valid_plan()))
@@ -434,6 +504,7 @@ def test_workspace_hook_auto_created_workspace_bootstraps_context(tmp_path: Path
         trace_store=trace_store,
         run_id_getter=lambda: run.id,
         session_key="api:default",
+        force_task_workspace=True,
     )
     tool = WorkflowTool(workspace=workspace)
     result = asyncio.run(tool.execute(action="validate_plan", plan=valid_plan()))
@@ -466,6 +537,34 @@ def test_workspace_hook_auto_created_workspace_bootstraps_context(tmp_path: Path
     assert any(item["kind"] == "memory" for item in confirmed)
     assert not any(todo.source == "user_input" for todo in record.todos)
 
+
+def test_workspace_hook_skips_draft_when_not_force_task_workspace(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    run_store = RunStore(workspace / "runs" / "runs.json")
+    trace_store = TraceStore(workspace / "trace" / "events.jsonl")
+    run = run_store.create("Simple read")
+    service = TaskWorkspaceService(
+        store=TaskWorkspaceStore(workspace / "workspaces" / "workspaces.json"),
+        run_store=run_store,
+    )
+    hook = TaskWorkspaceHook(
+        workspace_service=service,
+        run_store=run_store,
+        trace_store=trace_store,
+        run_id_getter=lambda: run.id,
+        session_key="api:default",
+        force_task_workspace=False,
+    )
+    context = AgentHookContext(
+        iteration=0,
+        messages=[{"role": "user", "content": "Read meeting.md"}],
+        tool_calls=[tool_call("read_file", {"path": "meeting.md"})],
+    )
+
+    asyncio.run(hook.before_execute_tools(context))
+
+    assert service.list() == []
+    assert hook.workspace_id is None
 
 def test_reconcile_execution_plan_todos_after_chat_tools(tmp_path: Path):
     service = TaskWorkspaceService.for_runtime_workspace(tmp_path / "w")

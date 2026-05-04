@@ -245,7 +245,7 @@ async def _parse_multipart(
         suppress_workspace_run_ledger_hints,
         task_workspace_mode,
     ) where suppress_workspace_run_ledger_hints is True when multipart fields request
-    not attaching runs to an explicit workspace; task_workspace_mode forces绑定任务工作区创建。
+    not attaching runs to an explicit workspace; task_workspace_mode True 时允许对话侧按阈值自动创建/复用任务工作区。
     """
     media_dir = get_media_dir("api")
     reader = await request.multipart()
@@ -805,6 +805,34 @@ async def handle_render_markdown(request: web.Request) -> web.Response:
     return web.json_response({"html": html})
 
 
+async def handle_voice_corrections_get(request: web.Request) -> web.Response:
+    """GET /api/voice-corrections — speech ASR correction pairs from disk."""
+    store = request.app["workspace_service"].memory_store
+    pairs = store.read_voice_corrections()
+    return web.json_response({"pairs": pairs})
+
+
+async def handle_voice_corrections_put(request: web.Request) -> web.Response:
+    """PUT /api/voice-corrections — replace pairs (validated and capped server-side)."""
+    ct = request.content_type or ""
+    if "json" not in ct:
+        return _error_json(400, "Content-Type must be application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        return _error_json(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        return _error_json(400, "Body must be a JSON object")
+    pairs = body.get("pairs")
+    if pairs is None:
+        pairs = []
+    if not isinstance(pairs, list):
+        return _error_json(400, "pairs must be an array")
+    store = request.app["workspace_service"].memory_store
+    count = store.write_voice_corrections(pairs)
+    return web.json_response({"ok": True, "count": count})
+
+
 async def handle_fancy_download(request: web.Request) -> web.Response:
     """GET /api/fancy/download?id=<token> — CSV blob or proxied http(s) file."""
     if request.method != "GET":
@@ -1195,7 +1223,7 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
                 "id": rid,
                 "source": "custom",
                 "label": spec["label"],
-                "description": "你在前端添加的资料目录；可作为任务上下文的文件范围",
+                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
                 "path": str(path) if path else spec["path"],
                 "available": path is not None,
             }
@@ -1233,7 +1261,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
                             "id": item["id"],
                             "source": "custom",
                             "label": item["label"],
-                            "description": "你在前端添加的资料目录；可作为任务上下文的文件范围",
+                            "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
                             "path": str(resolved),
                             "available": True,
                         }
@@ -1254,7 +1282,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
             "root": {
                 **root,
                 "source": "custom",
-                "description": "你在前端添加的资料目录；可作为任务上下文的文件范围",
+                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
                 "available": True,
             }
         }
@@ -2345,6 +2373,8 @@ def create_app(
     app.router.add_get("/health", handle_health)
     app.router.add_get("/api/github-issue-watch/poll", handle_github_issue_watch_poll)
     app.router.add_post("/api/render/markdown", handle_render_markdown)
+    app.router.add_get("/api/voice-corrections", handle_voice_corrections_get)
+    app.router.add_put("/api/voice-corrections", handle_voice_corrections_put)
     app.router.add_get("/api/fancy/download", handle_fancy_download)
     app.router.add_get("/api/runtime/status", handle_runtime_status)
     app.router.add_route("*", "/api/workspace/roots", handle_workspace_roots)

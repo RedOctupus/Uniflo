@@ -1,24 +1,36 @@
-import { useEffect, useMemo } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { useChatSession } from "@/context/ChatSessionContext";
 import { useWorkspaceDiskPercent } from "@/hooks/useWorkspaceStats";
 import { fetchHealth } from "@/lib/api";
 import { sessionHasTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
 import { BrandMark } from "./BrandMark";
+import { BrandWordmark } from "./BrandWordmark";
 import { StorageRing } from "./StorageRing";
+import {
+  UniFloIconBell,
+  UniFloIconChevronUp,
+  UniFloIconChevronsLeft,
+  UniFloIconChevronsRight,
+  UniFloIconClose,
+  UniFloIconDiamondTiny,
+  UniFloIconEdit,
+  UniFloIconMenu,
+  UniFloIconSearch,
+  UniFloIconSettings,
+  UniFloIconSummarize,
+  UniFloIconTheme,
+  UniFloIconUserOrb,
+  UniFloIconWorkspace,
+} from "./UniFloIcons";
 
-const NAV: readonly {
-  to: string;
-  label: string;
-  title: string;
-  icon: string;
-}[] = [
-  { to: "/workspace", label: "工作区", title: "工作区", icon: "▰" },
-  { to: "/search", label: "搜索", title: "智能搜索", icon: "◈" },
-  { to: "/summarize", label: "摘要", title: "音视频摘要", icon: "▶" },
-  { to: "/settings", label: "设置", title: "设置", icon: "◑" },
-];
+const NAV = [
+  { to: "/workspace", label: "工作台", title: "任务工作台", Icon: UniFloIconWorkspace },
+  { to: "/search", label: "检索", title: "智能检索", Icon: UniFloIconSearch },
+  { to: "/summarize", label: "提炼", title: "内容提炼", Icon: UniFloIconSummarize },
+  { to: "/settings", label: "调校", title: "系统调校", Icon: UniFloIconSettings },
+] as const;
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -54,7 +66,11 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
     apiConnected,
     setApiConnected,
   } = useAppState();
-  const { sessionId, sessions, newConversation, switchSession, removeSession } = useChatSession();
+  const { sessionId, sessions, newConversation, switchSession, removeSession, renameSession } =
+    useChatSession();
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const skipRenameBlurRef = useRef(false);
   const diskPct = useWorkspaceDiskPercent();
   const w = sidebarCollapsed ? "md:w-20" : "md:w-[220px]";
   const shell = "border border-warmBorder bg-cream md:m-3 md:rounded-panel md:self-stretch dark:border-night-border panel-night";
@@ -105,9 +121,9 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
   const tileBase =
     "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30";
   const tileIdle = `${tileBase} border-warmBorder bg-cream text-charcoal hover:border-charcoal/20 hover:bg-surfaceSoft dark:border-night-border dark:bg-night-soft dark:text-onDark dark:hover:border-onDark/30 dark:hover:bg-night-highlight`;
-  const tileActive = `${tileBase} border-brand bg-surfaceSoft text-brand shadow-none ring-1 ring-brand/25 dark:border-night-border dark:!bg-night-elevated dark:text-brand dark:ring-1 dark:ring-white/10`;
+  const tileActive = `${tileBase} border-brand bg-surfaceSoft text-brand shadow-none ring-1 ring-brand/25 dark:border-night-border dark:!bg-night-elevated dark:text-brand dark:ring-1 dark:ring-goldNight-muted/25`;
   /** 导航选中：深色下须压过 bg-surfaceSoft/bg-cream，否则会出现浅底+浅字 */
-  const navTileActive = `${tileBase} border-brand bg-surfaceSoft text-charcoal ring-1 ring-brand/25 dark:border-night-border dark:!bg-night-elevated dark:!text-onDark dark:ring-1 dark:ring-white/[0.08]`;
+  const navTileActive = `${tileBase} border-brand bg-surfaceSoft text-charcoal ring-1 ring-brand/25 dark:border-night-border dark:!bg-night-elevated dark:!text-onDark dark:ring-1 dark:ring-goldNight-muted/20`;
 
   const edgeToggleTitle = sidebarCollapsed ? "展开侧边栏" : "收起侧边栏";
 
@@ -125,20 +141,20 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
         title="通知"
         onClick={() => onNotify("暂无新通知", "info")}
       >
-        🔔
+        <UniFloIconBell className="h-5 w-5" />
       </button>
       <button type="button" className={sidebarCollapsed ? tileIdle : iconBtnClass} title="切换主题" onClick={cycleTheme}>
-        🌓
+        <UniFloIconTheme className="h-5 w-5" />
       </button>
       <div
         className={
           sidebarCollapsed
-            ? `${tileIdle} text-[11px] font-semibold`
-            : "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-warmBorder bg-surfaceSoft text-xs font-medium text-charcoal dark:border-night-border dark:bg-night-soft dark:text-onDark"
+            ? `${tileIdle} overflow-hidden p-0`
+            : "flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-warmBorder bg-surfaceSoft p-0 dark:border-night-border dark:bg-night-soft"
         }
         title="用户"
       >
-        U
+        <UniFloIconUserOrb className="h-full w-full max-h-[2.25rem] max-w-[2.25rem]" letter="U" />
       </div>
     </div>
   );
@@ -151,7 +167,7 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
       aria-expanded={!chatCollapsed}
       onClick={() => setRightSidebarCollapsed(!chatCollapsed)}
     >
-      {chatCollapsed ? "«" : "»"}
+      {chatCollapsed ? <UniFloIconChevronsLeft className="h-4 w-4" /> : <UniFloIconChevronsRight className="h-4 w-4" />}
     </button>
   );
 
@@ -173,7 +189,7 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
           aria-expanded={!chatCollapsed}
           onClick={() => setRightSidebarCollapsed(!chatCollapsed)}
         >
-          {chatCollapsed ? "☰" : "⌃"}
+          {chatCollapsed ? <UniFloIconMenu className="h-4 w-4" /> : <UniFloIconChevronUp className="h-4 w-4" />}
         </button>
 
         {!chatCollapsed && (
@@ -197,8 +213,8 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                       <span className="relative inline-flex items-center gap-0.5">
                         {sessionInitial(s.title)}
                         {sessionHasTaskWorkspaceBinding(s.id) ? (
-                          <span className="text-[7px] leading-none text-brand" title="已绑定任务工作区">
-                            ●
+                          <span className="inline-flex shrink-0" title="已绑定任务工作区">
+                            <UniFloIconDiamondTiny className="h-2 w-2" />
                           </span>
                         ) : null}
                       </span>
@@ -224,22 +240,28 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
   /** 宽侧栏：品牌与会话区同一卡片；高度随历史条数增长，至 max 后列表内滚动 */
   const expandedBrandAndChat = (
     <div className="flex shrink-0 flex-col overflow-hidden rounded-panel border border-hairline bg-cream shadow-card dark:border-night-border dark:bg-night-soft">
-      <div className="flex shrink-0 items-center gap-1 border-b border-warmBorder/60 px-2 py-1.5 dark:border-night-border/50">
+      <div className="flex shrink-0 items-center gap-1 border-b border-warmBorder/60 px-2 py-2 dark:border-night-border/50">
+        <Link
+          to="/welcome"
+          title="欢迎页"
+          aria-label="UniFlo 欢迎页"
+          className={
+            "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1 py-0.5 text-left transition " +
+            "hover:bg-charcoal/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 " +
+            "dark:hover:bg-onDark/[0.08]"
+          }
+        >
+          <BrandMark className="h-7 w-7 shrink-0 text-charcoal dark:text-onDark" />
+          <BrandWordmark className="min-w-0 truncate text-[14px]" />
+        </Link>
         <button
           type="button"
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
           title={edgeToggleTitle}
           aria-label={edgeToggleTitle}
-          className={
-            "flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1 py-0.5 text-left transition " +
-            "hover:bg-charcoal/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 " +
-            "dark:hover:bg-onDark/[0.08]"
-          }
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs leading-none text-caption transition hover:bg-charcoal/[0.06] hover:text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 dark:text-onDark/55 dark:hover:bg-onDark/[0.08] dark:hover:text-onDark"
         >
-          <BrandMark className="h-[15px] w-[15px] shrink-0 text-charcoal dark:text-onDark" />
-          <span className="min-w-0 truncate text-[13px] font-semibold tracking-tight text-charcoal dark:text-onDark">
-            Uniflo
-          </span>
+          <UniFloIconChevronsLeft className="h-4 w-4" aria-hidden />
         </button>
         {chatListToggleBtn}
       </div>
@@ -275,21 +297,57 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                 <ul className="space-y-0.5 pb-0.5">
                   {ordered.map((s) => {
                     const active = s.id === sessionId;
+                    const isRenaming = renamingId === s.id;
                     return (
                       <li key={s.id}>
                         <div
                           className={[
                             "group flex overflow-hidden rounded-md transition",
                             active
-                              ? "bg-brand/10 ring-1 ring-brand/20 dark:bg-night-highlight dark:ring-1 dark:ring-white/[0.06]"
+                              ? "bg-brand/10 ring-1 ring-brand/20 dark:bg-night-highlight dark:ring-1 dark:ring-goldNight-muted/20"
                               : "bg-transparent hover:bg-surfaceSoft dark:hover:bg-night-soft",
                           ].join(" ")}
                         >
-                          <button
-                            type="button"
-                            title={`${s.title} · ${formatTime(s.updatedAt)}`}
-                            onClick={() => selectSession(s.id)}
-                            className="flex min-w-0 flex-1 items-baseline gap-1.5 px-1.5 py-1 text-left"
+                          {isRenaming ? (
+                            <div className="flex min-w-0 flex-1 items-center px-1.5 py-0.5">
+                              <input
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    skipRenameBlurRef.current = true;
+                                    renameSession(s.id, renameDraft);
+                                    setRenamingId(null);
+                                    return;
+                                  }
+                                  if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    skipRenameBlurRef.current = true;
+                                    setRenamingId(null);
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (skipRenameBlurRef.current) {
+                                    skipRenameBlurRef.current = false;
+                                    return;
+                                  }
+                                  renameSession(s.id, renameDraft);
+                                  setRenamingId(null);
+                                }}
+                                className="min-w-0 flex-1 rounded-md border border-brand/35 bg-cream px-1.5 py-0.5 text-[11px] text-charcoal focus:outline-none focus:ring-2 focus:ring-brand/30 dark:bg-night-soft dark:text-onDark"
+                                maxLength={80}
+                                aria-label="重命名对话"
+                                autoFocus
+                              />
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              title={`${s.title} · ${formatTime(s.updatedAt)}`}
+                              onClick={() => selectSession(s.id)}
+                              className="flex min-w-0 flex-1 items-baseline gap-1.5 px-1.5 py-1 text-left"
                             >
                               <span
                                 className={[
@@ -300,29 +358,44 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                                 {s.title}
                               </span>
                               {sessionHasTaskWorkspaceBinding(s.id) ? (
-                                <span
-                                  className="shrink-0 text-[10px] text-brand"
-                                  title="本对话绑定了任务工作区"
-                                  aria-hidden
-                                >
-                                  ◆
+                                <span className="inline-flex shrink-0" title="本对话绑定了任务工作区" aria-hidden>
+                                  <UniFloIconDiamondTiny className="h-3 w-3" />
                                 </span>
                               ) : null}
-                            <span className="shrink-0 tabular-nums text-[9px] text-caption dark:text-onDark/42">
-                              {formatTime(s.updatedAt)}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            title="删除此会话"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removeSession(s.id);
-                            }}
-                            className="flex w-6 shrink-0 items-center justify-center self-stretch text-[12px] text-caption/50 opacity-0 transition hover:bg-danger/10 hover:text-danger group-hover:opacity-100 dark:text-onDark/35"
-                          >
-                            ×
-                          </button>
+                              <span className="shrink-0 tabular-nums text-[9px] text-caption dark:text-onDark/42">
+                                {formatTime(s.updatedAt)}
+                              </span>
+                            </button>
+                          )}
+                          {!isRenaming ? (
+                            <>
+                              <button
+                                type="button"
+                                title="重命名"
+                                aria-label="重命名此会话"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingId(s.id);
+                                  setRenameDraft(s.title);
+                                }}
+                                className="flex w-6 shrink-0 items-center justify-center self-stretch text-caption/55 opacity-0 transition hover:bg-brand/10 hover:text-brand group-hover:opacity-100 dark:text-onDark/40"
+                              >
+                                <UniFloIconEdit className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="删除此会话"
+                                aria-label="删除此会话"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeSession(s.id);
+                                }}
+                                className="flex w-6 shrink-0 items-center justify-center self-stretch text-caption/50 opacity-0 transition hover:bg-danger/10 hover:text-danger group-hover:opacity-100 dark:text-onDark/35"
+                              >
+                                <UniFloIconClose className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : null}
                         </div>
                       </li>
                     );
@@ -340,12 +413,11 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
     <aside className={`z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden py-3 md:flex ${sidebarCollapsed ? "px-1.5" : "pl-2 pr-3"} ${shell} ${w}`}>
       {sidebarCollapsed ? (
         <>
-          <div className="flex shrink-0 items-center justify-center border-b border-warmBorder/60 pb-2 dark:border-night-border/50">
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-              title={edgeToggleTitle}
-              aria-label={edgeToggleTitle}
+          <div className="flex shrink-0 flex-col items-center gap-1.5 border-b border-warmBorder/60 pb-2 dark:border-night-border/50">
+            <Link
+              to="/welcome"
+              title="欢迎页"
+              aria-label="UniFlo 欢迎页"
               className={
                 "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-warmBorder bg-surfaceSoft text-caption shadow-sm transition " +
                 "hover:border-charcoal/25 hover:bg-surfaceCard hover:text-charcoal " +
@@ -353,7 +425,21 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                 "dark:border-night-border dark:bg-night-soft dark:text-onDark/85 dark:hover:border-onDark/25 dark:hover:bg-night-highlight dark:hover:text-onDark"
               }
             >
-              <BrandMark className="h-4 w-4 shrink-0 text-charcoal dark:text-onDark" />
+              <BrandMark className="h-7 w-7 shrink-0 text-charcoal dark:text-onDark" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              title={edgeToggleTitle}
+              aria-label={edgeToggleTitle}
+              className={
+                "flex h-9 w-10 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-surfaceSoft/80 text-caption shadow-sm transition " +
+                "hover:border-charcoal/25 hover:bg-surfaceCard hover:text-charcoal " +
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 " +
+                "dark:border-night-border/90 dark:bg-night-soft/80 dark:text-onDark/85 dark:hover:border-onDark/30 dark:hover:bg-night-highlight dark:hover:text-onDark"
+              }
+            >
+              <UniFloIconChevronsRight className="h-3.5 w-3.5" aria-hidden />
             </button>
           </div>
           <div className="mt-2 flex shrink-0 flex-col overflow-hidden">
@@ -374,10 +460,18 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                   ].join(" ")
                 }
               >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-                  <span className="text-base">{item.icon}</span>
-                </span>
-                {!sidebarCollapsed && <span>{item.label}</span>}
+                {({ isActive }) => (
+                  <>
+                    <span
+                      className={[
+                        "flex h-5 w-5 shrink-0 items-center justify-center",
+                        !isActive ? "opacity-[0.72]" : "",
+                      ].join(" ")}
+                    >
+                      <item.Icon className="h-full w-full" />
+                    </span>
+                  </>
+                )}
               </NavLink>
             ))}
           </nav>
@@ -399,14 +493,23 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                     "rounded-btn px-3 py-2.5",
                     isActive
                       ? "border border-hairline bg-surfaceCard text-charcoal dark:border-night-border dark:!bg-night-elevated dark:!text-onDark"
-                      : "border border-transparent text-charcoal hover:bg-surfaceSoft dark:text-onDark dark:hover:bg-white/[0.06]",
+                      : "border border-transparent text-charcoal hover:bg-surfaceSoft dark:text-onDark dark:hover:bg-goldNight-muted/[0.12]",
                   ].join(" ")
                 }
               >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-                  <span className="text-base">{item.icon}</span>
-                </span>
-                <span>{item.label}</span>
+                {({ isActive }) => (
+                  <>
+                    <span
+                      className={[
+                        "flex h-5 w-5 shrink-0 items-center justify-center",
+                        !isActive ? "opacity-[0.72]" : "",
+                      ].join(" ")}
+                    >
+                      <item.Icon className="h-full w-full" />
+                    </span>
+                    <span>{item.label}</span>
+                  </>
+                )}
               </NavLink>
             ))}
           </nav>

@@ -16,7 +16,8 @@ export default defineConfig(({ mode }) => {
       alias: { "@": path.resolve(__dirname, "src") },
     },
     server: {
-      host: "127.0.0.1",
+      /** 监听所有本地地址：避免仅用 `127.0.0.1` 时浏览器走 `localhost`→IPv6 导致连不上 */
+      host: true,
       port: 5173,
       proxy: {
         // /v1 含 SSE 流式 chat/completions：代理默认 180s 会中途掐断，浏览器报 AbortError / Fetch is aborted

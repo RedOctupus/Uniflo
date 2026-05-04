@@ -71,7 +71,7 @@ from uniflo.utils.progress_events import (
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
 from uniflo.workspaces.hook import TaskWorkspaceHook
-from uniflo.workspaces.service import TaskWorkspaceService
+from uniflo.workspaces.service import TaskWorkspaceService, build_user_turns_match_query_from_messages
 
 if TYPE_CHECKING:
     from uniflo.config.schema import ChannelsConfig, ExecToolConfig, ToolsConfig, WebToolsConfig
@@ -586,6 +586,7 @@ class AgentLoop:
             workspace_id=task_workspace_id,
             session_key=session_key,
         )
+        force_task_workspace = bool((metadata or {}).get("_force_task_workspace"))
         workspace_hook = TaskWorkspaceHook(
             workspace_service=TaskWorkspaceService.for_runtime_workspace(self.workspace),
             run_store=run_tracking_hook.run_store,
@@ -595,6 +596,7 @@ class AgentLoop:
             session_key=session_key,
             on_workspace_linked=on_api_task_workspace,
             agent_loop=self,
+            force_task_workspace=force_task_workspace,
         )
         asset_hook = ApplicationAssetHook(
             workspace=self.workspace,
@@ -1041,6 +1043,17 @@ class AgentLoop:
         ).strip() != ""
         omit_ledger = bool(msg.metadata.get("_omit_workspace_run_ledger"))
 
+        session = self.sessions.get_or_create(key)
+        if self._restore_runtime_checkpoint(session):
+            self.sessions.save(session)
+        if self._restore_pending_user_turn(session):
+            self.sessions.save(session)
+
+        session, pending = self.auto_compact.prepare_session(session, key)
+
+        tw_match_query = build_user_turns_match_query_from_messages(
+            session.messages, pending_user_text=msg.content
+        )
         if task_workspace_id is None:
             force_tw = bool(msg.metadata.get("_force_task_workspace"))
             auto_workspace = self.context.task_workspaces.ensure_for_task(
@@ -1048,6 +1061,7 @@ class AgentLoop:
                 session_key=key,
                 media_count=len(msg.media or []),
                 force=force_tw,
+                conversation_context=tw_match_query,
             )
             if auto_workspace is not None:
                 task_workspace_id = auto_workspace.id
@@ -1056,13 +1070,6 @@ class AgentLoop:
         )
 
         await _notify_api_workspace(msg.channel, task_workspace_id)
-        session = self.sessions.get_or_create(key)
-        if self._restore_runtime_checkpoint(session):
-            self.sessions.save(session)
-        if self._restore_pending_user_turn(session):
-            self.sessions.save(session)
-
-        session, pending = self.auto_compact.prepare_session(session, key)
 
         # Slash commands
         raw = msg.content.strip()

@@ -27,7 +27,7 @@ export type ChatSearchOptions = {
   enableWebSearch?: boolean;
   enableWorkspaceSearch?: boolean;
   workspaceId?: string;
-  /** 显式任务工作区模式：服务端强制为该 API 会话创建或复用任务工作区（不依赖复杂度推断） */
+  /** 任务工作区模式：为真时服务端才在对话中按阈值自动创建/复用任务工作区；否则不因复杂度或工具自动建区 */
   taskWorkspaceMode?: boolean;
   /**
    * When true (default): tool-using runs attach to workspace_id for the 运行 ledger.
@@ -52,6 +52,45 @@ export async function fetchHealth(): Promise<HealthInfo | null> {
   } catch {
     return null;
   }
+}
+
+export type VoiceCorrectionPairDto = {
+  raw: string;
+  corrected: string;
+  ts: number;
+  hits: number;
+};
+
+/** GET /api/voice-corrections — runtime workspace disk memory */
+export async function fetchVoiceCorrections(): Promise<VoiceCorrectionPairDto[]> {
+  const r = await fetch(`${API_PREFIX}/api/voice-corrections`, { method: "GET" });
+  if (!r.ok) throw new Error(`voice-corrections: HTTP ${r.status}`);
+  const j = (await r.json()) as { pairs?: unknown };
+  if (!Array.isArray(j.pairs)) return [];
+  const out: VoiceCorrectionPairDto[] = [];
+  for (const p of j.pairs) {
+    if (!p || typeof p !== "object") continue;
+    const o = p as Record<string, unknown>;
+    if (typeof o.raw !== "string" || typeof o.corrected !== "string" || typeof o.ts !== "number") continue;
+    const hits = typeof o.hits === "number" && o.hits >= 1 ? o.hits : 1;
+    out.push({ raw: o.raw, corrected: o.corrected, ts: o.ts, hits });
+  }
+  return out;
+}
+
+/** PUT /api/voice-corrections — replace full list (server validates / caps) */
+export async function saveVoiceCorrections(pairs: VoiceCorrectionPairDto[]): Promise<number> {
+  const r = await fetch(`${API_PREFIX}/api/voice-corrections`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pairs }),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `voice-corrections save: HTTP ${r.status}`);
+  }
+  const j = (await r.json()) as { count?: number };
+  return typeof j.count === "number" ? j.count : pairs.length;
 }
 
 /** GET /api/github-issue-watch/poll — new Issues queued by backend (consumes queue). */

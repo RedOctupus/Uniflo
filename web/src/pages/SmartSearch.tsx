@@ -120,7 +120,7 @@ export function SmartSearch() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      <h1 className="text-2xl font-bold text-ink dark:text-white">智能搜索</h1>
+      <h1 className="text-2xl font-bold text-ink dark:text-goldNight-bright">智能检索</h1>
 
       <p className="particle-readable-surface rounded-xl border border-surface-border px-4 py-3 text-sm text-ink-muted dark:border-night-border">
         在选定<strong className="text-ink dark:text-onDark"> 浏览根目录 </strong>
@@ -133,7 +133,7 @@ export function SmartSearch() {
       {rootsLoad === "err" && (
         <div className="particle-readable-surface rounded-xl border border-warn/40 px-4 py-3 text-sm text-ink ring-1 ring-warn/15 dark:text-onDark dark:border-warn/45 dark:ring-warn/20">
           <p>
-            连不上后端，搜索范围暂时只有内置四项；启动{" "}
+            连不上后端，检索范围暂时只有内置四项；启动{" "}
             <code className="text-ink dark:text-onDark">uniflo serve</code> 后点「重试」可加载挂载盘等完整选项。
           </p>
           <details className="mt-2 text-xs text-caption dark:text-body">
@@ -162,7 +162,7 @@ export function SmartSearch() {
       )}
 
       <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-        <span className="shrink-0 text-sm font-medium text-ink dark:text-onDark">搜索范围</span>
+        <span className="shrink-0 text-sm font-medium text-ink dark:text-onDark">检索范围</span>
         <select
           value={rootId}
           onChange={(e) => setSearchRoot(e.target.value)}
@@ -206,7 +206,7 @@ export function SmartSearch() {
           disabled={loading}
           onClick={() => void run()}
         >
-          {loading ? "…" : "搜索"}
+          {loading ? "…" : "检索"}
         </button>
       </div>
 
@@ -238,12 +238,12 @@ export function SmartSearch() {
           ? `共 ${filtered.length} 条（筛选后） · 原始命中 ${hits.length} 条 · 已扫描约 ${scanned} 个文件${
               truncated ? "（已达扫描上限）" : ""
             }`
-          : "输入关键词后点击「搜索」"}
+          : "输入关键词后点击「检索」"}
       </p>
 
       {searched && !loading && filtered.length === 0 && !error && (
         <div className="particle-readable-surface rounded-2xl border border-dashed border-surface-border/90 px-6 py-10 text-center text-sm text-caption dark:border-night-border/80 dark:text-onDark/75">
-          无匹配项。可缩短关键词或到「存储」页的本地目录浏览。
+          无匹配项——试试缩短关键词，或前往「存储状态」浏览本地目录
         </div>
       )}
 
@@ -263,10 +263,10 @@ export function SmartSearch() {
 
       <section>
         <h2 className="mb-2 text-sm font-semibold text-caption dark:text-onDark/65">
-          最近搜索
+          近期检索
         </h2>
         {recentSearches.length === 0 ? (
-          <p className="text-xs text-caption dark:text-onDark/55">尚无记录</p>
+          <p className="text-xs text-caption dark:text-onDark/55">暂无记录</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {recentSearches.map((s) => (

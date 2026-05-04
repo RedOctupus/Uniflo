@@ -18,7 +18,7 @@ export function SafeEdit() {
   return (
     <div className="mx-auto max-w-2xl space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-ink dark:text-goldNight-bright">安全编辑</h1>
+        <h1 className="text-2xl font-bold text-uniflo-metal">安全编辑</h1>
         <p className="mt-1 text-sm text-ink-muted">
           本页不托管文件版本库。请通过 AI 对话让 Agent 使用 <code className="text-ink">read_file</code> /{" "}
           <code className="text-ink">edit_file</code> 等工作区工具。

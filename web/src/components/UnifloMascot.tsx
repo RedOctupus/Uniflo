@@ -22,13 +22,13 @@ export function UnifloMascot({ className, animate = true }: UnifloMascotProps) {
       >
         <defs>
           <linearGradient id={bodyId} x1="22" y1="12" x2="108" y2="132" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#5db8a6" />
-            <stop offset="0.45" stopColor="#cc785c" />
+            <stop stopColor="#5a988c" />
+            <stop offset="0.45" stopColor="#786b3e" />
             <stop offset="1" stopColor="#e8a55a" />
           </linearGradient>
           <linearGradient id={scarfId} x1="40" y1="72" x2="92" y2="92" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#cc785c" />
-            <stop offset="1" stopColor="#a9583e" />
+            <stop stopColor="#786b3e" />
+            <stop offset="1" stopColor="#c4a85c" />
           </linearGradient>
         </defs>
         <ellipse cx="64" cy="118" rx="38" ry="11" fill={`url(#${bodyId})`} opacity="0.22" />

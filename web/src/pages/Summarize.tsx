@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { UniFloIconSummarize } from "@/components/UniFloIcons";
 import { chatMultipart, fetchModelId } from "@/lib/api";
 import { useSessionId } from "@/hooks/useSessionId";
 
@@ -63,7 +64,7 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           disabled={busy}
           onChange={(e) => void onFiles(e.target.files)}
         />
-        <span className="text-4xl text-brand">▶</span>
+        <UniFloIconSummarize className="mx-auto h-14 w-14" />
         <p className="mt-3 font-semibold text-ink dark:text-onDark">拖放音视频到此处，或点击上传</p>
         <p className="mt-1 text-xs text-ink-muted">支持 MP3、WAV、MP4、MOV、M4A</p>
       </label>

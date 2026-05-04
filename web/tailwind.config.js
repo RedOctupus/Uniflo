@@ -6,28 +6,34 @@ export default {
   theme: {
     extend: {
       colors: {
-        /** Canvas floor — DESIGN `{colors.canvas}` */
-        cream: "#faf9f5",
-        canvas: "#faf9f5",
+        /** Canvas floor — DESIGN `{colors.canvas}` (neutral ivory, pairs with olive–bronze primary) */
+        cream: "#f8f7f4",
+        canvas: "#f8f7f4",
         /** Primary ink — DESIGN `{colors.ink}` */
         charcoal: "#141413",
         ink: "#141413",
-        hairline: "#e6dfd8",
-        warmBorder: "#e6dfd8",
+        /** Hairlines: same RGB channel as `surface.border` → light=cream, dark=warm gold (no stray “white” rims). */
+        hairline: "rgb(var(--color-surface-border-channel) / <alpha-value>)",
+        warmBorder: "rgb(var(--color-surface-border-channel) / <alpha-value>)",
         caption: "#6c6a64",
         mutedSoft: "#8e8b82",
         body: "#3d3d3a",
-        surfaceCard: "#efe9de",
-        surfaceSoft: "#f5f0e8",
-        creamStrong: "#e8e0d2",
-        /** Primary copy on dark UI — soft grey (reference: ~#E0E0E0, easier on true black than pure white). */
-        onDark: "#e0e0e0",
-        /** Coral CTA — DESIGN `{colors.primary}` */
+        surfaceCard: "#ede8df",
+        surfaceSoft: "#f3f1ec",
+        creamStrong: "#e6dfd6",
+        /** Primary copy on dark UI — warm gold-beige (literal rgb so color never “falls through” to browser defaults). */
+        onDark: "rgb(240 232 210 / <alpha-value>)",
+        /** Headings / emphasis on dark — brighter gold. */
+        goldNight: {
+          bright: "rgb(247 240 218 / <alpha-value>)",
+          muted: "rgb(198 186 138 / <alpha-value>)",
+        },
+        /** Olive–bronze primary (moss + antique brass) — DESIGN `{colors.primary}` */
         brand: {
-          DEFAULT: "#cc785c",
-          hover: "#a9583e",
-          disabled: "#e6dfd8",
-          soft: "rgba(204, 120, 92, 0.15)",
+          DEFAULT: "#786b3e",
+          hover: "#5e522f",
+          disabled: "#e4ddd6",
+          soft: "rgba(120, 107, 62, 0.15)",
         },
         /**
          * Dark surfaces — true-black canvas; card surfaces use `.panel-night` in index.css
@@ -38,14 +44,14 @@ export default {
           DEFAULT: "#000000",
           elevated: "#2a2624",
           soft: "#141211",
-          border: "#403c38",
+          border: "rgb(var(--color-surface-border-channel) / <alpha-value>)",
           highlight: "#3d3835",
         },
-        accentTeal: "#5db8a6",
-        accentAmber: "#e8a55a",
+        accentTeal: "#627a62",
+        accentAmber: "#c4a85c",
         surface: {
-          card: "#efe9de",
-          border: "#e6dfd8",
+          card: "#ede8df",
+          border: "rgb(var(--color-surface-border-channel) / <alpha-value>)",
         },
         inkMuted: "#6c6a64",
         success: "#5db872",

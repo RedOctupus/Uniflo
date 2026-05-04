@@ -11,7 +11,7 @@ from loguru import logger
 from uniflo.agent.hook import AgentHook, AgentHookContext
 from uniflo.runs.service import RunStore
 from uniflo.trace.store import TraceStore
-from uniflo.workspaces.service import TaskWorkspaceService
+from uniflo.workspaces.service import TaskWorkspaceService, _looks_like_lightweight_info_query, build_user_turns_match_query_from_messages
 
 
 def _parse_json_object(value: Any) -> dict[str, Any] | None:
@@ -40,6 +40,7 @@ class TaskWorkspaceHook(AgentHook):
         session_key: str | None = None,
         on_workspace_linked: Callable[[str], Awaitable[None]] | None = None,
         agent_loop: Any | None = None,
+        force_task_workspace: bool = False,
     ) -> None:
         super().__init__(reraise=False)
         self.workspace_service = workspace_service
@@ -50,6 +51,7 @@ class TaskWorkspaceHook(AgentHook):
         self.session_key = session_key
         self._on_workspace_linked = on_workspace_linked
         self._agent_loop = agent_loop
+        self.force_task_workspace = force_task_workspace
         self._attached = False
         self._result_recorded = False
         self._context_snapshot_recorded = False
@@ -61,21 +63,24 @@ class TaskWorkspaceHook(AgentHook):
                 return
             workspace_id = self.workspace_id
             if workspace_id is None and self._has_workspace_trigger(context):
-                workspace_id = self._create_draft_workspace(context)
-                self.workspace_id = workspace_id
-                self.trace_store.append(
-                    run_id,
-                    "workspace_created",
-                    {"workspace_id": workspace_id, "status": "draft"},
-                )
-                if self._on_workspace_linked:
-                    try:
-                        await self._on_workspace_linked(workspace_id)
-                    except Exception:
-                        logger.exception(
-                            "on_workspace_linked failed after draft workspace {}",
-                            workspace_id,
-                        )
+                if self.force_task_workspace and not _looks_like_lightweight_info_query(
+                    self._latest_user_input(context.messages)
+                ):
+                    workspace_id = self._create_draft_workspace(context)
+                    self.workspace_id = workspace_id
+                    self.trace_store.append(
+                        run_id,
+                        "workspace_created",
+                        {"workspace_id": workspace_id, "status": "draft"},
+                    )
+                    if self._on_workspace_linked:
+                        try:
+                            await self._on_workspace_linked(workspace_id)
+                        except Exception:
+                            logger.exception(
+                                "on_workspace_linked failed after draft workspace {}",
+                                workspace_id,
+                            )
             if workspace_id is None:
                 return
             if self._attached:
@@ -175,17 +180,28 @@ class TaskWorkspaceHook(AgentHook):
         return False
 
     def _create_draft_workspace(self, context: AgentHookContext) -> str:
-        user_input = self._latest_user_input(context.messages)
-        title = user_input[:80] or "Complex task"
+        latest = self._latest_user_input(context.messages)
+        seed = build_user_turns_match_query_from_messages(
+            context.messages, pending_user_text=latest
+        ).strip() or latest
+        if seed:
+            similar = self.workspace_service.find_similar_active_workspace(seed)
+            if similar is not None:
+                try:
+                    self.workspace_service.bootstrap_workspace(similar.id, latest or seed)
+                except Exception:
+                    logger.exception("TaskWorkspaceHook bootstrap failed for {}", similar.id)
+                return similar.id
+        title = (latest[:80] if latest else seed[:80]) or "Complex task"
         record = self.workspace_service.create(
             title=title,
-            goal=user_input,
-            user_input=user_input,
+            goal=seed or title,
+            user_input=latest or seed,
             status="draft",
             session_key=self.session_key,
         )
         try:
-            self.workspace_service.bootstrap_workspace(record.id, user_input)
+            self.workspace_service.bootstrap_workspace(record.id, latest or seed)
         except Exception:
             logger.exception("TaskWorkspaceHook bootstrap failed for {}", record.id)
         return record.id

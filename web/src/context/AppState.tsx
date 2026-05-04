@@ -14,7 +14,8 @@ export type MemoryKey =
   | "fileLinks"
   | "sortPreference"
   | "searchHabits"
-  | "editPreference";
+  | "editPreference"
+  | "voiceCorrections";
 
 type OrganizeRuleKey = "byTopic" | "byTime" | "autoTag";
 
@@ -75,7 +76,7 @@ type AppStateValue = {
   /** 是否允许在工作区/用户文件夹内检索（grep / glob / list_dir） */
   aiWorkspaceSearch: boolean;
   setAiWorkspaceSearch: (v: boolean) => void;
-  /** 显式「大任务 / 任务工作区」模式：每轮在未绑定已有任务时也创建/复用任务工作区（不再依赖复杂度推断） */
+  /** 「任务工作区」模式为开时，才允许在对话侧按阈值自动新建/复用任务工作区；关闭时仅工作台或显式绑定 */
   taskWorkspaceMode: boolean;
   setTaskWorkspaceMode: (v: boolean) => void;
   /** 轮询当前任务工作区账本，任意字段变化时用弹框提示 */
@@ -91,6 +92,7 @@ const defaultMemory: Record<MemoryKey, boolean> = {
   sortPreference: true,
   searchHabits: true,
   editPreference: true,
+  voiceCorrections: true,
 };
 
 const defaultOrganize: Record<OrganizeRuleKey, boolean> = {
@@ -104,9 +106,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     const raw = localStorage.getItem(LS.theme);
     return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
   });
-  const [memorySwitches, setMemorySwitches] = useState(() =>
-    loadJson(LS.memory, defaultMemory),
-  );
+  const [memorySwitches, setMemorySwitches] = useState(() => ({
+    ...defaultMemory,
+    ...loadJson(LS.memory, {} as Record<MemoryKey, boolean>),
+  }));
   const [organizeRules, setOrganizeRulesState] = useState(() =>
     loadJson(LS.organize, defaultOrganize),
   );
@@ -183,6 +186,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       sortPreference: false,
       searchHabits: false,
       editPreference: false,
+      voiceCorrections: false,
     };
     setMemorySwitches(off);
     localStorage.setItem(LS.memory, JSON.stringify(off));

@@ -6,52 +6,131 @@ html,
 body,
 #root {
   height: 100%;
-  cursor: auto;
+  cursor: none !important;
 }
 
-/* 插入光标颜色（供内联 style / 全局兜底） */
+/* 插入光标 + 描边 RGB 通道（surface / warmBorder / hairline / night.border 共用，深色下为暖金描边） */
 :root {
-  --uniflo-caret: #cc785c;
-}
-html.dark {
-  --uniflo-caret: #e0e0e0;
+  --uniflo-caret: #786b3e;
+  /** Light=cream hairline; dark overridden below → gold (aligned with main chat panel). */
+  --color-surface-border-channel: 228 221 214;
 }
 
-/* restore pointer on interactive elements */
+html.dark {
+  --uniflo-caret: #e5d9b5;
+  /** 深色 UI 描边：低对比暖灰金，避免亮灰/浅金“廉价白边” */
+  --color-surface-border-channel: 52 48 44;
+}
+
+/* 自定义光标：禁止系统手型/I 形抢占（由 CustomCursor 负责反馈） */
 a, button, [role="button"], label, select, summary,
 input[type="checkbox"], input[type="radio"], input[type="submit"],
 input[type="button"], input[type="reset"] {
-  cursor: pointer;
+  cursor: none !important;
 }
 
 input[type="text"], input[type="email"], input[type="password"],
 input[type="search"], input[type="number"], input[type="url"],
 input[type="tel"], textarea {
-  cursor: text;
+  cursor: none !important;
 }
 
 [disabled], [aria-disabled="true"] {
-  cursor: not-allowed;
+  cursor: none !important;
 }
 
 /**
- * Primary CTA — DESIGN.md `button-primary` (coral fill, flat; active darkens).
+ * Primary CTA — DESIGN.md `button-primary` (olive–bronze fill, flat; active darkens).
  */
 @layer utilities {
   .btn-brand {
-    @apply rounded-btn bg-brand px-5 py-2.5 text-sm font-medium text-white transition;
+    @apply rounded-btn px-5 py-2.5 text-sm font-medium text-white transition;
+    background:
+      linear-gradient(
+        175deg,
+        rgba(255, 255, 255, 0.58) 0%,
+        rgba(255, 255, 255, 0) 8%,
+        rgba(0, 0, 0, 0) 42%,
+        rgba(0, 0, 0, 0.2) 100%
+      ),
+      linear-gradient(
+        152deg,
+        #f2eac8 0%,
+        #d9ca8a 12%,
+        #b8a45e 36%,
+        #7d6e3c 68%,
+        #4a3f26 100%
+      );
+    box-shadow:
+      inset 0 2px 3px rgba(255, 250, 230, 0.55),
+      inset 0 -3px 6px rgba(12, 10, 6, 0.42),
+      0 2px 6px rgba(30, 24, 10, 0.35);
+    border: 1px solid rgba(36, 30, 16, 0.55);
   }
   .btn-brand:hover:not(:disabled) {
-    @apply bg-brand-hover;
+    background:
+      linear-gradient(
+        175deg,
+        rgba(255, 255, 255, 0.72) 0%,
+        rgba(255, 255, 255, 0) 10%,
+        rgba(0, 0, 0, 0) 40%,
+        rgba(0, 0, 0, 0.14) 100%
+      ),
+      linear-gradient(
+        152deg,
+        #faf4dc 0%,
+        #e4d49a 14%,
+        #c9b06a 38%,
+        #927f44 70%,
+        #5a4d2c 100%
+      );
+    box-shadow:
+      inset 0 2px 4px rgba(255, 252, 238, 0.65),
+      inset 0 -3px 6px rgba(10, 8, 5, 0.38),
+      0 3px 10px rgba(40, 32, 14, 0.28);
+    border-color: rgba(48, 40, 22, 0.6);
   }
   .btn-brand:active:not(:disabled) {
-    @apply bg-brand-hover opacity-95;
+    opacity: 0.96;
+    box-shadow:
+      inset 0 4px 10px rgba(10, 8, 5, 0.45),
+      inset 0 1px 0 rgba(255, 248, 220, 0.22);
   }
   .btn-brand:focus-visible {
     @apply outline-none ring-2 ring-brand-soft ring-offset-2 ring-offset-cream dark:ring-offset-night;
   }
   .btn-brand:disabled {
-    @apply cursor-not-allowed bg-brand-disabled text-caption shadow-none ring-0;
+    @apply cursor-not-allowed text-caption shadow-none ring-0;
+    background: linear-gradient(152deg, #9a9178 0%, #726a58 100%);
+    border-color: rgba(30, 26, 18, 0.45);
+    opacity: 0.72;
+  }
+
+  /** 品牌字标：橄榄古铜金属拉丝高光（与 btn-brand / 主题色一致） */
+  .text-uniflo-metal {
+    color: transparent;
+    background-image: linear-gradient(
+      162deg,
+      #faf6e8 0%,
+      #e8ddb8 14%,
+      #c8b268 42%,
+      #87723e 74%,
+      #4f4328 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    filter: drop-shadow(0 1px 0 rgba(255, 255, 250, 0.38)) drop-shadow(0 2px 4px rgba(20, 16, 8, 0.28)) drop-shadow(0 1px 2px rgba(30, 24, 12, 0.35));
+  }
+  html.dark .text-uniflo-metal {
+    background-image: linear-gradient(
+      162deg,
+      #fffbf0 0%,
+      #f2e3a8 18%,
+      #d1b968 44%,
+      #9d8240 72%,
+      #4d3e22 100%
+    );
+    filter: drop-shadow(0 0 22px rgba(214, 188, 110, 0.32)) drop-shadow(0 1px 0 rgba(255, 248, 210, 0.25));
   }
 }
 
@@ -84,7 +163,20 @@ input[type="tel"], textarea {
  */
 @layer utilities {
   html.dark .text-ink-muted {
-    color: #8e8e8e;
+    color: rgb(196 183 138);
+  }
+  /**
+   * Settings shell: nested buttons/cards sometimes lose `color` to UA defaults — force warm gold ink.
+   * Brighter muted than global `.text-ink-muted` so secondary copy stays legible on panel-night.
+   */
+  html.dark [data-uniflo-settings] .text-ink-muted {
+    color: rgb(215 198 145) !important;
+  }
+  html.dark [data-uniflo-settings] .text-ink {
+    color: rgb(247 240 218) !important;
+  }
+  html.dark [data-uniflo-settings] code.text-ink {
+    color: rgb(198 186 138) !important;
   }
 }
 
@@ -125,21 +217,110 @@ html.dark [contenteditable="true"]:not([contenteditable="false"]) {
 
 ::selection {
   color: #141413 !important;
-  background: rgba(204, 120, 92, 0.35) !important;
+  background: rgba(120, 107, 62, 0.34) !important;
 }
 html.dark ::selection {
   color: #e0e0e0 !important;
-  background: rgba(204, 120, 92, 0.5) !important;
+  background: rgba(120, 107, 62, 0.48) !important;
 }
 input::selection,
 textarea::selection,
 [contenteditable]::selection {
   color: #141413 !important;
-  background: rgba(204, 120, 92, 0.35) !important;
+  background: rgba(120, 107, 62, 0.34) !important;
 }
 html.dark input::selection,
 html.dark textarea::selection,
 html.dark [contenteditable]::selection {
   color: #e0e0e0 !important;
-  background: rgba(204, 120, 92, 0.5) !important;
+  background: rgba(120, 107, 62, 0.48) !important;
+}
+
+/* ===== Custom Cursor：UniFlo 轨道动态图标 ===== */
+.uniflo-cursor-system {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 99999;
+  overflow: visible;
+  opacity: 1;
+  transition: opacity .15s ease;
+}
+
+.uniflo-cursor-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /** 宽高与负 margin 由 CustomCursor 内联设置（与 MARK_SIZE 一致）；勿再用 1px 占位 + translate(-50%)，否则环形视觉中心会落在指针右下方 */
+  box-sizing: border-box;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.uniflo-cursor-mark-inner {
+  transform-origin: center;
+  transition: transform .18s ease;
+  will-change: transform;
+  pointer-events: none;
+}
+.uniflo-cursor-mark-inner.is-hover {
+  transform: scale(1.14);
+}
+.uniflo-cursor-mark-inner.is-click {
+  transform: scale(0.92);
+}
+.uniflo-cursor-mark-inner.is-hover.is-click {
+  transform: scale(1.06);
+}
+
+/** BrandLogo SVG：禁止抢占命中 */
+.uniflo-cursor-mark-inner svg {
+  pointer-events: none;
+}
+
+.uniflo-cursor-text-caret {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 20px;
+  margin-left: -2px;
+  margin-top: -10px;
+  border-radius: 2px;
+  background: #141413;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+html.dark .uniflo-cursor-text-caret {
+  background: #e0e0e0;
+}
+
+/* 彗星拖尾：橄榄古铜微粒跟在光标图标后面 */
+.uniflo-cursor-trail-dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.85;
+  background: radial-gradient(
+    circle,
+    rgba(196, 168, 92, 0.58) 0%,
+    rgba(120, 107, 62, 0.38) 45%,
+    transparent 74%
+  );
+  filter: blur(0.5px);
+  will-change: transform, opacity;
+}
+html.dark .uniflo-cursor-trail-dot {
+  background: radial-gradient(
+    circle,
+    rgba(228, 216, 178, 0.62) 0%,
+    rgba(184, 162, 96, 0.42) 44%,
+    transparent 74%
+  );
 }

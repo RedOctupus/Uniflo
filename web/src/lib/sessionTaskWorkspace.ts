@@ -41,24 +41,50 @@ function saveMap(m: Record<string, string>) {
   }
 }
 
-/** 升级：若尚无按会话映射，则把历史「全局指针」复制到当前索引中的全部会话（一次）。 */
-export function migrateLegacyGlobalToSessions(sessionIds: string[]) {
-  if (sessionIds.length === 0) return;
+/**
+ * 升级：若尚无按会话映射，则把历史「全局指针」仅绑定到当前活跃会话（一次）。
+ * 以前错误地把同一工作区写入索引里的全部会话，导致侧栏每条历史都读到同一条 `ws-chat:` transcript（串台）。
+ *
+ * 约束：禁止改为「对会话列表循环写入映射」；新增迁移逻辑须有代码评审。
+ */
+export function migrateLegacyGlobalToSessions(currentSessionId: string) {
+  const sid = currentSessionId.trim();
+  if (!sid) return;
   const m = loadMapRaw();
   if (Object.keys(m).length > 0) return;
   const g = readGlobalPointer();
   if (!g) return;
-  const next: Record<string, string> = { ...m };
-  for (const id of sessionIds) {
-    if (id) next[id] = g;
+  saveMap({ ...m, [sid]: g });
+}
+
+/** 返回绑定到该任务工作区的聊天会话 id 列表（仅本地会话→工作区映射，不含顺序保证）。 */
+export function listSessionIdsBoundToWorkspace(workspaceId: string): string[] {
+  const wid = workspaceId.trim();
+  if (!wid) return [];
+  const m = loadMapRaw();
+  const out: string[] = [];
+  for (const [sid, w] of Object.entries(m)) {
+    if (w === wid && sid) out.push(sid);
   }
-  saveMap(next);
+  return out;
 }
 
 export function getTaskWorkspaceBinding(sessionId: string): string {
   if (!sessionId) return "";
   const m = loadMapRaw();
   return (m[sessionId] ?? "").trim();
+}
+
+/**
+ * Chat 持久化用的 scope：`sessionId` 或 `ws-chat:<workspaceId>`。
+ * 必须用当前 `sessionId` 同步读绑定（配合 React 里对绑定缓存 state 的依赖），勿仅用异步刷新的 state 拼 `ws-chat:`，
+ * 否则切换侧栏历史时会先渲染上一会话的工作区 transcript（串台）。
+ */
+export function resolveChatHistoryScopeForSession(sessionId: string): string {
+  const sid = sessionId.trim();
+  if (!sid) return sid;
+  const wid = getTaskWorkspaceBinding(sid).trim();
+  return wid ? `ws-chat:${wid}` : sid;
 }
 
 /** 绑定本对话与任务工作区；并更新全局指针（工作台跳转 / 轮询回退用）。 */

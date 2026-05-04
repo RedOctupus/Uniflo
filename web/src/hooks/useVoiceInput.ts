@@ -1,16 +1,26 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import {
   getSpeechRecognitionConstructor,
   speechRecognitionErrorMessage,
   VOICE_SILENCE_MS,
 } from "@/lib/speechRecognition";
 
+export type VoiceRecognitionCompletePayload = {
+  /** Full composer text after recognition stopped (`prefix` + transcript). */
+  combinedText: string;
+  hadTranscript: boolean;
+};
+
 export function useVoiceInput(options: {
   onTranscript: (text: string) => void;
+  /** Read once when recognition starts; prepended to live transcript so existing input is not replaced. */
+  prefixSourceRef?: MutableRefObject<string>;
   enabled?: boolean;
   toast: (msg: string, t?: "ok" | "err" | "info") => void;
+  /** Fires once when the recognition session ends (including silence stop). */
+  onRecognitionComplete?: (payload: VoiceRecognitionCompletePayload) => void;
 }) {
-  const { onTranscript, enabled = true, toast } = options;
+  const { onTranscript, prefixSourceRef, enabled = true, toast, onRecognitionComplete } = options;
   const [listening, setListening] = useState(false);
   const listeningRef = useRef(false);
 
@@ -28,6 +38,7 @@ export function useVoiceInput(options: {
       toast("正在聆听中，请说完或稍候再试", "info");
       return;
     }
+    const prefix = prefixSourceRef?.current ?? "";
     const rec = new SR();
     rec.lang = "zh-CN";
     rec.interimResults = true;
@@ -63,7 +74,7 @@ export function useVoiceInput(options: {
         else interim += piece;
       }
       lastDisplay = (finalBuffer + interim).trim();
-      onTranscript(lastDisplay);
+      onTranscript(prefix + lastDisplay);
       scheduleSilenceStop();
     };
 
@@ -79,6 +90,8 @@ export function useVoiceInput(options: {
       clearSilenceTimer();
       listeningRef.current = false;
       setListening(false);
+      const combinedText = `${prefix}${lastDisplay}`;
+      onRecognitionComplete?.({ combinedText, hadTranscript: lastDisplay.trim().length > 0 });
       if (!endedWithError && lastDisplay.trim()) toast("语音识别完成", "ok");
     };
 
@@ -93,7 +106,7 @@ export function useVoiceInput(options: {
       clearSilenceTimer();
       toast("无法启动语音识别，请稍后重试。", "err");
     }
-  }, [enabled, onTranscript, toast]);
+  }, [enabled, onTranscript, onRecognitionComplete, prefixSourceRef, toast]);
 
   return { listening, startListening };
 }

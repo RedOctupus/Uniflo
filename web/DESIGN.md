@@ -1,31 +1,31 @@
 ---
 version: alpha
 name: UniFlo Web
-description: Warm-canvas editorial shell for UniFlo Web — tinted cream canvas, serif display headlines, warm coral CTAs, and dark product surfaces (code panels, capability cards). Brand rhythm comes from cream/coral pairing and generous whitespace. Display typography uses a slab-serif substitute (Cormorant Garamond); body uses Inter. A small radial burst motif anchors the brand mark.
+description: Warm-canvas editorial shell for UniFlo Web — tinted ivory canvas, serif display headlines, olive–bronze CTAs with antique brass warmth, and dark product surfaces (code panels, capability cards). Brand rhythm comes from ivory + moss/brass pairing and generous whitespace. Display typography uses a slab-serif substitute (Cormorant Garamond); body uses Inter.
 
 colors:
-  primary: "#cc785c"
-  primary-active: "#a9583e"
-  primary-disabled: "#e6dfd8"
+  primary: "#786b3e"
+  primary-active: "#5e522f"
+  primary-disabled: "#e4ddd6"
   ink: "#141413"
   body: "#3d3d3a"
   body-strong: "#252523"
   muted: "#6c6a64"
   muted-soft: "#8e8b82"
-  hairline: "#e6dfd8"
-  hairline-soft: "#ebe6df"
-  canvas: "#faf9f5"
-  surface-soft: "#f5f0e8"
-  surface-card: "#efe9de"
-  surface-cream-strong: "#e8e0d2"
+  hairline: "#e4ddd6"
+  hairline-soft: "#eae5dd"
+  canvas: "#f8f7f4"
+  surface-soft: "#f3f1ec"
+  surface-card: "#ede8df"
+  surface-cream-strong: "#e6dfd6"
   surface-dark: "#181715"
   surface-dark-elevated: "#252320"
   surface-dark-soft: "#1f1e1b"
   on-primary: "#ffffff"
   on-dark: "#faf9f5"
   on-dark-soft: "#a09d96"
-  accent-teal: "#5db8a6"
-  accent-amber: "#e8a55a"
+  accent-teal: "#627a62"
+  accent-amber: "#c4a85c"
   success: "#5db872"
   warning: "#d4a017"
   error: "#c64545"
@@ -302,7 +302,7 @@ components:
 
 The reference marketing site behind this palette is one of the warmest, most editorial layouts in the AI-product category. The base atmosphere is a **tinted cream canvas** (`{colors.canvas}` — #faf9f5) — distinctly warm, deliberately not the cool gray-white that every other AI brand uses. Headlines run a **slab-serif display** ("Copernicus" / Tiempos Headline) at weight 400 with negative letter-spacing, paired with **StyreneB / Inter** body sans. The combination feels like a literary publication, not a SaaS marketing page.
 
-Brand voltage comes from the **cream + coral pairing** — coral (`{colors.primary}` — #cc785c) is the primary warm accent, used on every primary CTA, on the brand wordmark, and on full-bleed callout cards. The coral stays warm and slightly muted — deliberately not cool cyan or saturated corporate blue.
+Brand voltage comes from the **cream + coral pairing** — coral (`{colors.primary}` — #786b3e) is the primary warm accent, used on every primary CTA, on the brand wordmark, and on full-bleed callout cards. The coral stays warm and slightly muted — deliberately not cool cyan or saturated corporate blue.
 
 The system has three surface modes that alternate page-by-page:
 1. **Cream canvas** (`{colors.canvas}`) — default body floor
@@ -313,7 +313,7 @@ The dark surfaces are where product UI lives — code blocks, terminal output, m
 
 **Key Characteristics:**
 - Warm cream canvas (`{colors.canvas}` — #faf9f5) with dark warm-ink text (`{colors.ink}` — #141413). The brand's defining color choice.
-- Coral primary CTA (`{colors.primary}` — #cc785c). Used scarcely on individual buttons, generously on full-bleed coral callout cards.
+- Coral primary CTA (`{colors.primary}` — #786b3e). Used scarcely on individual buttons, generously on full-bleed coral callout cards.
 - Slab-serif display headlines via Copernicus / Tiempos Headline at weight 400 with negative letter-spacing. Pairs with humanist sans body for a literary editorial voice.
 - Dark navy product mockup cards (`{colors.surface-dark}` — #181715) carrying code blocks, terminal panels, model comparison data — the brand shows the product chrome at scale rather than abstract marketing illustrations.
 - Light cream feature cards (`{colors.surface-card}` — #efe9de) — slightly darker than canvas, used for content-driven feature explanations.
@@ -324,11 +324,11 @@ The dark surfaces are where product UI lives — code blocks, terminal output, m
 ## Colors
 
 ### Brand & Accent
-- **Coral / Primary** (`{colors.primary}` — #cc785c): Warm coral accent for CTAs, callouts, and wordmark emphasis.
-- **Coral Active** (`{colors.primary-active}` — #a9583e): The press / hover-darker variant.
-- **Coral Disabled** (`{colors.primary-disabled}` — #e6dfd8): A desaturated cream-tinted disabled state.
-- **Accent Teal** (`{colors.accent-teal}` — #5db8a6): Used sparingly on secondary product surfaces (terminal status indicators, "active connection" dots in connectors page).
-- **Accent Amber** (`{colors.accent-amber}` — #e8a55a): A small companion warm-tone used on category badges and inline highlights.
+- **Coral / Primary** (`{colors.primary}` — #786b3e): Warm coral accent for CTAs, callouts, and wordmark emphasis.
+- **Coral Active** (`{colors.primary-active}` — #5e522f): The press / hover-darker variant.
+- **Coral Disabled** (`{colors.primary-disabled}` — #e4ddd6): A desaturated ivory-tinted disabled state.
+- **Accent Teal** (`{colors.accent-teal}` — #627a62): Used sparingly on secondary product surfaces (terminal status indicators, "active connection" dots in connectors page).
+- **Accent Amber** (`{colors.accent-amber}` — #c4a85c): A small companion warm-tone used on category badges and inline highlights.
 
 ### Surface
 - **Canvas** (`{colors.canvas}` — #faf9f5): The default page floor. Tinted cream — warm, deliberately not pure white.
@@ -460,7 +460,7 @@ When photography is used (rare — mostly testimonials), avatars crop to perfect
 
 ### Buttons
 
-**`button-primary`** — The signature coral CTA. Background `{colors.primary}` (#cc785c), text `{colors.on-primary}` (white), type `{typography.button}` (StyreneB 14px / 500), padding 12px × 20px, height 40px, rounded `{rounded.md}` (8px). Active state `button-primary-active` darkens to `{colors.primary-active}` (#a9583e).
+**`button-primary`** — The signature coral CTA. Background `{colors.primary}` (#786b3e), text `{colors.on-primary}` (white), type `{typography.button}` (StyreneB 14px / 500), padding 12px × 20px, height 40px, rounded `{rounded.md}` (8px). Active state `button-primary-active` darkens to `{colors.primary-active}` (#5e522f).
 
 **`button-secondary`** — Cream button with hairline outline. Background `{colors.canvas}`, text `{colors.ink}`, 1px hairline border, same padding + height + radius as primary.
 
@@ -490,7 +490,7 @@ When photography is used (rare — mostly testimonials), avatars crop to perfect
 
 **`pricing-tier-card-featured`** — The featured tier (typically "Pro" or "Team"). Background flips to `{colors.surface-dark}`, text inverts to `{colors.on-dark}`. The dark surface IS the featured-tier signal.
 
-**`callout-card-coral`** — A full-bleed coral card carrying a major call-to-action. Background `{colors.primary}` (#cc785c), text `{colors.on-primary}` (white), rounded `{rounded.lg}`, padding `{spacing.xxl}` (48px). The coral surface IS the voltage; the CTA inside uses an inverted button style (cream/canvas button on coral).
+**`callout-card-coral`** — A full-bleed coral card carrying a major call-to-action. Background `{colors.primary}` (#786b3e), text `{colors.on-primary}` (white), rounded `{rounded.lg}`, padding `{spacing.xxl}` (48px). The coral surface IS the voltage; the CTA inside uses an inverted button style (cream/canvas button on coral).
 
 **`connector-tile`** — Used on the connectors page's integration grid. Background `{colors.canvas}` with hairline border, rounded `{rounded.lg}`, padding 20px. Each tile carries a logo at top, a `{typography.title-sm}` connector name, and a short description.
 

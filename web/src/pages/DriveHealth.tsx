@@ -37,7 +37,7 @@ export function DriveHealth() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-2xl font-bold text-ink dark:text-goldNight-bright">磁盘健康</h1>
+      <h1 className="text-2xl font-bold text-uniflo-metal">磁盘健康</h1>
       <p className="rounded-xl border border-surface-border bg-surface-card px-4 py-3 text-sm text-ink-muted dark:bg-night-soft">
         数据来自 <code className="text-ink">GET /api/workspace/stats</code>：工作区抽样体积与所在磁盘分区用量。
       </p>

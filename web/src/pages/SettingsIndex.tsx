@@ -42,7 +42,7 @@ export function SettingsIndex() {
   return (
     <div className="space-y-8">
       <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
-        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">外观</h2>
+        <h2 className="text-lg font-semibold text-uniflo-metal">外观</h2>
         <button
           type="button"
           className="mt-3 flex w-full items-center justify-between rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 text-left text-brand hover:border-brand/50 hover:bg-surfaceCard dark:border-goldNight-muted/40 dark:bg-night-soft dark:text-goldNight-bright dark:hover:bg-night-highlight dark:hover:border-goldNight-muted/60"
@@ -78,7 +78,7 @@ export function SettingsIndex() {
       </section>
 
       <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
-        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">后端与运行时</h2>
+        <h2 className="text-lg font-semibold text-uniflo-metal">后端与运行时</h2>
         <p className="mt-2 text-sm text-ink-muted dark:text-goldNight-muted/95">
           以下信息来自 <code className="text-ink dark:text-goldNight-muted">GET /health</code>，与 Agent 使用同一 API 进程。
         </p>
@@ -102,7 +102,7 @@ export function SettingsIndex() {
       </section>
 
       <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
-        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">界面语言</h2>
+        <h2 className="text-lg font-semibold text-uniflo-metal">界面语言</h2>
         <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <p className="font-medium text-ink dark:text-goldNight-bright">多语言</p>
@@ -117,7 +117,7 @@ export function SettingsIndex() {
       </section>
 
       <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
-        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">AI 选项</h2>
+        <h2 className="text-lg font-semibold text-uniflo-metal">AI 选项</h2>
         <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <p className="font-medium text-ink dark:text-goldNight-bright">主动建议</p>
@@ -156,14 +156,14 @@ export function SettingsIndex() {
       <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
         <NavLink
           to="/logo-preview"
-          className="-m-5 block rounded-2xl p-5 text-lg font-semibold text-brand transition hover:bg-brand/5 dark:text-goldNight-bright dark:hover:bg-goldNight-muted/10"
+          className="-m-5 block rounded-2xl p-5 text-lg font-semibold text-uniflo-metal transition hover:bg-brand/5 dark:hover:bg-goldNight-muted/10"
         >
           品牌故事
         </NavLink>
       </section>
 
       <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
-        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">通知</h2>
+        <h2 className="text-lg font-semibold text-uniflo-metal">通知</h2>
         <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <span className="font-medium leading-snug text-ink dark:text-goldNight-bright">桌面通知</span>

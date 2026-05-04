@@ -10,8 +10,8 @@ const SUB = [
 
 export function SettingsLayout({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-2xl font-bold text-ink dark:text-white">设置</h1>
+    <div className="mx-auto max-w-5xl space-y-6" data-uniflo-settings>
+      <h1 className="text-2xl font-bold text-ink dark:text-goldNight-bright">设置</h1>
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         <nav className="flex shrink-0 flex-row flex-wrap gap-2 lg:w-44 lg:flex-col lg:gap-1">
@@ -25,7 +25,7 @@ export function SettingsLayout({ toast }: { toast: (m: string, t?: "ok" | "err" 
                   "rounded-xl px-3 py-2 text-sm font-medium transition",
                   isActive
                     ? "bg-surfaceSoft text-brand dark:bg-night-soft"
-                    : "text-ink-muted hover:bg-surface-card hover:text-ink dark:hover:text-onDark",
+                    : "text-ink-muted hover:bg-surface-card hover:text-ink dark:text-goldNight-muted dark:hover:bg-night-soft dark:hover:text-goldNight-bright",
                 ].join(" ")
               }
             >

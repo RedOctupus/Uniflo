@@ -48,6 +48,28 @@ _COMPLEX_TASK_PATTERNS = (
     "准备",
     "根据",
 )
+_STOP_WORDS = frozenset({
+    "的", "了", "是", "在", "我", "有", "和", "就", "不", "人", "都",
+    "一", "一个", "上", "也", "很", "到", "说", "要", "去", "你",
+    "会", "着", "没有", "看", "好", "自己", "这", "他", "她", "它",
+    "们", "那", "什么", "这个", "那个", "关于", "怎么", "怎么样",
+    "如何", "为什么", "哪", "哪个", "哪些", "能否", "可以", "能",
+    "帮", "帮我", "请", "麻烦", "希望", "需要", "最近", "现在",
+    "今天", "明天", "昨天", "这里", "那里", "哪个", "哪些",
+    "the", "a", "an", "is", "are", "was", "were", "be", "been",
+    "being", "have", "has", "had", "do", "does", "did", "will",
+    "would", "could", "should", "may", "might", "shall", "can",
+    "to", "of", "in", "for", "on", "with", "at", "by", "from",
+    "as", "into", "through", "during", "before", "after", "above",
+    "below", "between", "out", "off", "over", "under", "again",
+    "further", "then", "once", "here", "there", "when", "where",
+    "why", "how", "all", "each", "few", "more", "most", "other",
+    "some", "such", "no", "nor", "not", "only", "own", "same",
+    "so", "than", "too", "very", "just", "because", "but", "and",
+    "or", "if", "about", "me", "my", "your", "his", "her", "its",
+    "our", "their", "this", "that", "these", "those", "what",
+    "which", "who", "whom", "i", "you", "he", "she", "we", "they",
+})
 _RESULT_KIND_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("email", ("邮件", "email", "reply", "回复")),
     ("proposal", ("方案", "proposal", "bp", "deck", "pitch")),
@@ -609,6 +631,143 @@ def _normalize_key(value: str) -> str:
     return " ".join(tokens)
 
 
+def build_user_turns_match_query_from_messages(
+    messages: list[dict[str, Any]],
+    *,
+    pending_user_text: str = "",
+    max_user_turns: int = 8,
+    max_chars: int = 2800,
+) -> str:
+    """Collect recent user texts for task-workspace similarity (survives auto-compact).
+
+    Uses the full persisted ``session.messages`` tail, not ``Session.get_history`` (which
+    omits consolidated prefix and would drop early entities such as project names).
+    """
+    chunks: list[str] = []
+    for msg in reversed(messages):
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        raw = msg.get("content")
+        if not isinstance(raw, str):
+            continue
+        t = _clean_text(raw)
+        if t:
+            chunks.append(t)
+        if len(chunks) >= max_user_turns:
+            break
+    chunks.reverse()
+    pend = _clean_text(pending_user_text)
+    if pend and (not chunks or chunks[-1] != pend):
+        chunks.append(pend)
+    merged = "\n".join(chunks)
+    if len(merged) > max_chars:
+        merged = merged[-max_chars:]
+    return merged
+
+
+def _looks_like_lightweight_info_query(user_input: str) -> bool:
+    """单轮轻量信息向请求：资讯摘要、天气/实况问答等——不应自动新建任务工作区（含「任务工作区模式」下除全文阈值外的放宽逻辑）。"""
+    t = _clean_text(user_input)
+    if len(t) > 140:
+        return False
+    # 单笔天气/路况类实况问答：与「资讯+总结」不同，不要求出现「总结/聊聊」等词。
+    if len(t) <= 56:
+        weather_kw = (
+            "天气",
+            "气温",
+            "温度",
+            "下雨",
+            "下雪",
+            "降雨",
+            "台风",
+            "雾霾",
+            "空气指数",
+            "空气质量",
+            "预报",
+        )
+        ask_kw = ("怎么样", "如何", "多少度", "冷不冷", "热不热", "下不下", "会不会下")
+        if any(k in t for k in weather_kw) and any(k in t for k in ask_kw):
+            return True
+        low_inf = t.lower()
+        if len(t) < 90 and "weather" in low_inf and any(
+            ph in low_inf for ph in ("how", "today", "forecast", "like", "temperature")
+        ):
+            return True
+
+    if any(
+        x in t
+        for x in (
+            "多步",
+            "工作流",
+            "workflow",
+            "分步骤",
+            "第一步",
+            "第二步",
+            "拆成",
+            "拆解",
+            "roadmap",
+        )
+    ):
+        return False
+    if any(
+        x in t
+        for x in (
+            "方案",
+            "计划书",
+            "项目书",
+            "招标",
+            "合同",
+            "架构设计",
+            "重构",
+            "迁移方案",
+            "技术选型",
+        )
+    ):
+        return False
+    info_kw = (
+        "新闻",
+        "资讯",
+        "早报",
+        "热搜",
+        "头条",
+        "行业动态",
+        "业内",
+        "本轮",
+        "今天",
+        "今日",
+        "昨天",
+        "近日",
+        "最近",
+        "最新",
+    )
+    want_kw = (
+        "总结",
+        "汇总",
+        "梳理",
+        "简报",
+        "概述",
+        "摘要",
+        "讲讲",
+        "聊聊",
+        "介绍一下",
+        "简单说说",
+        "有哪些",
+    )
+    if any(k in t for k in info_kw) and any(k in t for k in want_kw):
+        return True
+    low = t.lower()
+    if len(t) < 100 and any(k in low for k in ("news digest", "headlines", "today in ai", "ai news")):
+        return True
+    return False
+
+
+def _should_auto_workspace_relaxed(user_input: str, *, media_count: int = 0) -> bool:
+    """任务工作区模式开启时的放宽门槛（仍会排除轻量资讯类）。"""
+    if media_count > 0:
+        return True
+    return len(_clean_text(user_input)) >= 48
+
+
 class TaskWorkspaceService:
     """Operations for complex-task workspaces."""
 
@@ -681,6 +840,49 @@ class TaskWorkspaceService:
                 return record
         return None
 
+    def find_similar_active_workspace(
+        self, user_input: str, *, min_score: int = 6
+    ) -> TaskWorkspaceRecord | None:
+        query = _normalize_key(_clean_text(user_input))
+        if not query or len(query) < 4:
+            return None
+        query_tokens = [t for t in query.split() if t not in _STOP_WORDS and len(t) >= 2]
+        if not query_tokens:
+            return None
+        best: TaskWorkspaceRecord | None = None
+        best_score = 0
+        for record in self.list():
+            if record.status not in {"draft", "active"}:
+                continue
+            if record.session_key:
+                continue
+            title_norm = _normalize_key(_clean_text(record.title))
+            goal_norm = _normalize_key(_clean_text(record.goal))
+            input_norm = _normalize_key(_clean_text(record.user_input))
+            score = 0
+            if query in title_norm:
+                score += 10
+            elif query in goal_norm:
+                score += 6
+            elif query in input_norm:
+                score += 3
+            for token in query_tokens:
+                if token in title_norm:
+                    score += 3
+                elif token in goal_norm:
+                    score += 2
+                elif token in input_norm:
+                    score += 1
+            raw_l = _clean_text(user_input).lower()
+            for m in re.finditer(r"[a-z][a-z0-9]{3,}", raw_l):
+                frag = m.group(0)
+                if frag in title_norm or frag in goal_norm or frag in input_norm:
+                    score += 6
+            if score > best_score and score >= min_score:
+                best = record
+                best_score = score
+        return best
+
     @classmethod
     def should_auto_workspace(cls, user_input: str, *, media_count: int = 0) -> bool:
         text = _clean_text(user_input).lower()
@@ -701,6 +903,7 @@ class TaskWorkspaceService:
         explicit_workspace_id: str | None = None,
         media_count: int = 0,
         force: bool = False,
+        conversation_context: str | None = None,
     ) -> TaskWorkspaceRecord | None:
         if explicit_workspace_id:
             record = self.get(explicit_workspace_id)
@@ -713,11 +916,27 @@ class TaskWorkspaceService:
         if existing is not None:
             return existing
 
-        if (
-            not force
-            and not self.should_auto_workspace(user_input, media_count=media_count)
-        ):
+        # 未开启「任务工作区模式」时：不根据长度/关键词启发式自动新建；仅会话已绑定或显式 id 可复用。
+        if not force:
             return None
+
+        if _looks_like_lightweight_info_query(user_input):
+            return None
+
+        strict = self.should_auto_workspace(user_input, media_count=media_count)
+        relaxed = _should_auto_workspace_relaxed(user_input, media_count=media_count)
+        if not strict and not relaxed:
+            return None
+
+        match_blob = _clean_text(conversation_context) if conversation_context else ""
+        if not match_blob:
+            match_blob = _clean_text(user_input)
+        similar: TaskWorkspaceRecord | None = None
+        if match_blob:
+            similar = self.find_similar_active_workspace(match_blob)
+        if similar is not None:
+            self.bootstrap_workspace(similar.id, user_input)
+            return similar
 
         title = _truncate(user_input, 80) or "Complex task"
         record = self.create(

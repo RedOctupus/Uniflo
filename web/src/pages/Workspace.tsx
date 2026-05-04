@@ -36,9 +36,10 @@ import { useWorkspaceRoots } from "@/hooks/useWorkspaceRoots";
 import { FALLBACK_BUILTIN_ROOTS } from "@/lib/workspaceRootsFallback";
 import { StorageFileBrowser } from "@/pages/Storage";
 import { WorkspaceChatPanel } from "@/components/WorkspaceChatPanel";
+import { BrandLogoAnimated } from "@/components/BrandLogo";
 import { CURRENT_TASK_WORKSPACE_KEY } from "@/lib/sessionTaskWorkspace";
 import {
-  compactLedgerId,
+  ledgerLatestRunCaption,
   dedupeLedgerResultRefsMirror,
   ledgerNextStepLines,
   ledgerResultPreviewLine,
@@ -55,6 +56,20 @@ const TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: "runs", label: "运行" },
   { id: "files", label: "资料" },
 ];
+
+/** 与 AI Home 主对话栏同一套：外层磨砂 + 内层低对比暖色描边（避免「铁框白板」） */
+const WS_PAGE_SHELL =
+  "rounded-panel border border-warmBorder bg-[rgba(250,249,245,0.75)] backdrop-blur-md shadow-sm dark:border-warmBorder/45 dark:bg-[rgba(30,28,26,0.58)] dark:backdrop-blur-md";
+const WS_CARD_PAD = "p-4";
+const WS_CARD =
+  `rounded-card border border-warmBorder/80 bg-white/95 shadow-card dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none ${WS_CARD_PAD}`;
+const WS_ASIDE =
+  "rounded-card border border-warmBorder/80 bg-[rgba(255,255,253,0.82)] p-3 shadow-card backdrop-blur-sm dark:border-warmBorder/22 dark:bg-[rgba(40,38,34,0.55)] dark:shadow-none";
+const WS_CARD_LOOSE =
+  "rounded-card border border-warmBorder/80 bg-white/95 p-8 shadow-card dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none";
+/** 任务列表单行卡片（无内边距，由内部 button 负责 padding） */
+const WS_LIST_ROW_IDLE =
+  "rounded-card border border-warmBorder/80 bg-white/95 shadow-card transition hover:border-brand/35 dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none dark:hover:border-brand/45 p-0 overflow-hidden";
 
 function loadCurrentWorkspaceId(): string {
   try {
@@ -441,7 +456,7 @@ function buildTodosByStepMap(ws: TaskWorkspaceRecord): Map<string, TaskWorkspace
 
 function WorkspaceEmptyState({ onCreate }: { onCreate: () => void }) {
   return (
-    <div className="particle-readable-surface flex min-h-[420px] flex-col items-center justify-center rounded-lg border border-dashed border-surface-border/90 px-6 text-center dark:border-night-border/80">
+    <div className="particle-readable-surface flex min-h-[420px] flex-col items-center justify-center rounded-panel border border-dashed border-warmBorder/70 px-6 text-center dark:border-warmBorder/40">
       <p className="text-base font-semibold text-ink dark:text-onDark">还没有任务工作区</p>
       <p className="mt-2 max-w-md text-sm text-ink-muted dark:text-onDark/75">
         创建一个任务工作区后，系统会推荐可选上下文、计划与 todos，运行记录和结果也会汇总在这里。
@@ -466,7 +481,7 @@ function CreateWorkspacePanel({
   const [goal, setGoal] = useState("");
 
   return (
-    <div className="rounded-lg border border-surface-border bg-white p-4 panel-night">
+    <div className={WS_CARD}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-ink dark:text-onDark">新建任务工作区</h2>
         <button type="button" className="text-sm text-ink-muted hover:text-ink" onClick={onCancel}>
@@ -511,12 +526,14 @@ function WorkspaceList({
   onSelect,
   onDelete,
   deletingId,
+  onRename,
 }: {
   workspaces: TaskWorkspaceRecord[];
   selectedId: string;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   deletingId: string | null;
+  onRename?: (id: string, newTitle: string) => void;
 }) {
   return (
     <div className="space-y-2">
@@ -525,47 +542,153 @@ function WorkspaceList({
         const progress = ledgerTodoProgress(workspace.todos);
         const deleting = deletingId === workspace.id;
         return (
-          <div
+          <WorkspaceCard
             key={workspace.id}
-            className={[
-              "flex min-w-0 rounded-lg border transition",
-              active
-                ? "border-brand bg-surfaceSoft ring-1 ring-brand/25 dark:bg-night dark:border-brand"
-                : "border-surface-border bg-white hover:border-brand/40 panel-night",
-            ].join(" ")}
-          >
-            <button
-              type="button"
-              onClick={() => onSelect(workspace.id)}
-              className="min-w-0 flex-1 px-3 py-3 text-left"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark">
-                  {workspace.title || workspace.goal || workspace.id}
-                </span>
-                <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${statusClass(workspace.status)}`}>
-                  {statusLabel(workspace.status)}
-                </span>
-              </div>
-              <p className="mt-1 line-clamp-2 text-xs text-ink-muted">{workspace.goal}</p>
-              <p className="mt-2 text-[11px] text-ink-muted">
-                {progress.done}/{progress.total} todos · {workspace.run_ids.length} runs · {formatDate(workspace.updated_at)}
-              </p>
-            </button>
-            <div className="flex shrink-0 flex-col justify-center border-l border-surface-border/60 pr-2 pl-1 dark:border-night-border">
-              <button
-                type="button"
-                disabled={deleting}
-                title="删除此任务"
-                onClick={() => onDelete(workspace.id)}
-                className="rounded-md px-2 py-1 text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40 dark:text-danger"
-              >
-                {deleting ? "…" : "删除"}
-              </button>
-            </div>
-          </div>
+            workspace={workspace}
+            active={active}
+            progress={progress}
+            deleting={deleting}
+            onSelect={() => onSelect(workspace.id)}
+            onDelete={() => onDelete(workspace.id)}
+            onRename={onRename ? (t) => onRename(workspace.id, t) : undefined}
+          />
         );
       })}
+    </div>
+  );
+}
+
+function WorkspaceCard({
+  workspace,
+  active,
+  progress,
+  deleting,
+  onSelect,
+  onDelete,
+  onRename,
+}: {
+  workspace: TaskWorkspaceRecord;
+  active: boolean;
+  progress: { done: number; total: number };
+  deleting: boolean;
+  onSelect: () => void;
+  onDelete: () => void;
+  onRename?: (newTitle: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [history, setHistory] = useState<string[]>([]);
+  const [histIdx, setHistIdx] = useState(-1);
+
+  useEffect(() => {
+    if (editing) { inputRef.current?.select(); setHistIdx(-1); }
+  }, [editing]);
+
+  const startRename = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setDraft(workspace.title || "");
+    setEditing(true);
+    setHistIdx(-1);
+  };
+
+  const saveRename = async () => {
+    const val = draft.trim();
+    if (!val || !onRename) { setEditing(false); return; }
+    try {
+      await onRename(val);
+      setHistory((prev) => [val, ...prev.filter((t) => t !== val)].slice(0, 20));
+      setHistIdx(-1);
+    } finally {
+      setEditing(false);
+    }
+  };
+
+  return (
+    <div
+      className={[
+        "flex min-w-0 transition",
+        active
+          ? "rounded-card border border-brand bg-surfaceSoft shadow-card ring-1 ring-brand/25 dark:bg-[rgba(40,38,34,0.82)] dark:border-brand dark:backdrop-blur-sm p-0 overflow-hidden"
+          : WS_LIST_ROW_IDLE,
+      ].join(" ")}
+    >
+      <button
+        type="button"
+        onClick={() => { if (!editing) onSelect(); }}
+        className="min-w-0 flex-1 px-3 py-3 text-left"
+      >
+        <div className="flex items-center justify-between gap-2">
+          {editing ? (
+            <input
+              ref={inputRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") { e.preventDefault(); void saveRename(); }
+                else if (e.key === "Escape") setEditing(false);
+                else if (e.key === "ArrowUp") {
+                  if (history.length === 0) return;
+                  const next = Math.min(histIdx + 1, history.length - 1);
+                  setHistIdx(next);
+                  setDraft(history[next]);
+                  e.preventDefault();
+                } else if (e.key === "ArrowDown") {
+                  if (histIdx <= 0) { setHistIdx(-1); setDraft(workspace.title || ""); return; }
+                  const next = histIdx - 1;
+                  setHistIdx(next);
+                  setDraft(history[next]);
+                  e.preventDefault();
+                }
+              }}
+              onBlur={saveRename}
+              className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark bg-transparent border-b border-brand/50 focus:outline-none focus:ring-0 px-0.5"
+              onClick={(e) => e.stopPropagation()}
+            />
+          ) : (
+            <div className="group/title min-w-0 flex items-center gap-1">
+              <span
+                className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark cursor-pointer hover:underline decoration-brand/50"
+                onClick={startRename}
+                title="点击编辑任务名称"
+              >
+                {workspace.title || workspace.goal || workspace.id}
+              </span>
+              {onRename && (
+                <button
+                  type="button"
+                  onClick={startRename}
+                  className="opacity-0 group-hover/title:opacity-100 shrink-0 p-0.5 rounded hover:bg-surface-border/50 transition-opacity"
+                  title="编辑任务名称"
+                >
+                  <svg className="w-3 h-3 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
+          <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${statusClass(workspace.status)}`}>
+            {statusLabel(workspace.status)}
+          </span>
+        </div>
+        <p className="mt-1 line-clamp-2 text-xs text-ink-muted">{workspace.goal}</p>
+        <p className="mt-2 text-[11px] text-ink-muted">
+          {progress.done}/{progress.total} todos · {workspace.run_ids.length} runs · {formatDate(workspace.updated_at)}
+        </p>
+      </button>
+      <div className="flex shrink-0 flex-col justify-center border-l border-warmBorder/50 pr-2 pl-1 dark:border-warmBorder/15">
+        <button
+          type="button"
+          disabled={deleting}
+          title="删除此任务"
+          onClick={onDelete}
+          className="rounded-md px-2 py-1 text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40 dark:text-danger"
+        >
+          {deleting ? "…" : "删除"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -620,7 +743,7 @@ function OverviewPanel({
 
   return (
     <div className="grid gap-4 lg:grid-cols-4">
-      <section className="rounded-lg border border-surface-border bg-white p-4 panel-night lg:col-span-4">
+      <section className={`${WS_CARD} lg:col-span-4`}>
         {editing ? (
           <div className="flex flex-col gap-2">
             <textarea
@@ -669,9 +792,9 @@ function OverviewPanel({
       <MetricCard
         label="最近 Run"
         value={latestRun?.status ? ledgerRunStatusLabel(latestRun.status) : "—"}
-        hint={latestRun?.id ? compactLedgerId(String(latestRun.id)) : "暂无"}
+        hint={ledgerLatestRunCaption(ledger)}
       />
-      <section className="rounded-lg border border-surface-border bg-white p-4 panel-night lg:col-span-2">
+      <section className={`${WS_CARD} lg:col-span-2`}>
         <h3 className="text-sm font-semibold text-ink dark:text-onDark">下一步</h3>
         <div className="mt-3 space-y-2 text-sm text-ink-muted">
           {nextOverviewLines.map((line, i) => (
@@ -679,7 +802,7 @@ function OverviewPanel({
           ))}
         </div>
       </section>
-      <section className="rounded-lg border border-surface-border bg-white p-4 panel-night lg:col-span-2">
+      <section className={`${WS_CARD} lg:col-span-2`}>
         <h3 className="text-sm font-semibold text-ink dark:text-onDark">结果</h3>
         <div className="mt-3 space-y-2">
           {overviewResultRefs.length === 0 ? (
@@ -699,7 +822,7 @@ function OverviewPanel({
 
 function MetricCard({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (
-    <section className="rounded-lg border border-surface-border bg-white p-4 panel-night">
+    <section className={WS_CARD}>
       <p className="text-xs font-medium text-ink-muted">{label}</p>
       <p className="mt-2 text-2xl font-bold text-ink dark:text-onDark">{value}</p>
       <p className="mt-1 text-xs text-ink-muted">{hint}</p>
@@ -1144,7 +1267,7 @@ function AddContextPanel({
       ) : null}
       {showUnlockConfirm ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/60">
-          <div className="w-80 rounded-xl border border-surface-border bg-white p-5 shadow-xl panel-night dark:border-white/10">
+          <div className="w-80 rounded-xl border border-surface-border bg-white p-5 shadow-xl panel-night dark:border-goldNight-muted/35">
             <h3 className="text-sm font-semibold text-ink dark:text-onDark">确认解锁资料目录</h3>
             <p className="mt-2 text-xs leading-5 text-ink-muted">
               解锁后可以切换资料根目录。此操作可撤销。
@@ -1359,7 +1482,7 @@ function ContextGroup({
 }) {
   const empty = emptyHint ?? "暂无。";
   return (
-    <section className="rounded-lg border border-surface-border bg-white p-4 panel-night">
+    <section className={WS_CARD}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink dark:text-onDark">{title}</h3>
         <span className="shrink-0 rounded-full bg-surface-card px-2 py-0.5 text-xs tabular-nums text-ink-muted dark:bg-night-soft dark:text-onDark/60">{refs.length}</span>
@@ -2035,7 +2158,7 @@ function PlanPanel({
   return (
     <div className="space-y-4">
       {/* ── Plan: To Do / 已完成 ── */}
-      <section className="rounded-lg border border-surface-border bg-white p-4 panel-night">
+      <section className={WS_CARD}>
         <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h3 className="text-sm font-semibold text-ink dark:text-onDark">计划步骤</h3>
@@ -2102,7 +2225,7 @@ function PlanPanel({
       </section>
 
       {/* ── Right: Todos with sub-items & execute ── */}
-      <section className="rounded-lg border border-surface-border bg-white p-4 panel-night">
+      <section className={WS_CARD}>
         <div className="mb-1">
           <h3 className="text-sm font-semibold text-ink dark:text-onDark">其他待办</h3>
           <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
@@ -2585,6 +2708,12 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const [undoHistoryLoading, setUndoHistoryLoading] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [deletingWorkspaceId, setDeletingWorkspaceId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const [titleHistory, setTitleHistory] = useState<string[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
 
   const currentTab = selectedId ? (tabByWorkspaceId[selectedId] ?? "overview") : "overview";
   const setCurrentTab = (newTab: WorkspaceTab) => {
@@ -2732,6 +2861,42 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     }
   };
 
+  const handlePatchTitle = async (newTitle: string) => {
+    if (!selectedId) return;
+    setSavingTitle(true);
+    try {
+      const updated = await patchTaskWorkspace(selectedId, { title: newTitle });
+      setLedger((prev) => prev ? { ...prev, workspace: updated } : prev);
+      setWorkspaces((prev) => prev.map((w) => w.id === selectedId ? updated : w));
+      setTitleHistory((prev) => {
+        const next = [newTitle, ...prev.filter((t) => t !== newTitle)].slice(0, 20);
+        return next;
+      });
+      setEditingTitle(false);
+      setHistoryIndex(-1);
+      toast("任务名称已更新", "ok");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    } finally {
+      setSavingTitle(false);
+    }
+  };
+
+  const startEditTitle = () => {
+    if (!selectedWorkspace) return;
+    setTitleDraft(selectedWorkspace.title || "");
+    setEditingTitle(true);
+    setHistoryIndex(-1);
+    setTimeout(() => titleInputRef.current?.select(), 0);
+  };
+
+  const saveTitle = () => {
+    const val = titleDraft.trim();
+    if (val) void handlePatchTitle(val);
+  };
+
+  const cancelEditTitle = () => { setEditingTitle(false); setHistoryIndex(-1); };
+
   const handleContext = async (refId: string, action: "confirm" | "reject") => {
     if (!selectedId) return;
     setBusyRefId(refId);
@@ -2846,10 +3011,11 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   return (
     <>
       <div className="mx-auto flex max-w-7xl flex-col gap-4">
+      <div className={`${WS_PAGE_SHELL} flex flex-col gap-4 p-4 md:p-6`}>
       <header className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-ink dark:text-onDark">工作区</h1>
-          <p className="mt-1 text-sm text-ink-muted">任务工作空间是复杂任务的控制台；资料根目录是它可使用的文件范围。</p>
+          <h1 className="text-2xl font-bold text-ink dark:text-onDark">工作台</h1>
+          <p className="mt-1 text-sm text-ink-muted">复杂任务的控制台——资料根目录是本任务在磁盘上的上下文锚点，文件浏览与相对路径均以此为基准</p>
         </div>
         <div className="flex flex-wrap gap-2">
 
@@ -2868,27 +3034,28 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       )}
 
       {loading && workspaces.length === 0 ? (
-        <div className="rounded-lg border border-surface-border bg-white p-8 text-center text-sm text-ink-muted panel-night">
+        <div className={`${WS_CARD_LOOSE} text-center text-sm text-ink-muted`}>
           加载工作区...
         </div>
       ) : workspaces.length === 0 ? (
         <WorkspaceEmptyState onCreate={() => setShowCreate(true)} />
       ) : (
         <div className="grid min-h-[620px] gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className="rounded-lg border border-surface-border bg-surface-card p-3 dark:bg-night-soft">
+          <aside className={WS_ASIDE}>
             <div className="mb-3 flex items-center justify-between gap-2 px-1">
               <h2 className="text-sm font-semibold text-ink dark:text-onDark">任务</h2>
               <button type="button" className="text-xs font-semibold text-brand hover:underline" onClick={() => void refreshWorkspaces()}>
                 刷新
               </button>
             </div>
-            <WorkspaceList
-              workspaces={workspaces}
-              selectedId={selectedId}
-              onSelect={selectWorkspace}
-              onDelete={(wId) => void handleDeleteWorkspace(wId)}
-              deletingId={deletingWorkspaceId}
-            />
+              <WorkspaceList
+                workspaces={workspaces}
+                selectedId={selectedId}
+                onSelect={selectWorkspace}
+                onDelete={(wId) => void handleDeleteWorkspace(wId)}
+                deletingId={deletingWorkspaceId}
+                onRename={handlePatchTitle}
+              />
           </aside>
 
           <main className="min-w-0">
@@ -2896,11 +3063,58 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
               <WorkspaceEmptyState onCreate={() => setShowCreate(true)} />
             ) : (
               <div className="space-y-4">
-                <section className="rounded-lg border border-surface-border bg-white p-4 panel-night">
+                <section className={WS_CARD}>
                   <div className="flex flex-col gap-4">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-xl font-bold text-ink dark:text-onDark">{selectedWorkspace.title}</h2>
+                        {editingTitle ? (
+                          <input
+                            ref={titleInputRef}
+                            value={titleDraft}
+                            onChange={(e) => setTitleDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
+                              if (e.key === "Enter") { e.preventDefault(); saveTitle(); }
+                              else if (e.key === "Escape") cancelEditTitle();
+                              else if (e.key === "ArrowUp") {
+                                if (titleHistory.length === 0) return;
+                                const next = Math.min(historyIndex + 1, titleHistory.length - 1);
+                                setHistoryIndex(next);
+                                setTitleDraft(titleHistory[next]);
+                                e.preventDefault();
+                              } else if (e.key === "ArrowDown") {
+                                if (historyIndex <= 0) { setHistoryIndex(-1); setTitleDraft(selectedWorkspace?.title || ""); return; }
+                                const next = historyIndex - 1;
+                                setHistoryIndex(next);
+                                setTitleDraft(titleHistory[next]);
+                                e.preventDefault();
+                              }
+                            }}
+                            onBlur={saveTitle}
+                            className="text-xl font-bold text-ink dark:text-onDark bg-transparent border-b-2 border-brand/50 focus:outline-none focus:ring-0 px-1"
+                            disabled={savingTitle}
+                          />
+                        ) : (
+                          <div className="flex items-center gap-1.5 group/title">
+                            <h2
+                              className="text-xl font-bold text-ink dark:text-onDark cursor-pointer hover:underline decoration-brand/50"
+                              onClick={startEditTitle}
+                              title="点击编辑任务名称"
+                            >
+                              {selectedWorkspace.title}
+                            </h2>
+                            <button
+                              type="button"
+                              onClick={startEditTitle}
+                              className="opacity-0 group-hover/title:opacity-100 p-0.5 rounded hover:bg-surface-border/50 transition-opacity"
+                              title="编辑任务名称"
+                            >
+                              <svg className="w-3.5 h-3.5 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                              </svg>
+                            </button>
+                          </div>
+                        )}
                         <span className={`rounded-full border px-2 py-1 text-xs ${statusClass(selectedWorkspace.status)}`}>
                           {statusLabel(selectedWorkspace.status)}
                         </span>
@@ -2916,7 +3130,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             "rounded-lg px-3 py-2 text-sm font-semibold transition whitespace-nowrap",
                             currentTab === item.id
                               ? "bg-brand text-white"
-                              : "border border-surface-border text-ink-muted hover:border-brand/40 hover:text-ink dark:border-night-border dark:text-onDark/65 dark:hover:bg-night-highlight dark:hover:text-onDark",
+                              : "border border-warmBorder/80 bg-transparent text-ink-muted hover:border-brand/45 hover:text-ink dark:border-warmBorder/32 dark:text-onDark/65 dark:hover:bg-white/[0.04] dark:hover:text-onDark",
                           ].join(" ")}
                         >
                           {item.label}
@@ -2931,12 +3145,12 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             else void openUndoMenu();
                           }}
                           title="选择要回退到哪一步之前（该步之后的本地改动会一并撤销）；最多保留约 25 条记录"
-                          className="rounded-lg border border-surface-border px-3 py-2 text-sm font-semibold text-ink-muted transition hover:border-brand/40 hover:text-ink disabled:opacity-40 dark:border-night-border dark:text-onDark/70"
+                          className="rounded-lg border border-warmBorder/80 bg-transparent px-3 py-2 text-sm font-semibold text-ink-muted transition hover:border-brand/45 hover:text-ink disabled:opacity-40 dark:border-warmBorder/32 dark:text-onDark/70 dark:hover:bg-white/[0.04]"
                         >
                           {undoBusy ? "撤销中…" : `撤销${undoDepth > 0 ? ` (${undoDepth})` : ""}`}
                         </button>
                         {undoMenuOpen && (
-                          <div className="absolute right-0 z-30 mt-1 w-[min(92vw,22rem)] rounded-lg border border-surface-border bg-white p-2 shadow-lg dark:border-night-border panel-night">
+                          <div className="absolute right-0 z-30 mt-1 w-[min(92vw,22rem)] rounded-card border border-warmBorder/80 bg-white/95 p-2 shadow-xl backdrop-blur-md dark:border-warmBorder/25 dark:bg-[rgba(36,34,30,0.94)]">
                             <p className="mb-2 px-1 text-xs leading-relaxed text-ink-muted">
                               点选一条记录，将工作区恢复到<strong>该操作发生之前</strong>的状态（其后的改动会一并撤销）。
                             </p>
@@ -2976,7 +3190,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 </section>
 
                 {ledgerLoading && !ledger ? (
-                  <div className="rounded-lg border border-surface-border bg-white p-8 text-center text-sm text-ink-muted panel-night">
+                  <div className={`${WS_CARD_LOOSE} text-center text-sm text-ink-muted`}>
                     加载详情...
                   </div>
                 ) : !ledger ? (
@@ -3031,6 +3245,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         </div>
       )}
     </div>
+    </div>
 
     {selectedWorkspace ? (
       <WorkspaceChatPanel
@@ -3052,9 +3267,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       onClick={() => setChatOpen(true)}
       title="打开工作区助手"
     >
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-      </svg>
+      <BrandLogoAnimated tone="onBrand" size={26} className="h-[26px] w-[26px]" />
     </button>
     </>
   );

@@ -1,13 +1,19 @@
 import { NavLink } from "react-router-dom";
 import { BrandMark } from "./BrandMark";
+import {
+  UniFloIconSearch,
+  UniFloIconSettings,
+  UniFloIconSummarize,
+  UniFloIconWorkspace,
+} from "./UniFloIcons";
 
-const MOBILE: readonly { to: string; label: string; icon: "brand" | string }[] = [
-  { to: "/", label: "AI", icon: "brand" },
-  { to: "/workspace", label: "工作区", icon: "▰" },
-  { to: "/search", label: "搜索", icon: "◈" },
-  { to: "/summarize", label: "摘要", icon: "▶" },
-  { to: "/settings", label: "设置", icon: "◑" },
-];
+const MOBILE = [
+  { to: "/", label: "AI", kind: "brand" as const },
+  { to: "/workspace", label: "工作台", kind: "route" as const, Icon: UniFloIconWorkspace },
+  { to: "/search", label: "检索", kind: "route" as const, Icon: UniFloIconSearch },
+  { to: "/summarize", label: "提炼", kind: "route" as const, Icon: UniFloIconSummarize },
+  { to: "/settings", label: "调校", kind: "route" as const, Icon: UniFloIconSettings },
+] as const;
 
 export function BottomNav() {
   return (
@@ -30,10 +36,20 @@ export function BottomNav() {
             ].join(" ")
           }
         >
-          <span className="flex h-7 items-center justify-center text-lg text-charcoal dark:text-onDark">
-            {item.icon === "brand" ? <BrandMark className="h-5 w-5" /> : item.icon}
-          </span>
-          {item.label}
+          {({ isActive }) => (
+            <>
+              <span className="flex h-7 items-center justify-center text-charcoal dark:text-onDark">
+                {item.kind === "brand" ? (
+                  <BrandMark className="h-6 w-6" />
+                ) : (
+                  <span className={[!isActive ? "opacity-[0.72]" : "", "inline-flex"].filter(Boolean).join(" ")}>
+                    <item.Icon className="h-6 w-6" />
+                  </span>
+                )}
+              </span>
+              {item.label}
+            </>
+          )}
         </NavLink>
       ))}
     </nav>

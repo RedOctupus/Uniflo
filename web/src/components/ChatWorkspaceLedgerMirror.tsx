@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchWorkspaceLedger, type WorkspaceLedger } from "@/lib/api";
 import {
-  compactLedgerId,
   dedupeLedgerResultRefsMirror,
+  ledgerLatestRunCaption,
   ledgerNextStepLines,
   ledgerResultPreviewLine,
   ledgerRunStatusLabel,
@@ -54,7 +54,8 @@ export function ChatWorkspaceLedgerMirror({ workspaceId, refreshKey }: Props) {
       ? ledgerRunStatusLabel(latestRun.status)
       : "—"
     : "…";
-  const runHintDisplay = ledger && latestRun?.id ? compactLedgerId(String(latestRun.id)) : "暂无";
+  const runHintDisplay =
+    loading && !ledger ? "…" : ledger ? ledgerLatestRunCaption(ledger) : "暂无";
 
   const resultLines = ledger
     ? dedupeLedgerResultRefsMirror(ledger.result_refs)

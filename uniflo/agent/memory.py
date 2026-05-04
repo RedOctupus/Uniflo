@@ -33,12 +33,18 @@ if TYPE_CHECKING:
     from uniflo.session.manager import Session, SessionManager
 
 
+# Voice corrections file (Web UI): memory/VOICE_CORRECTIONS.md
+VOICE_CORRECTIONS_MARKER = "<!-- uniflo-voice-corrections:v1 -->"
+_VOICE_CORRECTIONS_JSON_FENCE_RE = re.compile(r"```json\s*([\s\S]*?)```", re.IGNORECASE)
+MAX_VOICE_CORRECTION_PAIRS = 180
+
+
 # ---------------------------------------------------------------------------
 # MemoryStore — pure file I/O layer
 # ---------------------------------------------------------------------------
 
 class MemoryStore:
-    """Pure file I/O for memory files: MEMORY.md, history.jsonl, SOUL.md, USER.md."""
+    """Pure file I/O for memory files: MEMORY.md, history.jsonl, SOUL.md, USER.md, VOICE_CORRECTIONS."""
 
     _DEFAULT_MAX_HISTORY = 1000
     _LEGACY_ENTRY_START_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2}[^\]]*)\]\s*")
@@ -61,7 +67,7 @@ class MemoryStore:
         self._corruption_logged = False  # rate-limit non-int cursor warning
         self._oversize_logged = False  # rate-limit oversized-entry warning
         self._git = GitStore(workspace, tracked_files=[
-            "SOUL.md", "USER.md", "memory/MEMORY.md",
+            "SOUL.md", "USER.md", "memory/MEMORY.md", "memory/VOICE_CORRECTIONS.md",
         ])
         self._maybe_migrate_legacy_history()
 
@@ -77,6 +83,97 @@ class MemoryStore:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return ""
+
+    @property
+    def voice_corrections_file(self) -> Path:
+        return self.memory_dir / "VOICE_CORRECTIONS.md"
+
+    @staticmethod
+    def parse_voice_corrections_document(text: str) -> list[dict[str, Any]]:
+        """Extract pairs from markdown document body."""
+        if not text.strip():
+            return []
+        m = _VOICE_CORRECTIONS_JSON_FENCE_RE.search(text)
+        if not m:
+            return []
+        try:
+            data = json.loads(m.group(1).strip())
+        except json.JSONDecodeError:
+            logger.warning("voice corrections: invalid JSON fenced block in VOICE_CORRECTIONS.md")
+            return []
+        if not isinstance(data, dict):
+            return []
+        pairs = data.get("pairs")
+        if not isinstance(pairs, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for item in pairs:
+            coerced = MemoryStore._coerce_voice_pair(item)
+            if coerced:
+                out.append(coerced)
+        return out
+
+    @staticmethod
+    def format_voice_corrections_document(pairs: list[dict[str, Any]]) -> str:
+        payload = json.dumps({"pairs": pairs}, ensure_ascii=False, indent=2)
+        return (
+            "# Voice corrections\n\n"
+            "UniFlo Web maintains this file when you edit speech recognition output "
+            "before sending. Do not edit the JSON block unless you know the format.\n\n"
+            f"{VOICE_CORRECTIONS_MARKER}\n"
+            "```json\n"
+            f"{payload}\n"
+            "```\n"
+        )
+
+    @staticmethod
+    def _coerce_voice_pair(obj: Any) -> dict[str, Any] | None:
+        if not isinstance(obj, dict):
+            return None
+        raw = obj.get("raw")
+        corrected = obj.get("corrected")
+        if not isinstance(raw, str) or not isinstance(corrected, str):
+            return None
+        raw_t, corr_t = raw.strip(), corrected.strip()
+        if len(raw_t) < 2 or len(corr_t) < 2 or raw_t == corr_t:
+            return None
+        ts_val = obj.get("ts")
+        try:
+            ts = int(float(ts_val))
+        except (TypeError, ValueError):
+            ts = int(datetime.now(tz=BEIJING_TZ).timestamp() * 1000)
+        hits_val = obj.get("hits", 1)
+        try:
+            hits = int(hits_val)
+        except (TypeError, ValueError):
+            hits = 1
+        hits = max(1, hits)
+        return {"raw": raw_t, "corrected": corr_t, "ts": ts, "hits": hits}
+
+    def read_voice_corrections(self) -> list[dict[str, Any]]:
+        """Return validated pairs (newest-first by ts)."""
+        raw_text = self.read_file(self.voice_corrections_file)
+        pairs = self.parse_voice_corrections_document(raw_text)
+        pairs.sort(key=lambda p: int(p.get("ts", 0)), reverse=True)
+        return pairs[:MAX_VOICE_CORRECTION_PAIRS]
+
+    def write_voice_corrections(self, pairs: list[Any]) -> int:
+        """Validate, cap length, write markdown file; optionally git commit."""
+        normalized: list[dict[str, Any]] = []
+        for item in pairs:
+            coerced = self._coerce_voice_pair(item)
+            if coerced:
+                normalized.append(coerced)
+        normalized.sort(key=lambda p: int(p.get("ts", 0)), reverse=True)
+        normalized = normalized[:MAX_VOICE_CORRECTION_PAIRS]
+        ensure_dir(self.memory_dir)
+        self.voice_corrections_file.write_text(
+            self.format_voice_corrections_document(normalized),
+            encoding="utf-8",
+        )
+        if self.git.is_initialized():
+            self.git.auto_commit("voice: update corrections")
+        return len(normalized)
 
     def _maybe_migrate_legacy_history(self) -> None:
         """One-time upgrade from legacy HISTORY.md to history.jsonl.

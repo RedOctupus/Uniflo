@@ -10,6 +10,8 @@ import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { useAppState } from "@/context/AppState";
 import { useChatSession } from "@/context/ChatSessionContext";
 import {
+  ensureVoiceCorrectionsLoaded,
+  formatVoiceCorrectionRecordedToast,
   recordVoiceCorrectionPair,
   runVoiceComposerPipeline,
 } from "@/lib/voiceCorrectionMemory";
@@ -116,6 +118,11 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
   const voiceAsrBaselineRef = useRef<string | null>(null);
   const pipelineFinalRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    void ensureVoiceCorrectionsLoaded();
+  }, [open]);
+
   const { listening, startListening } = useVoiceInput({
     onTranscript: (text) => setInput(text),
     prefixSourceRef: voicePrefixRef,
@@ -208,7 +215,13 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
       if (asr && memorySwitches.voiceCorrections) {
         const pf = (pipelineFinalRef.current?.trim() || asr).trim();
         if (t !== pf) {
-          recordVoiceCorrectionPair(asr, t);
+          try {
+            await recordVoiceCorrectionPair(asr, t);
+            toast(formatVoiceCorrectionRecordedToast(asr, t), "ok");
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            toast(`语音纠正记忆未写入磁盘：${msg}`, "err");
+          }
         }
       }
       voiceAsrBaselineRef.current = null;

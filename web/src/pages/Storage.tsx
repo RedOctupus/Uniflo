@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { Link } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { Toggle } from "@/components/Toggle";
+import { UniFloIconArrowRight } from "@/components/UniFloIcons";
 import {
   chatCompletionNonStream,
   deleteWorkspaceRoot,
@@ -520,7 +521,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <h1 className="text-2xl font-bold text-ink dark:text-white">存储</h1>
+        <h1 className="text-2xl font-bold text-ink dark:text-goldNight-bright">存储</h1>
         <div className="flex rounded-xl border border-surface-border bg-surface-card p-1 dark:bg-night-soft">
           <button
             type="button"
@@ -555,7 +556,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             「挂载盘」通过环境变量 <code className="text-ink">UNIFLO_WEB_EXTRA_ROOTS</code>{" "}
             声明本机已挂载的目录（如同步盘、外接盘）。配置为 JSON 数组，每项含{" "}
             <code className="text-ink">id</code>、<code className="text-ink">label</code>、
-            <code className="text-ink">path</code>。修改后需<strong className="text-ink dark:text-white">
+            <code className="text-ink">path</code>。修改后需<strong className="text-ink dark:text-goldNight-bright">
               {" "}
               重启
             </strong>
@@ -572,9 +573,10 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
           </p>
           <Link
             to="/settings/integrations"
-            className="inline-block text-sm font-semibold text-brand hover:underline"
+            className="inline-flex items-center gap-1 text-sm font-semibold text-brand hover:underline"
           >
-            查看服务与 MCP 运行状态 →
+            查看服务与 MCP 运行状态
+            <UniFloIconArrowRight className="h-3.5 w-3.5 shrink-0 opacity-85" aria-hidden />
           </Link>
         </div>
       )}
@@ -653,9 +655,9 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
           />
 
           <section className="border-t border-surface-border pt-8">
-            <h2 className="text-lg font-semibold text-ink dark:text-white">整理建议</h2>
+            <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">整理建议</h2>
             <p className="mt-2 text-sm text-ink-muted">
-              整理建议<strong className="text-ink dark:text-white"> 始终针对 AI 默认工作区 </strong>
+              整理建议<strong className="text-ink dark:text-goldNight-bright"> 始终针对 AI 默认工作区 </strong>
               （与上方「浏览位置」无关）。根据下方规则生成提示词，经 <code className="text-ink">uniflo serve</code>{" "}
               调用当前配置的 LLM（与 AI Home 相同）。
               {model && (
@@ -690,11 +692,11 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
               </div>
             )}
 
-            <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-white">整理规则（写入提示词）</h3>
+            <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-goldNight-bright">整理规则（写入提示词）</h3>
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 panel-night">
                 <div>
-                  <p className="font-medium text-ink dark:text-white">按内容主题</p>
+                  <p className="font-medium text-ink dark:text-goldNight-bright">按内容主题</p>
                   <p className="text-xs text-ink-muted">按类型或主题分文件夹</p>
                 </div>
                 <Toggle
@@ -705,7 +707,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
               </div>
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 panel-night">
                 <div>
-                  <p className="font-medium text-ink dark:text-white">按时间</p>
+                  <p className="font-medium text-ink dark:text-goldNight-bright">按时间</p>
                   <p className="text-xs text-ink-muted">按年/月归档</p>
                 </div>
                 <Toggle
@@ -716,7 +718,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
               </div>
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 panel-night">
                 <div>
-                  <p className="font-medium text-ink dark:text-white">自动标签</p>
+                  <p className="font-medium text-ink dark:text-goldNight-bright">自动标签</p>
                   <p className="text-xs text-ink-muted">在提示中请求标签建议</p>
                 </div>
                 <Toggle

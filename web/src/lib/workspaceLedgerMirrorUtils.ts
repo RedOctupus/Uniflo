@@ -46,6 +46,38 @@ export function compactLedgerId(id: string): string {
   return `${id.slice(0, 8)}…${id.slice(-4)}`;
 }
 
+const RUN_CAPTION_MAX = 96;
+
+function clipRunCaption(raw: string): string {
+  const t = raw.trim();
+  if (t.length <= RUN_CAPTION_MAX) return t;
+  return `${t.slice(0, RUN_CAPTION_MAX - 1)}…`;
+}
+
+/** 最近一轮运行的说明：优先用户原话，其次任务工作区目标，最后才用 run id。 */
+export function ledgerLatestRunCaption(ledger: WorkspaceLedger | null | undefined): string {
+  if (!ledger?.runs?.length) return "暂无";
+  const run = ledger.runs[0].run;
+  if (!run) return "暂无";
+
+  const rawInput = String((run as { input?: unknown }).input ?? "").trim();
+  const inputUnavailable = rawInput === "(input unavailable)" || rawInput === "";
+  if (rawInput && !inputUnavailable) {
+    return clipRunCaption(collapseMirrorWhitespace(rawInput));
+  }
+
+  const ws = ledger.workspace;
+  const fromWs = [ws.goal, ws.user_input, ws.title]
+    .map((x) => String(x ?? "").trim())
+    .find((x) => x.length > 0);
+  if (fromWs) {
+    return clipRunCaption(collapseMirrorWhitespace(fromWs));
+  }
+
+  const id = String(run.id ?? "").trim();
+  return id ? compactLedgerId(id) : "暂无";
+}
+
 const LEGACY_GENERIC_RESULT_TITLES = new Set([
   "Draft result",
   "Run result",
