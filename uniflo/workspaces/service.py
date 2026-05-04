@@ -425,6 +425,61 @@ _GENERATE_PLAN_SYSTEM = (
     "输出违反以上任一条都会导致解析失败。"
 )
 
+# Metadata flag: freshly auto-created workspaces await one server-side LLM short title pass.
+PENDING_LLM_WORKSPACE_TITLE_KEY = "pending_llm_title"
+
+
+def _sanitize_ai_short_title(raw: str) -> str | None:
+    """Align with web sanitizeAiShortListTitle: single-line short list title."""
+    if not isinstance(raw, str):
+        return None
+    s = " ".join(raw.strip().split())
+    s = re.sub(r'^[\"「『\s]+|[\"』」\s]+$', "", s).strip()
+    s = re.sub(r"^(标题|主题|会话|题目|任务)[：:\s]+", "", s, flags=re.IGNORECASE).strip()
+    parts = str(s).splitlines()
+    line = parts[0].strip() if parts else ""
+    s = line or s
+    if len(s) > 48:
+        s = f"{s[:45]}…"
+    if len(s) < 2:
+        return None
+    return s
+
+
+def _workspace_title_transcript_for_llm(record: TaskWorkspaceRecord) -> str:
+    """Match web buildWorkspaceTitleTranscript semantics (sans ledger-side runs excerpt)."""
+    chunks: list[str] = []
+    g = _clean_text(record.goal).strip()
+    u = _clean_text(record.user_input).strip()
+    if g:
+        chunks.append(f"【任务目标】\n{g}")
+    if u and u != g:
+        chunks.append(f"【用户输入】\n{u}")
+    raw_steps = (
+        record.execution_plan.get("steps")
+        if isinstance(record.execution_plan, dict)
+        else None
+    )
+    if isinstance(raw_steps, list) and raw_steps:
+        lines: list[str] = []
+        for i, st in enumerate(raw_steps[:24]):
+            if not isinstance(st, dict):
+                continue
+            name = str(st.get("name") or st.get("id") or "").strip() or f"步骤{i + 1}"
+            eo_raw = str(st.get("expected_output") or "").strip()
+            eo = eo_raw[:200] + ("…" if len(eo_raw) > 200 else "")
+            lines.append(f"- {name}（{eo}）" if eo else f"- {name}")
+        if lines:
+            chunks.append(f"【执行计划】\n" + "\n".join(lines))
+    todo_lines: list[str] = []
+    for todo in record.todos[:32]:
+        t = str(getattr(todo, "title", "") or "").strip()
+        if len(t) > 1:
+            todo_lines.append(f"- {t}")
+    if todo_lines:
+        chunks.append(f"【待办】\n" + "\n".join(todo_lines))
+    return ("\n\n".join(chunks))[:8000]
+
 
 def _new_ref_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
@@ -813,6 +868,81 @@ class TaskWorkspaceService:
             session_key=session_key,
         )
 
+    async def suggest_task_workspace_title_llm(
+        self,
+        transcript: str,
+        provider: "LLMProvider",
+    ) -> str | None:
+        text = _clean_text(transcript).strip()
+        if len(text) < 4:
+            return None
+        clipped = text[:8000]
+        prompt = (
+            "以下是一段「任务工作区」的概要信息（目标描述、执行计划、待办等）。请用 8～20 个字的简体中文概括该项任务的核心主题，"
+            "作为任务列表与工作台标题。\n"
+            "要求：只输出标题本身；不要引号、书名号、冒号、前缀（如「标题：」「任务：」）；不要换行；"
+            "不要用「任务工作区」等空泛套话敷衍。\n\n---\n"
+            f"{clipped}"
+        )
+        messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+        try:
+            response = await provider.chat_with_retry(
+                messages=messages,
+                tools=None,
+                max_tokens=96,
+                temperature=0.15,
+                reasoning_effort=None,
+            )
+        except Exception:
+            logger.exception("suggest_task_workspace_title_llm failed")
+            return None
+        if response.finish_reason == "error":
+            return None
+        raw = (response.content or "").strip()
+        if not raw:
+            reasoning = getattr(response, "reasoning_content", None)
+            if reasoning:
+                raw = str(reasoning).strip()
+        return _sanitize_ai_short_title(raw)
+
+    async def apply_pending_llm_workspace_title(
+        self,
+        workspace_id: str,
+        provider: "LLMProvider | None",
+    ) -> TaskWorkspaceRecord | None:
+        record = self.get(workspace_id)
+        if record is None or not record.metadata.get(PENDING_LLM_WORKSPACE_TITLE_KEY):
+            return record
+        meta_clear = dict(record.metadata)
+        meta_clear.pop(PENDING_LLM_WORKSPACE_TITLE_KEY, None)
+        transcript = _workspace_title_transcript_for_llm(record)
+        if provider is None or len(transcript.strip()) < 8:
+            try:
+                return self.update_fields(workspace_id, metadata=meta_clear)
+            except KeyError:
+                return record
+        try:
+            suggested = await self.suggest_task_workspace_title_llm(transcript, provider)
+            if suggested:
+                try:
+                    return self.update_fields(
+                        workspace_id,
+                        title=suggested,
+                        metadata=meta_clear,
+                        undo_label="AI 生成任务名称",
+                    )
+                except KeyError:
+                    return record
+            return self.update_fields(workspace_id, metadata=meta_clear)
+        except KeyError:
+            return record
+        except Exception:
+            logger.exception("apply_pending_llm_workspace_title failed for {}", workspace_id)
+            try:
+                return self.update_fields(workspace_id, metadata=meta_clear)
+            except KeyError:
+                return record
+
     def get(self, workspace_id: str) -> TaskWorkspaceRecord | None:
         return self.store.get(workspace_id)
 
@@ -947,7 +1077,11 @@ class TaskWorkspaceService:
             session_key=session_key,
         )
         self.bootstrap_workspace(record.id, user_input)
-        return record
+        fresh = self.get(record.id) or record
+        return self.update_fields(
+            fresh.id,
+            metadata={**fresh.metadata, PENDING_LLM_WORKSPACE_TITLE_KEY: True},
+        )
 
     def bootstrap_workspace(self, workspace_id: str, user_input: str) -> TaskWorkspaceRecord:
         record = self.get(workspace_id)

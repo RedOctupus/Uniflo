@@ -71,7 +71,11 @@ from uniflo.utils.progress_events import (
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
 from uniflo.workspaces.hook import TaskWorkspaceHook
-from uniflo.workspaces.service import TaskWorkspaceService, build_user_turns_match_query_from_messages
+from uniflo.workspaces.service import (
+    PENDING_LLM_WORKSPACE_TITLE_KEY,
+    TaskWorkspaceService,
+    build_user_turns_match_query_from_messages,
+)
 
 if TYPE_CHECKING:
     from uniflo.config.schema import ChannelsConfig, ExecToolConfig, ToolsConfig, WebToolsConfig
@@ -1065,6 +1069,13 @@ class AgentLoop:
             )
             if auto_workspace is not None:
                 task_workspace_id = auto_workspace.id
+                if auto_workspace.metadata.get(PENDING_LLM_WORKSPACE_TITLE_KEY):
+                    try:
+                        await self.context.task_workspaces.apply_pending_llm_workspace_title(
+                            task_workspace_id, self.provider
+                        )
+                    except Exception:
+                        logger.exception("apply_pending_llm_workspace_title after ensure_for_task failed")
         run_ledger_workspace_id = (
             None if omit_ledger and explicit_ws_binding else task_workspace_id
         )

@@ -36,7 +36,7 @@ from uniflo.utils.media_decode import (
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
 from uniflo.config.schema import GithubIssueWatchConfig
-from uniflo.workspaces.service import TaskWorkspaceService
+from uniflo.workspaces.service import PENDING_LLM_WORKSPACE_TITLE_KEY, TaskWorkspaceService, _workspace_title_transcript_for_llm
 
 __all__ = (
     "MAX_FILE_SIZE",
@@ -1646,15 +1646,34 @@ async def handle_create_workspace(request: web.Request) -> web.Response:
     status = body.get("status") or "active"
     if not isinstance(status, str):
         return _error_json(400, "Field 'status' must be a string when provided")
-    record = _workspace_service(request).create(
-        title=title or goal[:80],
+    has_explicit_title = isinstance(title, str) and bool(title.strip())
+    initial_title = (
+        goal[:80].strip() if isinstance(goal, str) and goal.strip() else "Untitled workspace"
+    )
+    if has_explicit_title:
+        initial_title = title.strip()
+    svc = _workspace_service(request)
+    record = svc.create(
+        title=initial_title,
         goal=goal,
         user_input=user_input or goal,
         status=status,
         session_key=body.get("session_key") if isinstance(body.get("session_key"), str) else None,
     )
-    _workspace_service(request).bootstrap_workspace(record.id, user_input or goal)
-    record = _workspace_service(request).get(record.id) or record
+    svc.bootstrap_workspace(record.id, user_input or goal)
+    record = svc.get(record.id) or record
+    if not has_explicit_title:
+        transcript = _workspace_title_transcript_for_llm(record)
+        if len(transcript.strip()) >= 8:
+            try:
+                provider = request.app["agent_loop"].provider
+                suggested = await svc.suggest_task_workspace_title_llm(transcript, provider)
+                if suggested:
+                    record = svc.update_fields(
+                        record.id, title=suggested, undo_label="AI 生成任务名称"
+                    )
+            except Exception as exc:
+                logger.warning("workspace create LLM title skipped: {}", exc)
     return web.json_response(record.to_dict(), status=201)
 
 

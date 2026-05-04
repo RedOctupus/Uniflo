@@ -958,7 +958,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
               <h1 className="font-display mt-8 text-balance text-4xl font-normal tracking-display text-charcoal dark:text-onDark md:text-6xl md:tracking-hero">
                 {HERO_SLIDES[slideIndex].headline}
               </h1>
-              <p className="mt-4 max-w-lg text-pretty text-lg font-normal leading-relaxed text-caption dark:text-onDark/75">
+              <p className="mx-auto mt-4 max-w-lg text-center text-pretty text-lg font-normal leading-relaxed text-caption dark:text-onDark/75">
                 {HERO_SLIDES[slideIndex].subline}
               </p>
             </div>

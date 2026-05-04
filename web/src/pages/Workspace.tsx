@@ -8,11 +8,13 @@ import {
   createWorkspaceRoot,
   deleteTaskWorkspace,
   deleteWorkspaceRoot,
+  fetchModelId,
   fetchTaskWorkspaces,
   fetchWorkspaceLedger,
   fetchWorkspaceList,
   appendPlanStep,
   fetchWorkspaceUndoHistory,
+  generateTaskWorkspaceTitle,
   generateWorkspacePlan,
   lockWorkspaceRoot,
   rejectWorkspaceContext,
@@ -281,6 +283,15 @@ function friendlyTraceTitle(type: string | undefined): string {
   return TRACE_STEP_TITLES[t] ?? humanizeIdentifier(t);
 }
 
+/** 任务列表行的展示文案：标题为空时用 goal / workspace id 兜底；进入编辑时初始值须与此一致，否则会变成「点开是空的、松开又变回 id」 */
+function workspaceListLabel(w: TaskWorkspaceRecord): string {
+  const title = String(w.title ?? "").trim();
+  if (title) return title;
+  const goal = String(w.goal ?? "").trim();
+  if (goal) return goal;
+  return w.id;
+}
+
 /** 运行卡片上用于替代「运行编号」的可读上下文：任务名 +（可选）目标，避免复述同一句用户提问 */
 function runCardTaskContext(workspace: TaskWorkspaceRecord, runInput: string): { taskName?: string; taskGoal?: string } {
   const input = runInput.trim();
@@ -394,6 +405,50 @@ function contextDescriptionPreview(raw: string | null | undefined, maxLen: numbe
 function planSteps(workspace: TaskWorkspaceRecord | null): Array<Record<string, unknown>> {
   const raw = workspace?.execution_plan?.steps;
   return Array.isArray(raw) ? raw.filter(isRecord) : [];
+}
+
+/** 供 AI 总结任务名：拼接目标、计划、待办与近期运行输入（与对话总结标题同源思路） */
+function buildWorkspaceTitleTranscript(
+  workspace: TaskWorkspaceRecord,
+  ledger: WorkspaceLedger | null,
+  selectedId: string,
+): string {
+  const lw = ledger && ledger.workspace.id === selectedId ? ledger : null;
+  const chunks: string[] = [];
+  const g = String(workspace.goal ?? "").trim();
+  const u = String(workspace.user_input ?? "").trim();
+  if (g) chunks.push(`【任务目标】\n${g}`);
+  if (u && u !== g) chunks.push(`【用户输入】\n${u}`);
+  const steps = planSteps(workspace);
+  if (steps.length) {
+    const lines = steps.slice(0, 24).map((s, i) => {
+      const name = String(s.name ?? s.id ?? "").trim() || `步骤${i + 1}`;
+      const eo = String(s.expected_output ?? "").trim();
+      const head = eo.length > 200 ? `${eo.slice(0, 197)}…` : eo;
+      return head ? `- ${name}（${head}）` : `- ${name}`;
+    });
+    chunks.push(`【执行计划】\n${lines.join("\n")}`);
+  }
+  const todos = lw?.todos ?? workspace.todos;
+  if (todos.length) {
+    const lines = todos
+      .slice(0, 32)
+      .map((t) => `- ${String(t.title ?? "").trim()}`)
+      .filter((line) => line.length > 2);
+    if (lines.length) chunks.push(`【待办】\n${lines.join("\n")}`);
+  }
+  if (lw?.runs?.length) {
+    const runLines: string[] = [];
+    for (const item of lw.runs.slice(0, 4)) {
+      const run = item.run;
+      if (!run) continue;
+      const inp = typeof run.input === "string" ? run.input.trim() : "";
+      if (!inp) continue;
+      runLines.push(`- ${inp.length > 360 ? `${inp.slice(0, 357)}…` : inp}`);
+    }
+    if (runLines.length) chunks.push(`【近期运行输入节选】\n${runLines.join("\n")}`);
+  }
+  return chunks.join("\n\n").slice(0, 8000);
 }
 
 type PlanChecklistItem = { id: string; title: string; done: boolean };
@@ -587,7 +642,7 @@ function WorkspaceCard({
 
   const startRename = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setDraft(workspace.title || "");
+    setDraft(workspaceListLabel(workspace));
     setEditing(true);
     setHistIdx(-1);
   };
@@ -635,7 +690,7 @@ function WorkspaceCard({
                   setDraft(history[next]);
                   e.preventDefault();
                 } else if (e.key === "ArrowDown") {
-                  if (histIdx <= 0) { setHistIdx(-1); setDraft(workspace.title || ""); return; }
+                  if (histIdx <= 0) { setHistIdx(-1); setDraft(workspaceListLabel(workspace)); return; }
                   const next = histIdx - 1;
                   setHistIdx(next);
                   setDraft(history[next]);
@@ -653,7 +708,7 @@ function WorkspaceCard({
                 onClick={startRename}
                 title="点击编辑任务名称"
               >
-                {workspace.title || workspace.goal || workspace.id}
+                {workspaceListLabel(workspace)}
               </span>
               {onRename && (
                 <button
@@ -2714,6 +2769,10 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const titleInputRef = useRef<HTMLInputElement>(null);
   const [titleHistory, setTitleHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
+  /** 与 AI 首页会话标题总结同源：调 /v1/chat/completions（不传 session_id） */
+  const [summarizeTitleModel, setSummarizeTitleModel] = useState<string | null>(null);
+  const [workspaceTitleGenBusy, setWorkspaceTitleGenBusy] = useState(false);
+  const workspaceTitleGenBusyRef = useRef(false);
 
   const currentTab = selectedId ? (tabByWorkspaceId[selectedId] ?? "overview") : "overview";
   const setCurrentTab = (newTab: WorkspaceTab) => {
@@ -2778,6 +2837,10 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   useEffect(() => {
     setUndoMenuOpen(false);
   }, [selectedId]);
+
+  useEffect(() => {
+    void fetchModelId().then(setSummarizeTitleModel).catch(() => setSummarizeTitleModel(null));
+  }, []);
 
   const selectedWorkspace =
     ledger?.workspace?.id === selectedId
@@ -2861,20 +2924,36 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     }
   };
 
-  const handlePatchTitle = async (newTitle: string) => {
-    if (!selectedId) return;
+  const handlePatchTitle = async (
+    newTitle: string,
+    opts?: {
+      workspaceId?: string;
+      successToast?: string | false;
+      successToastKind?: "ok" | "info" | "err";
+    },
+  ) => {
+    const targetId = opts?.workspaceId ?? selectedId;
+    if (!targetId) return;
     setSavingTitle(true);
     try {
-      const updated = await patchTaskWorkspace(selectedId, { title: newTitle });
-      setLedger((prev) => prev ? { ...prev, workspace: updated } : prev);
-      setWorkspaces((prev) => prev.map((w) => w.id === selectedId ? updated : w));
+      const updated = await patchTaskWorkspace(targetId, { title: newTitle });
+      setLedger((prev) =>
+        prev && prev.workspace.id === targetId ? { ...prev, workspace: updated } : prev,
+      );
+      setWorkspaces((prev) => prev.map((w) => (w.id === targetId ? updated : w)));
       setTitleHistory((prev) => {
         const next = [newTitle, ...prev.filter((t) => t !== newTitle)].slice(0, 20);
         return next;
       });
-      setEditingTitle(false);
-      setHistoryIndex(-1);
-      toast("任务名称已更新", "ok");
+      if (targetId === selectedId) {
+        setEditingTitle(false);
+        setHistoryIndex(-1);
+      }
+      const msg =
+        opts?.successToast === false ? null : (opts?.successToast ?? "任务名称已更新");
+      if (typeof msg === "string" && msg.trim()) {
+        toast(msg, opts?.successToastKind ?? "ok");
+      }
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -2882,9 +2961,56 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     }
   };
 
+  const runSummarizeWorkspaceTitle = async () => {
+    if (!selectedWorkspace || !selectedId) return;
+    if (workspaceTitleGenBusyRef.current) return;
+    const transcript = buildWorkspaceTitleTranscript(selectedWorkspace, ledger, selectedId).trim();
+    const goalHead = String(selectedWorkspace.goal ?? "").trim().slice(0, 48);
+    const fallbackRaw =
+      goalHead ||
+      workspaceListLabel(selectedWorkspace).slice(0, 48) ||
+      "任务";
+    const fallback = fallbackRaw.trim().length >= 2 ? fallbackRaw.trim().slice(0, 48) : "任务";
+
+    workspaceTitleGenBusyRef.current = true;
+    setWorkspaceTitleGenBusy(true);
+    try {
+      if (transcript.length < 8) {
+        await handlePatchTitle(fallback, {
+          successToast: "任务信息较短，已用语义节选作为名称",
+          successToastKind: "info",
+        });
+        return;
+      }
+      if (!summarizeTitleModel) {
+        await handlePatchTitle(fallback, {
+          successToast: "当前无可用模型，已用任务描述节选作为名称",
+          successToastKind: "info",
+        });
+        return;
+      }
+      try {
+        const title = await generateTaskWorkspaceTitle(summarizeTitleModel, transcript);
+        if (title) {
+          await handlePatchTitle(title, { successToast: "已根据任务内容总结名称" });
+          return;
+        }
+      } catch {
+        /* fall through */
+      }
+      await handlePatchTitle(fallback, {
+        successToast: "概括未完成，已用任务描述节选作为名称",
+        successToastKind: "info",
+      });
+    } finally {
+      workspaceTitleGenBusyRef.current = false;
+      setWorkspaceTitleGenBusy(false);
+    }
+  };
+
   const startEditTitle = () => {
     if (!selectedWorkspace) return;
-    setTitleDraft(selectedWorkspace.title || "");
+    setTitleDraft(workspaceListLabel(selectedWorkspace));
     setEditingTitle(true);
     setHistoryIndex(-1);
     setTimeout(() => titleInputRef.current?.select(), 0);
@@ -2892,7 +3018,11 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
   const saveTitle = () => {
     const val = titleDraft.trim();
-    if (val) void handlePatchTitle(val);
+    if (!val) {
+      cancelEditTitle();
+      return;
+    }
+    void handlePatchTitle(val);
   };
 
   const cancelEditTitle = () => { setEditingTitle(false); setHistoryIndex(-1); };
@@ -3054,7 +3184,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 onSelect={selectWorkspace}
                 onDelete={(wId) => void handleDeleteWorkspace(wId)}
                 deletingId={deletingWorkspaceId}
-                onRename={handlePatchTitle}
+                onRename={(wId, t) => void handlePatchTitle(t, { workspaceId: wId })}
               />
           </aside>
 
@@ -3083,7 +3213,11 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                                 setTitleDraft(titleHistory[next]);
                                 e.preventDefault();
                               } else if (e.key === "ArrowDown") {
-                                if (historyIndex <= 0) { setHistoryIndex(-1); setTitleDraft(selectedWorkspace?.title || ""); return; }
+                                if (historyIndex <= 0) {
+                                  setHistoryIndex(-1);
+                                  setTitleDraft(selectedWorkspace ? workspaceListLabel(selectedWorkspace) : "");
+                                  return;
+                                }
                                 const next = historyIndex - 1;
                                 setHistoryIndex(next);
                                 setTitleDraft(titleHistory[next]);
@@ -3101,7 +3235,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                               onClick={startEditTitle}
                               title="点击编辑任务名称"
                             >
-                              {selectedWorkspace.title}
+                              {workspaceListLabel(selectedWorkspace)}
                             </h2>
                             <button
                               type="button"
@@ -3115,6 +3249,22 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             </button>
                           </div>
                         )}
+                        {!editingTitle ? (
+                          <button
+                            type="button"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-surfaceSoft text-[15px] leading-none transition hover:border-brand/40 hover:bg-surfaceCard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-45 dark:border-night-border dark:bg-night-soft dark:hover:bg-night-highlight"
+                            title={
+                              summarizeTitleModel
+                                ? "根据当前任务目标、计划与待办自动总结名称"
+                                : "需要 uniflo serve 可用模型；否则将用语义节选作为名称"
+                            }
+                            aria-label="根据任务内容自动总结名称"
+                            disabled={workspaceTitleGenBusy || savingTitle}
+                            onClick={() => void runSummarizeWorkspaceTitle()}
+                          >
+                            {workspaceTitleGenBusy ? "…" : "✨"}
+                          </button>
+                        ) : null}
                         <span className={`rounded-full border px-2 py-1 text-xs ${statusClass(selectedWorkspace.status)}`}>
                           {statusLabel(selectedWorkspace.status)}
                         </span>

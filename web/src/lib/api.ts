@@ -240,20 +240,38 @@ export async function generateSessionTitle(
     trimmed.slice(0, 8000),
   ].join("\n");
   const { content: raw } = await chatCompletionNonStream(model, prompt, undefined, { timeoutMs: 35_000 });
-  return sanitizeSessionTitle(raw);
+  return sanitizeAiShortListTitle(raw);
 }
 
-function sanitizeSessionTitle(raw: string): string | null {
+/** 会话 / 任务工作区列表用：清洗模型返回的单行短标题 */
+export function sanitizeAiShortListTitle(raw: string): string | null {
   let s = raw
     .trim()
     .replace(/^[\s"「『]+|[\s"』」]+$/g, "")
-    .replace(/^(标题|主题|会话|题目)[：:\s]*/i, "")
+    .replace(/^(标题|主题|会话|题目|任务)[：:\s]*/i, "")
     .replace(/\s+/g, " ");
   const line = s.split(/\r?\n/)[0]?.trim() ?? "";
   s = line || s;
   if (s.length > 48) s = `${s.slice(0, 45)}…`;
   if (s.length < 2) return null;
   return s;
+}
+
+/** 根据任务工作区摘录（目标、计划、待办等）生成简短任务名；不传 session_id，避免干扰对话链 */
+export async function generateTaskWorkspaceTitle(
+  model: string,
+  transcript: string,
+): Promise<string | null> {
+  const trimmed = transcript.trim();
+  if (trimmed.length < 4) return null;
+  const prompt = [
+    "以下是一段「任务工作区」的概要信息（目标描述、执行计划、待办等）。请用 8～20 个字的简体中文概括该项任务的核心主题，作为任务列表与工作台标题。",
+    "要求：只输出标题本身；不要引号、书名号、冒号、前缀（如「标题：」「任务：」）；不要换行；不要用「任务工作区」等空泛套话敷衍。",
+    "\n---\n",
+    trimmed.slice(0, 8000),
+  ].join("\n");
+  const { content: raw } = await chatCompletionNonStream(model, prompt, undefined, { timeoutMs: 35_000 });
+  return sanitizeAiShortListTitle(raw);
 }
 
 /** 单条 SSE data 行解析结果（可与正文并行流式） */

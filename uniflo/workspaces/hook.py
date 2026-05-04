@@ -11,7 +11,12 @@ from loguru import logger
 from uniflo.agent.hook import AgentHook, AgentHookContext
 from uniflo.runs.service import RunStore
 from uniflo.trace.store import TraceStore
-from uniflo.workspaces.service import TaskWorkspaceService, _looks_like_lightweight_info_query, build_user_turns_match_query_from_messages
+from uniflo.workspaces.service import (
+    TaskWorkspaceService,
+    _looks_like_lightweight_info_query,
+    _workspace_title_transcript_for_llm,
+    build_user_turns_match_query_from_messages,
+)
 
 
 def _parse_json_object(value: Any) -> dict[str, Any] | None:
@@ -66,7 +71,7 @@ class TaskWorkspaceHook(AgentHook):
                 if self.force_task_workspace and not _looks_like_lightweight_info_query(
                     self._latest_user_input(context.messages)
                 ):
-                    workspace_id = self._create_draft_workspace(context)
+                    workspace_id = await self._create_draft_workspace_async(context)
                     self.workspace_id = workspace_id
                     self.trace_store.append(
                         run_id,
@@ -179,7 +184,7 @@ class TaskWorkspaceHook(AgentHook):
                     return True
         return False
 
-    def _create_draft_workspace(self, context: AgentHookContext) -> str:
+    async def _create_draft_workspace_async(self, context: AgentHookContext) -> str:
         latest = self._latest_user_input(context.messages)
         seed = build_user_turns_match_query_from_messages(
             context.messages, pending_user_text=latest
@@ -204,7 +209,23 @@ class TaskWorkspaceHook(AgentHook):
             self.workspace_service.bootstrap_workspace(record.id, latest or seed)
         except Exception:
             logger.exception("TaskWorkspaceHook bootstrap failed for {}", record.id)
-        return record.id
+        wid = record.id
+        fresh = self.workspace_service.get(wid) or record
+        if self._agent_loop is not None:
+            transcript = _workspace_title_transcript_for_llm(fresh)
+            if len(transcript.strip()) >= 8:
+                try:
+                    suggested = await self.workspace_service.suggest_task_workspace_title_llm(
+                        transcript,
+                        self._agent_loop.provider,
+                    )
+                    if suggested:
+                        self.workspace_service.update_fields(
+                            wid, title=suggested, undo_label="AI 生成任务名称"
+                        )
+                except Exception:
+                    logger.exception("TaskWorkspaceHook LLM workspace title failed for {}", wid)
+        return wid
 
     @staticmethod
     def _latest_user_input(messages: list[dict[str, Any]]) -> str:
