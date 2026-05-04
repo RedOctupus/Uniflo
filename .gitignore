@@ -65,10 +65,14 @@ skills/*
 !skills/README.md
 !skills/builtin/
 !skills/builtin/**
+skills/builtin/.DS_Store
+skills/builtin/**/.DS_Store
 skills/builtin/**/__pycache__/
 skills/builtin/**/*.pyc
 !skills/default/
 !skills/default/**
+skills/default/.DS_Store
+skills/default/**/.DS_Store
 !skills/user/
 skills/user/*
 !skills/user/README.md
