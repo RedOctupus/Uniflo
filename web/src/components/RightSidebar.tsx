@@ -121,7 +121,10 @@ export function RightSidebar() {
                     <button
                       type="button"
                       title={s.title}
-                      onClick={() => switchSession(s.id)}
+                      onClick={() => {
+                        switchSession(s.id);
+                        if (!onChatHome) navigate("/");
+                      }}
                       className="min-w-0 flex-1 text-left"
                     >
                       <span

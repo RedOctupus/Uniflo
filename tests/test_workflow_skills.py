@@ -21,6 +21,9 @@ from uniflo.trace.store import TraceStore
 
 
 class FakeProvider(LLMProvider):
+    def __init__(self) -> None:
+        super().__init__()
+
     async def chat(
         self,
         messages: list[dict],
@@ -194,10 +197,90 @@ def test_workflow_tool_render_returns_path_content_without_writing(tmp_path: Pat
     assert not Path(payload["path"]).exists()
 
 
+def test_workflow_tool_plan_capabilities_returns_required_structure(tmp_path: Path):
+    tool = WorkflowTool(workspace=tmp_path / "workspace")
+
+    raw = asyncio.run(
+        tool.execute(
+            action="plan_capabilities",
+            plan={
+                "task": "Compare several local documents, identify conflicts, and produce a closure checklist.",
+                "context": "Local markdown and text files are available in the workspace.",
+            },
+        )
+    )
+    payload = json.loads(raw)
+
+    assert payload["ok"] is True
+    assert payload["errors"] == []
+    capability_plan = payload["plan"]
+    assert set(capability_plan) >= {
+        "task_type",
+        "stages",
+        "required_capabilities",
+        "local_skill_queries",
+        "tool_candidates",
+        "reasoning_steps",
+        "missing_inputs",
+    }
+    assert capability_plan["task_type"] == "multi_step_task"
+    assert capability_plan["stages"]
+    assert capability_plan["required_capabilities"]
+    assert capability_plan["local_skill_queries"]
+    assert "read_file" in capability_plan["tool_candidates"]
+
+
+def test_workflow_tool_plan_capabilities_rejects_missing_task(tmp_path: Path):
+    tool = WorkflowTool(workspace=tmp_path / "workspace")
+
+    raw = asyncio.run(tool.execute(action="plan_capabilities", plan={"context": "notes only"}))
+    payload = json.loads(raw)
+
+    assert payload["ok"] is False
+    assert payload["plan"] is None
+    assert "plan.task or plan.goal is required" in payload["errors"]
+
+
 def test_workflow_tool_schema_is_json_serializable(tmp_path: Path):
     tool = WorkflowTool(workspace=tmp_path / "workspace")
 
     json.dumps(tool.to_schema())
+
+
+def test_workflow_tool_schema_includes_plan_capabilities(tmp_path: Path):
+    tool = WorkflowTool(workspace=tmp_path / "workspace")
+
+    schema = tool.to_schema()
+    enum = schema["function"]["parameters"]["properties"]["action"]["enum"]
+
+    assert "plan_capabilities" in enum
+
+
+def test_lifecycle_docs_capture_capability_planning_and_clawhub_bounds():
+    workflow_text = Path("skills/builtin/workflow-lifecycle/SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    skill_text = Path("skills/builtin/skill-lifecycle/SKILL.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "assets.search" in workflow_text
+    assert "workflow.plan_capabilities" in workflow_text
+    assert "local skills" in workflow_text
+    assert "local tools" in workflow_text
+    assert "skill-lifecycle" in workflow_text
+    assert "workflow.validate_plan" in workflow_text
+    assert (
+        workflow_text.index("assets.search")
+        < workflow_text.index("workflow.plan_capabilities")
+        < workflow_text.index("local skills")
+    )
+
+    assert "bounded/focused ClawHub search" in skill_text
+    assert "Usually run 1-3 searches" in skill_text
+    assert "maximum 5 searches" in skill_text
+    assert "ask the user whether to install" in skill_text
+    assert "Ask whether to create a first-level skill if no candidate works" in skill_text
 
 
 def test_run_tracking_hook_records_workflow_planned(tmp_path: Path):

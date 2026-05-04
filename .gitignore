@@ -66,6 +66,8 @@ skills/*
 !skills/README.md
 !skills/builtin/
 !skills/builtin/**
+skills/builtin/**/__pycache__/
+skills/builtin/**/*.pyc
 !skills/default/
 !skills/default/**
 !skills/user/

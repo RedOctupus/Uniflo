@@ -20,10 +20,13 @@ from uniflo.agent.workflow import (
         {
             "action": StringSchema(
                 "Workflow action to run",
-                enum=["validate_plan", "render_second_level_skill"],
+                enum=["plan_capabilities", "validate_plan", "render_second_level_skill"],
             ),
             "plan": ObjectSchema(
-                description="Workflow plan object to validate or render",
+                description=(
+                    "Workflow plan object to validate or render, or a capability "
+                    "planning request for action='plan_capabilities'"
+                ),
                 additional_properties=True,
             ),
             "name": StringSchema("Application name for render_second_level_skill"),
@@ -47,8 +50,8 @@ class WorkflowTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Validate temporary multi-step workflows and render confirmed workflow "
-            "Applications as second-level skills. This tool never writes files; "
+            "Plan capabilities, validate temporary multi-step workflows, and render "
+            "confirmed workflow Applications as second-level skills. This tool never writes files; "
             "rendering returns path/content for write_file. Use action='render_second_level_skill' "
             "only after the user has explicitly confirmed saving the completed workflow as an Application."
         )
@@ -62,6 +65,17 @@ class WorkflowTool(Tool):
         result_summary: str | None = None,
         **kwargs: Any,
     ) -> str:
+        if action == "plan_capabilities":
+            capability_plan, errors = self._plan_capabilities(plan)
+            return json.dumps(
+                {
+                    "ok": not errors,
+                    "errors": errors,
+                    "plan": capability_plan if not errors else None,
+                },
+                ensure_ascii=False,
+            )
+
         if action == "validate_plan":
             normalized, errors = validate_workflow_plan(plan)
             return json.dumps(
@@ -113,3 +127,68 @@ class WorkflowTool(Tool):
             },
             ensure_ascii=False,
         )
+
+    @staticmethod
+    def _text_field(plan: dict[str, Any], *keys: str) -> str:
+        for key in keys:
+            value = plan.get(key)
+            if isinstance(value, str) and value.strip():
+                return " ".join(value.split())
+        return ""
+
+    @classmethod
+    def _plan_capabilities(cls, plan: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+        if not isinstance(plan, dict):
+            return None, ["plan must be an object"]
+
+        task = cls._text_field(plan, "task", "goal")
+        if not task:
+            return None, ["plan.task or plan.goal is required"]
+
+        context = cls._text_field(plan, "context")
+        task_query = task[:120]
+        local_queries = [
+            task_query,
+            f"{task_query} analysis",
+            f"{task_query} report",
+        ]
+        if context:
+            local_queries.append(context[:120])
+
+        capability_plan = {
+            "task_type": "multi_step_task",
+            "stages": [
+                {
+                    "id": "inspect_inputs",
+                    "purpose": "Identify available inputs, constraints, and existing reusable local capabilities.",
+                },
+                {
+                    "id": "apply_capabilities",
+                    "purpose": "Use the selected skills, tools, or reasoning steps to complete the task.",
+                },
+                {
+                    "id": "synthesize_output",
+                    "purpose": "Combine intermediate results into the final user-facing output.",
+                },
+            ],
+            "required_capabilities": [
+                "input inspection",
+                "task-specific analysis",
+                "output synthesis",
+            ],
+            "local_skill_queries": local_queries,
+            "tool_candidates": [
+                "list_dir",
+                "glob",
+                "grep",
+                "read_file",
+            ],
+            "reasoning_steps": [
+                "Map the request to first-level capabilities.",
+                "Decide whether local skills and tools fully cover those capabilities.",
+                "If capabilities are complete, validate a temporary workflow before execution.",
+                "If a first-level capability is missing, follow skill-lifecycle before workflow validation.",
+            ],
+            "missing_inputs": [],
+        }
+        return capability_plan, []

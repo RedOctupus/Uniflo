@@ -8,7 +8,8 @@
     "dev:all": "concurrently -k -n api,vite -c blue,magenta \"cd .. && python3 -m uniflo serve --host 127.0.0.1 --port 8900\" \"vite\"",
     "dev:with-accel": "concurrently -k -n uniflo,accel,vite -c blue,green,magenta \"cd .. && python3 -m uniflo serve --host 127.0.0.1 --port 8900\" \"cd ../accel-proxy && python3 -m uvicorn app:app --host 127.0.0.1 --port 8001\" \"vite\"",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -16,15 +17,19 @@
     "react-router-dom": "^6.28.0"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.2",
     "@types/node": "^22.10.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "concurrently": "^9.1.2",
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.2",
+    "jsdom": "^29.1.1",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
     "typescript": "~5.6.3",
-    "vite": "^5.4.11"
+    "vite": "^5.4.11",
+    "vitest": "^4.1.5"
   }
 }

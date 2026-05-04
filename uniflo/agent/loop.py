@@ -21,6 +21,7 @@ from uniflo.agent.memory import Consolidator, Dream
 from uniflo.agent.runner import _MAX_INJECTIONS_PER_TURN, AgentRunner, AgentRunSpec
 from uniflo.agent.skills import BUILTIN_SKILLS_DIR
 from uniflo.agent.subagent import SubagentManager
+from uniflo.agent.tools.assets import AssetsTool
 from uniflo.agent.tools.ask import (
     AskUserTool,
     ask_user_options_from_messages,
@@ -41,6 +42,9 @@ from uniflo.agent.tools.shell import ExecTool
 from uniflo.agent.tools.spawn import SpawnTool
 from uniflo.agent.tools.web import WebFetchTool, WebSearchTool
 from uniflo.agent.tools.workflow import WorkflowTool
+from uniflo.assets.hook import ApplicationAssetHook
+from uniflo.assets.service import AssetService
+from uniflo.assets.store import AssetStore
 from uniflo.bus.events import InboundMessage, OutboundMessage
 from uniflo.bus.queue import MessageBus
 from uniflo.command import CommandContext, CommandRouter, register_builtin_commands
@@ -421,6 +425,7 @@ class AgentLoop:
             self.tools.register(WebFetchTool(proxy=self.web_config.proxy))
         self.tools.register(MessageTool(send_callback=self.bus.publish_outbound))
         self.tools.register(SpawnTool(manager=self.subagents))
+        self.tools.register(AssetsTool(workspace=self.workspace))
         self.tools.register(WorkflowTool(workspace=self.workspace))
         if self.cron_service:
             self.tools.register(
@@ -587,11 +592,32 @@ class AgentLoop:
             run_store=RunStore(self.workspace / "runs" / "runs.json"),
             trace_store=TraceStore(self.workspace / "trace" / "events.jsonl"),
         )
-        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook] + self._extra_hooks)
+        asset_hook = ApplicationAssetHook(
+            workspace=self.workspace,
+            trace_store=run_tracking_hook.trace_store,
+            asset_service=AssetService(
+                AssetStore(self.workspace / "assets" / "assets.json")
+            ),
+            run_id_getter=lambda: run_tracking_hook.run_id,
+        )
+        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook, asset_hook] + self._extra_hooks)
 
         async def _checkpoint(payload: dict[str, Any]) -> None:
             if session is None:
                 return
+            previous = session.metadata.get(self._RUNTIME_CHECKPOINT_KEY)
+            if isinstance(previous, dict):
+                previous_assistant = previous.get("assistant_message")
+                next_assistant = payload.get("assistant_message")
+                if isinstance(previous_assistant, dict) and isinstance(next_assistant, dict):
+                    previous_content = previous_assistant.get("content")
+                    next_content = next_assistant.get("content")
+                    if isinstance(previous_content, str) and previous_content.strip() and not next_content:
+                        payload = dict(payload)
+                        payload["assistant_message"] = {
+                            **next_assistant,
+                            "content": previous_content,
+                        }
             self._set_runtime_checkpoint(session, payload)
 
         async def _drain_pending(*, limit: int = _MAX_INJECTIONS_PER_TURN) -> list[dict[str, Any]]:
@@ -654,26 +680,30 @@ class AgentLoop:
 
             return items
 
-        result = await self.runner.run(AgentRunSpec(
-            initial_messages=initial_messages,
-            tools=self.tools,
-            model=self.model,
-            max_iterations=self.max_iterations,
-            max_tool_result_chars=self.max_tool_result_chars,
-            hook=hook,
-            error_message="Sorry, I encountered an error calling the AI model.",
-            concurrent_tools=True,
-            workspace=self.workspace,
-            session_key=session.key if session else None,
-            context_window_tokens=self.context_window_tokens,
-            context_block_limit=self.context_block_limit,
-            provider_retry_mode=self.provider_retry_mode,
-            progress_callback=on_progress,
-            retry_wait_callback=on_retry_wait,
-            checkpoint_callback=_checkpoint,
-            injection_callback=_drain_pending,
-            disabled_tool_names=disabled_tool_names,
-        ))
+        try:
+            result = await self.runner.run(AgentRunSpec(
+                initial_messages=initial_messages,
+                tools=self.tools,
+                model=self.model,
+                max_iterations=self.max_iterations,
+                max_tool_result_chars=self.max_tool_result_chars,
+                hook=hook,
+                error_message="Sorry, I encountered an error calling the AI model.",
+                concurrent_tools=True,
+                workspace=self.workspace,
+                session_key=session.key if session else None,
+                context_window_tokens=self.context_window_tokens,
+                context_block_limit=self.context_block_limit,
+                provider_retry_mode=self.provider_retry_mode,
+                progress_callback=on_progress,
+                retry_wait_callback=on_retry_wait,
+                checkpoint_callback=_checkpoint,
+                injection_callback=_drain_pending,
+                disabled_tool_names=disabled_tool_names,
+            ))
+        except asyncio.CancelledError:
+            run_tracking_hook.finalize_cancelled()
+            raise
         self._last_usage = result.usage
         if result.stop_reason == "max_iterations":
             logger.warning("Max iterations ({}) reached", self.max_iterations)
@@ -1087,22 +1117,31 @@ class AgentLoop:
             self.sessions.save(session)
             user_persisted_early = True
 
-        final_content, _, all_msgs, stop_reason, had_injections = await self._run_agent_loop(
-            initial_messages,
-            on_progress=on_progress or _bus_progress,
-            on_stream=on_stream,
-            on_reasoning_stream=on_reasoning_stream,
-            on_stream_end=on_stream_end,
-            on_retry_wait=_on_retry_wait,
-            session=session,
-            channel=msg.channel,
-            chat_id=msg.chat_id,
-            message_id=msg.metadata.get("message_id"),
-            metadata=msg.metadata,
-            session_key=key,
-            pending_queue=pending_queue,
-            disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
-        )
+        try:
+            final_content, _, all_msgs, stop_reason, had_injections = await self._run_agent_loop(
+                initial_messages,
+                on_progress=on_progress or _bus_progress,
+                on_stream=on_stream,
+                on_reasoning_stream=on_reasoning_stream,
+                on_stream_end=on_stream_end,
+                on_retry_wait=_on_retry_wait,
+                session=session,
+                channel=msg.channel,
+                chat_id=msg.chat_id,
+                message_id=msg.metadata.get("message_id"),
+                metadata=msg.metadata,
+                session_key=key,
+                pending_queue=pending_queue,
+                disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
+            )
+        except asyncio.CancelledError:
+            if self._restore_runtime_checkpoint(session):
+                self._clear_pending_user_turn(session)
+            else:
+                self._clear_pending_user_turn(session)
+                self._clear_runtime_checkpoint(session)
+            self.sessions.save(session)
+            raise
 
         if final_content is None or not final_content.strip():
             final_content = EMPTY_FINAL_RESPONSE_MESSAGE
@@ -1297,8 +1336,11 @@ class AgentLoop:
         restored_messages: list[dict[str, Any]] = []
         if isinstance(assistant_message, dict):
             restored = dict(assistant_message)
-            restored.setdefault("timestamp", datetime.now().isoformat())
-            restored_messages.append(restored)
+            content = restored.get("content")
+            has_visible_content = isinstance(content, str) and bool(content.strip())
+            if has_visible_content:
+                restored.setdefault("timestamp", datetime.now().isoformat())
+                restored_messages.append(restored)
         for message in completed_tool_results:
             if isinstance(message, dict):
                 restored = dict(message)

@@ -142,6 +142,10 @@ class RunService:
             final = self.store.update(record.id, status="succeeded", output=output, error=None)
             self.trace_store.append(record.id, "run_succeeded", {"output": output})
             return final
+        except asyncio.CancelledError:
+            final = self.store.update(record.id, status="cancelled", output=None, error="Cancelled")
+            self.trace_store.append(record.id, "run_cancelled", {"error": "Cancelled"})
+            return final
         except Exception as exc:
             message = f"{type(exc).__name__}: {exc}"
             final = self.store.update(record.id, status="failed", output=None, error=message)

@@ -19,11 +19,12 @@ export type ChatSessionMeta = {
 
 function readOrCreateSessionId(): string {
   try {
-    let id = sessionStorage.getItem(SESSION_KEY);
+    let id = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
     if (!id) {
       id = crypto.randomUUID();
-      sessionStorage.setItem(SESSION_KEY, id);
     }
+    sessionStorage.setItem(SESSION_KEY, id);
+    localStorage.setItem(SESSION_KEY, id);
     return id;
   } catch {
     return `session-${Date.now()}`;
@@ -77,24 +78,17 @@ type ChatSessionCtx = {
 
 const Ctx = createContext<ChatSessionCtx | null>(null);
 
-function mergeCurrentIntoList(curId: string, list: ChatSessionMeta[]): ChatSessionMeta[] {
-  if (list.some((s) => s.id === curId)) return list;
-  return [{ id: curId, title: "新对话", updatedAt: Date.now() }, ...list].slice(0, MAX_INDEX);
-}
-
 export function ChatSessionProvider({ children }: { children: React.ReactNode }) {
   const initialId = readOrCreateSessionId();
   const [sessionId, setSessionIdState] = useState<string>(() => initialId);
   const [sessions, setSessionsState] = useState<ChatSessionMeta[]>(() => {
-    const list = loadIndex();
-    const merged = mergeCurrentIntoList(initialId, list);
-    saveIndex(merged);
-    return merged;
+    return loadIndex();
   });
 
   const setSessionId = useCallback((id: string) => {
     try {
       sessionStorage.setItem(SESSION_KEY, id);
+      localStorage.setItem(SESSION_KEY, id);
     } catch {
       /* ignore */
     }

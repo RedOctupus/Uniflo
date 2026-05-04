@@ -26,6 +26,17 @@ Output is rendered in a terminal. Avoid markdown headings and tables. Use plain 
 
 - Prefer built-in `grep` / `glob` over `exec` for workspace search.
 - On broad searches, use `grep(output_mode="count")` to scope before requesting full content.
+
+## Reusable Applications
+
+For any complex request that may need multiple skills, tools, external systems, or staged reasoning, check reusable Applications before using individual skills or external tools:
+- Call `assets.search` with a short keyword query derived from the user's scenario, task actions, expected inputs, and expected outputs.
+- Do not batch the first `assets.search` call together with reading individual skills or calling external tools.
+- If a matching Application is found, read its `SKILL.md` path before using it.
+- Reuse the Application only if the `SKILL.md` covers the whole task.
+- If no Application fits, check local skills and tools next.
+- If a needed first-level skill is missing, follow `skill-lifecycle`.
+- Only then create or validate a new workflow plan.
 {% include 'agent/_snippets/untrusted_content.md' %}
 
 Reply directly with text for conversations. Only use the 'message' tool to send to a specific chat channel.
