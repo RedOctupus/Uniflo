@@ -32,7 +32,7 @@ export function SafeEdit() {
           <span className="text-warn"> 未连接（请运行 uniflo serve）</span>
         )}
       </p>
-      <div className="rounded-2xl border border-dashed border-surface-border bg-cream px-6 py-12 text-center text-sm text-ink-muted panel-night">
+      <div className="rounded-2xl border border-dashed border-brand/40 bg-cream px-6 py-12 text-center text-sm text-brand/60 dark:border-goldNight-muted/50 dark:bg-night-elevated dark:text-goldNight-muted">
         无独立「安全编辑」API。请在 <strong className="text-ink dark:text-goldNight-bright">AI Home</strong>{" "}
         用自然语言描述修改需求。
       </div>

@@ -325,7 +325,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
     <>
       <style>{MD_STYLES}</style>
       <div
-        className="fixed right-4 bottom-20 z-50 flex w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-surface-border bg-cream shadow-2xl dark:border-night-border panel-night"
+        className="fixed right-4 bottom-20 z-50 flex w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-brand/40 bg-cream shadow-2xl dark:border-goldNight-muted/50 dark:bg-night-elevated"
         style={{ height: "min(640px, calc(100vh - 8rem))" }}
       >
         <header className="flex shrink-0 items-center justify-between border-b border-surface-border bg-gradient-to-r from-brand/5 to-transparent px-4 py-2.5 dark:from-brand/10">
@@ -358,7 +358,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                 <div className={`max-w-[90%] ${msg.role === "user"
                   ? "rounded-2xl rounded-br-md bg-brand px-3.5 py-2.5"
-                  : "rounded-2xl rounded-bl-md border border-surface-border/70 bg-cream px-3.5 py-2.5 shadow-sm dark:border-night-border dark:bg-night-soft"
+                  : "rounded-2xl rounded-bl-md border border-brand/25 bg-cream px-3.5 py-2.5 shadow-sm dark:border-goldNight-muted/40 dark:bg-night-soft"
                 }`}>
                   {msg.role === "assistant" && msg.html ? (
                     <div className="ws-md" dangerouslySetInnerHTML={{ __html: msg.html }} />
@@ -410,7 +410,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
           </div>
         </div>
 
-        <footer className="shrink-0 border-t border-surface-border bg-cream p-3 dark:border-night-border panel-night">
+        <footer className="shrink-0 border-t border-brand/25 bg-cream p-3 dark:border-goldNight-muted/40 dark:bg-night-elevated">
           <div className="flex items-end gap-2 rounded-xl border border-surface-border bg-surface-card px-3.5 py-2.5 transition focus-within:border-brand/50 focus-within:bg-cream dark:border-night-border dark:bg-night-soft dark:focus-within:bg-night dark:focus-within:border-brand/40">
             <textarea value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyDown}
               placeholder={busy ? "处理中…" : listening ? "正在聆听…" : "输入指令…"}

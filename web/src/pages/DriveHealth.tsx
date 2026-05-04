@@ -48,11 +48,11 @@ export function DriveHealth() {
 
       {stats && (
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+          <div className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
             <h2 className="text-sm font-semibold text-ink-muted">工作区路径</h2>
             <p className="mt-2 break-all text-sm text-ink dark:text-onDark">{stats.workspace_path}</p>
           </div>
-          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+          <div className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
             <h2 className="text-sm font-semibold text-ink-muted">工作区文件（抽样）</h2>
             <p className="mt-2 text-2xl font-bold text-brand">
               {stats.file_count}
@@ -60,7 +60,7 @@ export function DriveHealth() {
             </p>
             <p className="text-xs text-ink-muted">约 {formatBytes(stats.workspace_bytes)}（上限 5 万文件）</p>
           </div>
-          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+          <div className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
             <h2 className="text-sm font-semibold text-ink-muted">磁盘已用</h2>
             <p className="mt-2 text-2xl font-bold text-ink dark:text-goldNight-bright">
               {stats.disk_used_percent != null ? `${stats.disk_used_percent}%` : "—"}
@@ -69,7 +69,7 @@ export function DriveHealth() {
               {formatBytes(stats.disk_used_bytes)} / {formatBytes(stats.disk_total_bytes)}
             </p>
           </div>
-          <div className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+          <div className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
             <h2 className="text-sm font-semibold text-ink-muted">可用空间</h2>
             <p className="mt-2 text-2xl font-bold text-success">{formatBytes(stats.disk_free_bytes)}</p>
           </div>

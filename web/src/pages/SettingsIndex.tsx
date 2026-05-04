@@ -41,11 +41,11 @@ export function SettingsIndex() {
 
   return (
     <div className="space-y-8">
-      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">外观</h2>
+      <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
+        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">外观</h2>
         <button
           type="button"
-          className="mt-3 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left text-ink hover:border-brand/40 dark:text-goldNight-bright"
+          className="mt-3 flex w-full items-center justify-between rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 text-left text-brand hover:border-brand/50 hover:bg-surfaceCard dark:border-goldNight-muted/40 dark:bg-night-soft dark:text-goldNight-bright dark:hover:bg-night-highlight dark:hover:border-goldNight-muted/60"
           onClick={() => {
             const order: Array<"system" | "light" | "dark"> = ["system", "light", "dark"];
             const i = order.indexOf(
@@ -63,7 +63,7 @@ export function SettingsIndex() {
         </button>
         <button
           type="button"
-          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left text-ink hover:border-brand/40 dark:text-goldNight-bright"
+          className="mt-2 flex w-full items-center justify-between rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 text-left text-brand hover:border-brand/50 hover:bg-surfaceCard dark:border-goldNight-muted/40 dark:bg-night-soft dark:text-goldNight-bright dark:hover:bg-night-highlight dark:hover:border-goldNight-muted/60"
           onClick={() => {
             setSidebarCollapsed(!sidebarCollapsed);
             toast(sidebarCollapsed ? "侧栏已展开（宽屏）" : "侧栏已收起", "ok");
@@ -77,8 +77,8 @@ export function SettingsIndex() {
         </button>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">后端与运行时</h2>
+      <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
+        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">后端与运行时</h2>
         <p className="mt-2 text-sm text-ink-muted dark:text-goldNight-muted/95">
           以下信息来自 <code className="text-ink dark:text-goldNight-muted">GET /health</code>，与 Agent 使用同一 API 进程。
         </p>
@@ -101,24 +101,24 @@ export function SettingsIndex() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">界面语言</h2>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+      <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
+        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">界面语言</h2>
+        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <p className="font-medium text-ink dark:text-goldNight-bright">多语言</p>
             <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">
               多语言切换将在 i18n 就绪后启用
             </p>
           </div>
-          <span className="shrink-0 rounded-full border border-surface-border px-2.5 py-0.5 text-xs text-ink dark:text-goldNight-bright dark:border-goldNight-muted/45">
+          <span className="shrink-0 rounded-full border border-brand/40 px-2.5 py-0.5 text-xs text-brand dark:text-goldNight-bright dark:border-goldNight-muted/50">
             即将推出
           </span>
         </div>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">AI 选项</h2>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+      <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
+        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">AI 选项</h2>
+        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <p className="font-medium text-ink dark:text-goldNight-bright">主动建议</p>
             <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">AI 建议快捷短语</p>
@@ -131,7 +131,7 @@ export function SettingsIndex() {
             />
           </div>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <p className="font-medium text-ink dark:text-goldNight-bright">语音输入</p>
             <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">浏览器麦克风</p>
@@ -140,7 +140,7 @@ export function SettingsIndex() {
             <Toggle checked={voiceInput} onChange={setVoiceInput} ariaLabel="语音输入" />
           </div>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <p className="font-medium text-ink dark:text-goldNight-bright">任务工作台模式</p>
             <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">
@@ -153,18 +153,18 @@ export function SettingsIndex() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
+      <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
         <NavLink
           to="/logo-preview"
-          className="-m-5 block rounded-2xl p-5 text-lg font-semibold text-ink transition hover:bg-surface-card/60 dark:text-goldNight-bright dark:hover:bg-night-soft"
+          className="-m-5 block rounded-2xl p-5 text-lg font-semibold text-brand transition hover:bg-brand/5 dark:text-goldNight-bright dark:hover:bg-goldNight-muted/10"
         >
           品牌故事
         </NavLink>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-cream p-5 panel-night">
-        <h2 className="text-lg font-semibold text-ink dark:text-goldNight-bright">通知</h2>
-        <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+      <section className="rounded-2xl border border-brand/40 bg-cream p-5 dark:border-goldNight-muted/50 dark:bg-night-elevated">
+        <h2 className="text-lg font-semibold text-brand dark:text-goldNight-bright">通知</h2>
+        <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <span className="font-medium leading-snug text-ink dark:text-goldNight-bright">桌面通知</span>
             <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">由浏览器控制；与后端推送无关。</p>
@@ -173,7 +173,7 @@ export function SettingsIndex() {
             <Toggle checked={desktopAlerts} onChange={setDesktopAlerts} ariaLabel="桌面通知" />
           </div>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-brand/25 bg-surfaceSoft px-4 py-3 dark:border-goldNight-muted/40 dark:bg-night-soft">
           <div className="min-w-0 flex-1">
             <span className="font-medium leading-snug text-ink dark:text-goldNight-bright">任务台账变更</span>
             <p className="text-xs text-ink-muted dark:text-goldNight-muted/95">

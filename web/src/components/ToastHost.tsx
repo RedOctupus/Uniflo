@@ -12,7 +12,7 @@ export function ToastHost({
       {items.map((t) => (
         <div
           key={t.id}
-          className="pointer-events-auto max-w-sm rounded-xl border border-surface-border bg-cream px-4 py-3 text-sm shadow-card panel-night dark:text-onDark"
+          className="pointer-events-auto max-w-sm rounded-xl border border-brand/40 bg-cream px-4 py-3 text-sm shadow-card dark:border-goldNight-muted/50 dark:bg-night-elevated dark:text-goldNight-bright"
         >
           <div className="flex items-start justify-between gap-3">
             <p

@@ -58,7 +58,7 @@ export function Memory() {
           {SWITCH_ROWS.map((row) => (
             <div
               key={row.key}
-              className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-cream p-4 panel-night"
+              className="flex items-center justify-between gap-4 rounded-2xl border border-brand/40 bg-cream p-4 dark:border-goldNight-muted/50 dark:bg-night-elevated"
             >
               <div>
                 <p className="font-medium text-ink dark:text-goldNight-bright">{row.title}</p>
@@ -76,7 +76,7 @@ export function Memory() {
 
       <section>
         <h2 className="mb-3 text-lg font-semibold text-ink dark:text-goldNight-bright">语音纠正条目</h2>
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-surface-border bg-cream p-4 panel-night">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand/40 bg-cream p-4 dark:border-goldNight-muted/50 dark:bg-night-elevated">
           <p className="text-sm text-ink-muted">
             当前浏览器已保存{" "}
             <span className="font-semibold text-ink dark:text-goldNight-bright">{voiceCorrectionCount}</span>{" "}
