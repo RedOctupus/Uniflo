@@ -39,6 +39,8 @@ openmanus/logs/
 
 # Tooling / local editor state
 .agents/
+.claude/
+.codex/
 .specify/
 .vscode/
 .cursor/
