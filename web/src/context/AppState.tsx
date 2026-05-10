@@ -32,6 +32,8 @@ const LS = {
   apiConnected: "uniflo.apiConnected",
   aiWebSearch: "uniflo.aiWebSearch",
   aiWorkspaceSearch: "uniflo.aiWorkspaceSearch",
+  taskWorkspaceMode: "uniflo.taskWorkspaceMode",
+  workspaceLedgerAlerts: "uniflo.workspaceLedgerAlerts",
 };
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -62,7 +64,6 @@ type AppStateValue = {
   setDesktopAlerts: (v: boolean) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (v: boolean) => void;
-  /** 右侧「对话 / 历史会话」栏是否收起（宽屏） */
   rightSidebarCollapsed: boolean;
   setRightSidebarCollapsed: (v: boolean) => void;
   recentSearches: string[];
@@ -75,6 +76,12 @@ type AppStateValue = {
   /** 是否允许在工作区/用户文件夹内检索（grep / glob / list_dir） */
   aiWorkspaceSearch: boolean;
   setAiWorkspaceSearch: (v: boolean) => void;
+  /** 「任务工作区」模式为开时，才允许在对话侧按阈值自动新建/复用任务工作区；关闭时仅工作台或显式绑定 */
+  taskWorkspaceMode: boolean;
+  setTaskWorkspaceMode: (v: boolean) => void;
+  /** 轮询当前任务工作区账本，任意字段变化时用弹框提示 */
+  workspaceLedgerAlerts: boolean;
+  setWorkspaceLedgerAlerts: (v: boolean) => void;
 };
 
 const Ctx = createContext<AppStateValue | null>(null);
@@ -99,9 +106,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     const raw = localStorage.getItem(LS.theme);
     return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
   });
-  const [memorySwitches, setMemorySwitches] = useState(() =>
-    loadJson(LS.memory, defaultMemory),
-  );
+  const [memorySwitches, setMemorySwitches] = useState(() => ({
+    ...defaultMemory,
+    ...loadJson(LS.memory, {} as Record<MemoryKey, boolean>),
+  }));
   const [organizeRules, setOrganizeRulesState] = useState(() =>
     loadJson(LS.organize, defaultOrganize),
   );
@@ -132,6 +140,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
   const [aiWorkspaceSearch, setAiWorkspaceSearchState] = useState(
     () => localStorage.getItem(LS.aiWorkspaceSearch) !== "false",
+  );
+  const [taskWorkspaceMode, setTaskWorkspaceModeState] = useState(
+    () => localStorage.getItem(LS.taskWorkspaceMode) === "true",
+  );
+  const [workspaceLedgerAlerts, setWorkspaceLedgerAlertsState] = useState(
+    () => localStorage.getItem(LS.workspaceLedgerAlerts) !== "false",
   );
 
   const [systemDark, setSystemDark] = useState(
@@ -238,6 +252,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(LS.aiWorkspaceSearch, v ? "true" : "false");
   }, []);
 
+  const setTaskWorkspaceMode = useCallback((v: boolean) => {
+    setTaskWorkspaceModeState(v);
+    localStorage.setItem(LS.taskWorkspaceMode, v ? "true" : "false");
+  }, []);
+
+  const setWorkspaceLedgerAlerts = useCallback((v: boolean) => {
+    setWorkspaceLedgerAlertsState(v);
+    localStorage.setItem(LS.workspaceLedgerAlerts, v ? "true" : "false");
+  }, []);
+
   const value = useMemo(
     () => ({
       theme,
@@ -266,6 +290,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setAiWebSearch,
       aiWorkspaceSearch,
       setAiWorkspaceSearch,
+      taskWorkspaceMode,
+      setTaskWorkspaceMode,
+      workspaceLedgerAlerts,
+      setWorkspaceLedgerAlerts,
     }),
     [
       theme,
@@ -294,6 +322,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setAiWebSearch,
       aiWorkspaceSearch,
       setAiWorkspaceSearch,
+      taskWorkspaceMode,
+      setTaskWorkspaceMode,
+      workspaceLedgerAlerts,
+      setWorkspaceLedgerAlerts,
     ],
   );
 

@@ -160,10 +160,13 @@ def _chat_completion_response(
     model: str,
     *,
     uniflo_html: str | None = None,
+    uniflo_task_workspace_id: str | None = None,
 ) -> dict[str, Any]:
     msg: dict[str, Any] = {"role": "assistant", "content": content}
     if uniflo_html:
         msg["uniflo_html"] = uniflo_html
+    if uniflo_task_workspace_id:
+        msg["uniflo_task_workspace_id"] = uniflo_task_workspace_id
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
@@ -201,6 +204,7 @@ def _sse_chunk(
     uniflo_progress: str | None = None,
     uniflo_thinking: str | None = None,
     uniflo_heartbeat: bool | str | None = None,
+    uniflo_task_workspace_id: str | None = None,
     finish_reason: str | None = None,
 ) -> bytes:
     """Format a single OpenAI-compatible SSE chunk.
@@ -222,6 +226,9 @@ def _sse_chunk(
             delta["uniflo_heartbeat"] = "ping"
         else:
             delta["uniflo_heartbeat"] = uniflo_heartbeat
+    _tw = (uniflo_task_workspace_id or "").strip()
+    if _tw:
+        delta["uniflo_task_workspace_id"] = _tw
     payload = {
         "id": chunk_id,
         "object": "chat.completion.chunk",
@@ -297,16 +304,19 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
 
 async def _parse_multipart(
     request: web.Request,
-) -> tuple[str, list[str], str | None, str | None, Any, Any, str | None]:
+) -> tuple[str, list[str], str | None, str | None, str | None, Any, Any, str | None, bool, bool]:
     """Parse multipart/form-data."""
     media_dir = get_media_dir("api")
     reader = await request.multipart()
     text = ""
     session_id = None
     model = None
+    workspace_id = None
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    omit_workspace_run_ledger = False
+    task_workspace_mode = False
     media_paths: list[str] = []
 
     while True:
@@ -319,12 +329,24 @@ async def _parse_multipart(
             session_id = (await part.read()).decode("utf-8").strip()
         elif part.name == "model":
             model = (await part.read()).decode("utf-8").strip()
+        elif part.name == "workspace_id":
+            workspace_id = (await part.read()).decode("utf-8").strip()
+        elif part.name == "task_workspace_mode":
+            raw = (await part.read()).decode("utf-8").strip().lower()
+            task_workspace_mode = raw in ("1", "true", "yes", "on")
         elif part.name == "enable_web_search":
             enable_web = (await part.read()).decode("utf-8").strip()
         elif part.name == "enable_workspace_search":
             enable_ws = (await part.read()).decode("utf-8").strip()
         elif part.name == "workspace_root_id":
             workspace_root_id = _workspace_root_id_from_value((await part.read()).decode("utf-8"))
+        elif part.name == "omit_workspace_run_ledger":
+            raw = (await part.read()).decode("utf-8").strip().lower()
+            omit_workspace_run_ledger = raw in ("1", "true", "yes", "on")
+        elif part.name == "record_workspace_runs":
+            raw = (await part.read()).decode("utf-8").strip().lower()
+            if raw in ("0", "false", "no", "off"):
+                omit_workspace_run_ledger = True
         elif part.name == "files":
             raw = await part.read()
             if len(raw) > MAX_FILE_SIZE:
@@ -340,7 +362,18 @@ async def _parse_multipart(
     if not text:
         text = "请分析上传的文件"
 
-    return text, media_paths, session_id, model, enable_web, enable_ws, workspace_root_id
+    return (
+        text,
+        media_paths,
+        session_id,
+        model,
+        workspace_id,
+        enable_web,
+        enable_ws,
+        workspace_root_id,
+        omit_workspace_run_ledger,
+        task_workspace_mode,
+    )
 
 
 def _dbms_chat_store_writes_pg(rt: Config | None) -> bool:
@@ -413,6 +446,9 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    multipart_suppress_workspace_ledger = False
+    json_record_runs_in_workspace: bool | None = None
+    task_workspace_mode = False
     try:
         if content_type.startswith("multipart/"):
             (
@@ -420,9 +456,12 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 media_paths,
                 session_id,
                 requested_model,
+                workspace_id,
                 enable_web,
                 enable_ws,
                 workspace_root_id,
+                multipart_suppress_workspace_ledger,
+                task_workspace_mode,
             ) = await _parse_multipart(
                 request,
             )
@@ -437,9 +476,20 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             uniflo_render = ur if isinstance(ur, str) else None
             text, media_paths = _parse_json_content(body)
             session_id = body.get("session_id")
+            workspace_id = body.get("workspace_id") or body.get("workspaceId")
             enable_web = body.get("enable_web_search")
             enable_ws = body.get("enable_workspace_search")
             workspace_root_id = _workspace_root_id_from_value(body.get("workspace_root_id"))
+            _rr = body.get("record_runs_in_workspace")
+            if _rr is not None:
+                if not isinstance(_rr, bool):
+                    return _error_json(400, "Field 'record_runs_in_workspace' must be a boolean when provided")
+                json_record_runs_in_workspace = _rr
+            _twm = body.get("task_workspace_mode")
+            if _twm is not None:
+                if not isinstance(_twm, bool):
+                    return _error_json(400, "Field 'task_workspace_mode' must be a boolean when provided")
+                task_workspace_mode = bool(_twm)
     except ValueError as e:
         return _error_json(400, str(e))
     except _FileSizeExceeded as e:
@@ -451,7 +501,18 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     if requested_model and requested_model != model_name:
         return _error_json(400, f"Only configured model '{model_name}' is available")
 
-    session_key = _api_session_key(session_id)
+    if workspace_id is not None and not isinstance(workspace_id, str):
+        return _error_json(400, "Field 'workspace_id' must be a string when provided")
+    workspace_id = workspace_id.strip() if isinstance(workspace_id, str) else None
+    if workspace_id and _workspace_service(request).get(workspace_id) is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+
+    omit_workspace_run_ledger = bool(workspace_id) and (
+        multipart_suppress_workspace_ledger
+        or (json_record_runs_in_workspace is False)
+    )
+
+    session_key = f"workspace:{workspace_id}" if workspace_id else _api_session_key(session_id)
     session_locks: dict[str, asyncio.Lock] = request.app["session_locks"]
     session_lock = session_locks.setdefault(session_key, asyncio.Lock())
 
@@ -551,6 +612,11 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             session = sessions.get_or_create(session_key)
             if session.metadata.pop("cancelled", None) is not None:
                 sessions.save(session)
+
+        async def _on_api_task_workspace(wid: str) -> None:
+            w = (wid or "").strip()
+            if w:
+                await _enqueue_sse({"uniflo_task_workspace_id": w})
 
         async def _enqueue_sse(part: dict[str, Any] | None) -> bool:
             if client_disconnected:
@@ -701,6 +767,10 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         disabled_tool_names=disabled_tools,
                         tools=tools_override,
                         runtime_context_lines=runtime_context_lines,
+                        workspace_id=workspace_id,
+                        omit_workspace_run_ledger=omit_workspace_run_ledger,
+                        force_task_workspace=task_workspace_mode,
+                        on_api_task_workspace=_on_api_task_workspace,
                     ),
                     timeout=stream_total_s,
                 )
@@ -749,10 +819,11 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                     p = (part.get("uniflo_progress") or "").strip()
                     th = (part.get("uniflo_thinking") or "").strip()
                     hb_raw = part.get("uniflo_heartbeat")
+                    tw = (part.get("uniflo_task_workspace_id") or "").strip()
                     if c:
                         first_content_event.set()
                         stream_had_content = True
-                    if c or p or th or hb_raw is not None:
+                    if c or p or th or hb_raw is not None or tw:
                         stream_had_body = True
                     try:
                         await resp.write(
@@ -765,6 +836,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                                 uniflo_heartbeat=(
                                     True if hb_raw is True else (hb_raw if isinstance(hb_raw, str) else None)
                                 ),
+                                uniflo_task_workspace_id=tw or None,
                             )
                         )
                     except _CLIENT_DISCONNECT_ERRORS:
@@ -831,6 +903,13 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     acquired_ns = False
     response_text = ""
     ns_persist_start: float | None = None
+    ns_task_workspace_id: str | None = workspace_id
+
+    async def _on_ns_task_workspace(wid: str) -> None:
+        nonlocal ns_task_workspace_id
+        w = (wid or "").strip()
+        if w:
+            ns_task_workspace_id = w
 
     try:
         while True:
@@ -858,6 +937,10 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         disabled_tool_names=disabled_tools,
                         tools=tools_override,
                         runtime_context_lines=runtime_context_lines,
+                        workspace_id=workspace_id,
+                        omit_workspace_run_ledger=omit_workspace_run_ledger,
+                        force_task_workspace=task_workspace_mode,
+                        on_api_task_workspace=_on_ns_task_workspace,
                     ),
                     timeout=timeout_s,
                 )
@@ -875,6 +958,10 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             disabled_tool_names=disabled_tools,
                             tools=tools_override,
                             runtime_context_lines=runtime_context_lines,
+                            workspace_id=workspace_id,
+                            omit_workspace_run_ledger=omit_workspace_run_ledger,
+                            force_task_workspace=task_workspace_mode,
+                            on_api_task_workspace=_on_ns_task_workspace,
                         ),
                         timeout=timeout_s,
                     )
@@ -922,7 +1009,12 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             name="dbms-chat-persist-ns",
         )
     return web.json_response(
-        _chat_completion_response(response_text, model_name, uniflo_html=uniflo_html)
+        _chat_completion_response(
+            response_text,
+            model_name,
+            uniflo_html=uniflo_html,
+            uniflo_task_workspace_id=ns_task_workspace_id,
+        )
     )
 
 

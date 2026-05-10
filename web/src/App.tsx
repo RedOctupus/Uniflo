@@ -1,19 +1,26 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { ChatSessionProvider } from "@/context/ChatSessionContext";
+import { ChatSessionProvider, useChatSession } from "@/context/ChatSessionContext";
 import { ChatStreamProvider } from "@/context/ChatStreamContext";
 import { AppStateProvider, useAppState } from "@/context/AppState";
 import { Layout } from "@/components/Layout";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { ToastHost } from "@/components/ToastHost";
+import { WorkspaceChangeModal } from "@/components/WorkspaceChangeModal";
 import { useToast } from "@/hooks/useToast";
+import {
+  useWorkspaceLedgerFingerprintWatch,
+  type WorkspaceLedgerNotice,
+} from "@/hooks/useWorkspaceLedgerFingerprintWatch";
+import { useGithubIssuePoll } from "@/hooks/useGithubIssuePoll";
 import { fetchRuntimeStatus } from "@/lib/api";
 import { resolveDbmsUiAuthScope } from "@/lib/dbmsUiScope";
 import type { DbmsUiAuthScope } from "@/types/dbms";
-import { AIHome } from "@/pages/AIHome";
+import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
 import { Library } from "@/pages/Library";
-import { Storage } from "@/pages/Storage";
 import { Workspace } from "@/pages/Workspace";
+import { Storage } from "@/pages/Storage";
+import { SmartSearch } from "@/pages/SmartSearch";
 import { Organize } from "@/pages/Organize";
 import { Summarize } from "@/pages/Summarize";
 import { SafeEdit } from "@/pages/SafeEdit";
@@ -21,37 +28,50 @@ import { DriveHealth } from "@/pages/DriveHealth";
 import { Memory } from "@/pages/Memory";
 import { SettingsLayout } from "@/pages/SettingsLayout";
 import { SettingsIndex } from "@/pages/SettingsIndex";
+import { Integrations } from "@/pages/Integrations";
 import { Register } from "@/pages/Register";
 import { SessionDetail } from "@/pages/SessionDetail";
 import { Sessions } from "@/pages/Sessions";
 import { SettingsAccount } from "@/pages/SettingsAccount";
 import { StorageDevices } from "@/pages/StorageDevices";
 import { Login } from "@/pages/Login";
-import { Integrations } from "@/pages/Integrations";
+import { LogoPreview } from "@/pages/LogoPreview";
+import { Welcome } from "@/pages/Welcome";
+import { CustomCursor } from "@/components/CustomCursor";
 
-function ApiBanner() {
-  const { apiConnected } = useAppState();
-  if (apiConnected === null) return null;
-  return (
-    <div
-      className={
-        apiConnected
-          ? "border-b border-success/30 bg-success/10 px-4 py-2 text-center text-xs font-medium text-success"
-          : "border-b border-warn/40 bg-warn/15 px-4 py-2 text-center text-xs font-medium text-ink"
-      }
-    >
-      {apiConnected
-        ? "API 已连接：AI Home 可使用流式对话（uniflo serve）。"
-        : "未检测到 API：请安装 API 依赖后运行 uniflo serve（默认端口 8900）。"}
-    </div>
-  );
+/** Index route：`AIHome` 由 `Layout` 常驻挂载；此处仅占位以使 `<Outlet />` 合法。 */
+function ChatOutletAnchor() {
+  return null;
 }
 
 function Shell() {
   const toast = useToast();
   const push = (m: string, t?: "ok" | "err" | "info") => toast.push(m, t);
+  const { workspaceLedgerAlerts, desktopAlerts } = useAppState();
+  const { sessionId } = useChatSession();
+  const sessionTaskWorkspaceId = useMemo(() => getTaskWorkspaceBinding(sessionId), [sessionId]);
+  const [workspaceNotice, setWorkspaceNotice] = useState<WorkspaceLedgerNotice | null>(null);
+  const [workspaceNoticeOpen, setWorkspaceNoticeOpen] = useState(false);
   const [uiScope, setUiScope] = useState<DbmsUiAuthScope>("off");
   const [dbmsEnabled, setDbmsEnabled] = useState(false);
+
+  const onWorkspaceLedgerNotice = useCallback((payload: WorkspaceLedgerNotice) => {
+    setWorkspaceNotice(payload);
+    setWorkspaceNoticeOpen(true);
+  }, []);
+
+  useWorkspaceLedgerFingerprintWatch({
+    enabled: workspaceLedgerAlerts,
+    pollMs: 5000,
+    sessionTaskWorkspaceId,
+    onNotice: onWorkspaceLedgerNotice,
+  });
+
+  useGithubIssuePoll({
+    sessionId,
+    toast: push,
+    desktopAlertsEnabled: desktopAlerts,
+  });
 
   useEffect(() => {
     let alive = true;
@@ -87,19 +107,19 @@ function Shell() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ApiBanner />
+      <CustomCursor />
       <div className="min-h-0 flex-1">
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route element={layoutEl}>
-            <Route path="/" element={<AIHome toast={push} />} />
+            <Route index element={<ChatOutletAnchor />} />
             <Route path="/library/*" element={libraryEl} />
             <Route path="/workspace" element={<Workspace toast={push} />} />
             <Route path="/storage" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
             <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />
-            <Route path="/search" element={<Navigate to="/library/source-search" replace />} />
+            <Route path="/search" element={<SmartSearch />} />
             <Route path="/summarize" element={<Summarize toast={push} />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>
               <Route index element={<SettingsIndex />} />
@@ -161,9 +181,16 @@ function Shell() {
             <Route path="/health" element={<Navigate to="/settings/health" replace />} />
             <Route path="/memory" element={<Navigate to="/settings/memory" replace />} />
             <Route path="/integrations" element={<Navigate to="/settings/integrations" replace />} />
+            <Route path="/logo-preview" element={<LogoPreview />} />
+            <Route path="/welcome" element={<Welcome />} />
           </Route>
         </Routes>
       </div>
+      <WorkspaceChangeModal
+        open={workspaceNoticeOpen}
+        notice={workspaceNotice}
+        onDismiss={() => setWorkspaceNoticeOpen(false)}
+      />
       <ToastHost items={toast.items} onDismiss={toast.dismiss} />
     </div>
   );

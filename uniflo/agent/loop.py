@@ -67,6 +67,11 @@ from uniflo.utils.progress_events import (
     on_progress_accepts_tool_events,
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
+from uniflo.workspaces.hook import TaskWorkspaceHook
+from uniflo.workspaces.service import (
+    PENDING_LLM_WORKSPACE_TITLE_KEY,
+    build_user_turns_match_query_from_messages,
+)
 
 if TYPE_CHECKING:
     from uniflo.config.schema import ChannelsConfig, ExecToolConfig, ToolsConfig, WebToolsConfig
@@ -581,6 +586,8 @@ class AgentLoop:
         pending_queue: asyncio.Queue | None = None,
         disabled_tool_names: frozenset[str] | None = None,
         tools: ToolRegistry | None = None,
+        task_workspace_id: str | None = None,
+        on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -606,6 +613,8 @@ class AgentLoop:
         run_tracking_hook = RunTrackingHook(
             run_store=RunStore(self.workspace / "runs" / "runs.json"),
             trace_store=TraceStore(self.workspace / "trace" / "events.jsonl"),
+            workspace_id=task_workspace_id,
+            session_key=session_key,
         )
         asset_hook = ApplicationAssetHook(
             workspace=self.workspace,
@@ -615,7 +624,18 @@ class AgentLoop:
             ),
             run_id_getter=lambda: run_tracking_hook.run_id,
         )
-        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook, asset_hook] + self._extra_hooks)
+        workspace_hook = TaskWorkspaceHook(
+            workspace_service=self.context.task_workspaces,
+            run_store=run_tracking_hook.run_store,
+            trace_store=run_tracking_hook.trace_store,
+            run_id_getter=lambda: run_tracking_hook.run_id,
+            workspace_id=task_workspace_id,
+            session_key=session_key,
+            on_workspace_linked=on_api_task_workspace,
+            agent_loop=self,
+            force_task_workspace=bool(metadata and metadata.get("_force_task_workspace")),
+        )
+        hook: AgentHook = CompositeHook([loop_hook, run_tracking_hook, asset_hook, workspace_hook] + self._extra_hooks)
 
         async def _checkpoint(payload: dict[str, Any]) -> None:
             if session is None:
@@ -950,6 +970,8 @@ class AgentLoop:
         on_stream_end: Callable[..., Awaitable[None]] | None = None,
         pending_queue: asyncio.Queue | None = None,
         tools: ToolRegistry | None = None,
+        task_workspace_id: str | None = None,
+        on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a single inbound message and return the response."""
         self._refresh_provider_snapshot()
@@ -1040,6 +1062,12 @@ class AgentLoop:
         logger.info("Processing message from {}:{}: {}", msg.channel, msg.sender_id, preview)
 
         key = session_key or msg.session_key
+        task_workspace_id = task_workspace_id or msg.metadata.get("_workspace_id")
+        disabled_tool_names = self._disabled_tools_from_metadata(msg.metadata)
+        explicit_ws_binding = isinstance(msg.metadata.get("_workspace_id"), str) and str(
+            msg.metadata.get("_workspace_id") or ""
+        ).strip() != ""
+        omit_ledger = bool(msg.metadata.get("_omit_workspace_run_ledger"))
         session = self.sessions.get_or_create(key)
         if self._restore_runtime_checkpoint(session):
             self.sessions.save(session)
@@ -1047,6 +1075,33 @@ class AgentLoop:
             self.sessions.save(session)
 
         session, pending = self.auto_compact.prepare_session(session, key)
+
+        tw_match_query = build_user_turns_match_query_from_messages(
+            session.messages,
+            pending_user_text=msg.content,
+        )
+        if task_workspace_id is None:
+            force_tw = bool(msg.metadata.get("_force_task_workspace"))
+            auto_workspace = self.context.task_workspaces.ensure_for_task(
+                user_input=msg.content,
+                session_key=key,
+                media_count=len(msg.media or []),
+                force=force_tw,
+                conversation_context=tw_match_query,
+            )
+            if auto_workspace is not None:
+                task_workspace_id = auto_workspace.id
+                if auto_workspace.metadata.get(PENDING_LLM_WORKSPACE_TITLE_KEY):
+                    try:
+                        await self.context.task_workspaces.apply_pending_llm_workspace_title(
+                            task_workspace_id,
+                            self.provider,
+                        )
+                    except Exception:
+                        logger.exception("apply_pending_llm_workspace_title after ensure_for_task failed")
+        run_ledger_workspace_id = None if omit_ledger and explicit_ws_binding else task_workspace_id
+        if on_api_task_workspace and task_workspace_id:
+            await on_api_task_workspace(task_workspace_id)
 
         # Slash commands
         raw = msg.content.strip()
@@ -1073,7 +1128,10 @@ class AgentLoop:
         pending_ask_id = pending_ask_user_id(history)
         if pending_ask_id:
             initial_messages = ask_user_tool_result_messages(
-                self.context.build_system_prompt(channel=msg.channel),
+                self.context.build_system_prompt(
+                    channel=msg.channel,
+                    task_workspace_id=task_workspace_id,
+                ),
                 history,
                 pending_ask_id,
                 msg.content,
@@ -1087,6 +1145,7 @@ class AgentLoop:
                 channel=msg.channel,
                 chat_id=msg.chat_id,
                 runtime_context_lines=self._runtime_context_lines_from_metadata(msg.metadata),
+                task_workspace_id=task_workspace_id,
             )
 
         async def _bus_progress(
@@ -1153,6 +1212,8 @@ class AgentLoop:
                 pending_queue=pending_queue,
                 disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
                 tools=tools,
+                task_workspace_id=run_ledger_workspace_id,
+                on_api_task_workspace=on_api_task_workspace,
             )
         except asyncio.CancelledError:
             if self._restore_runtime_checkpoint(session):
@@ -1432,6 +1493,10 @@ class AgentLoop:
         disabled_tool_names: frozenset[str] | list[str] | None = None,
         tools: ToolRegistry | None = None,
         runtime_context_lines: list[str] | None = None,
+        workspace_id: str | None = None,
+        omit_workspace_run_ledger: bool = False,
+        force_task_workspace: bool = False,
+        on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
@@ -1442,6 +1507,12 @@ class AgentLoop:
                 if isinstance(disabled_tool_names, frozenset)
                 else list(disabled_tool_names)
             )
+        if workspace_id:
+            meta["_workspace_id"] = workspace_id
+        if omit_workspace_run_ledger:
+            meta["_omit_workspace_run_ledger"] = True
+        if force_task_workspace:
+            meta["_force_task_workspace"] = True
         if runtime_context_lines:
             meta["_uniflo_runtime_context_lines"] = runtime_context_lines
         msg = InboundMessage(
@@ -1457,4 +1528,6 @@ class AgentLoop:
             on_reasoning_stream=on_reasoning_stream,
             on_stream_end=on_stream_end,
             tools=tools,
+            task_workspace_id=workspace_id,
+            on_api_task_workspace=on_api_task_workspace,
         )

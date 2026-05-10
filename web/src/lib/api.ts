@@ -60,7 +60,7 @@ export type ChatSessionSnapshot = {
 };
 
 /** Assistant reply from non-stream chat (Markdown + optional server-rendered HTML). */
-export type ChatAssistantPayload = { content: string; html?: string };
+export type ChatAssistantPayload = { content: string; html?: string; taskWorkspaceId?: string };
 
 /** 与后端 `enable_web_search` / `enable_workspace_search` 对应；缺省由服务端视为开启 */
 export type ChatSearchOptions = {
@@ -69,6 +69,7 @@ export type ChatSearchOptions = {
   workspaceRootId?: string;
   workspaceId?: string;
   recordRunsInWorkspace?: boolean;
+  taskWorkspaceMode?: boolean;
 };
 
 export type HealthInfo = {
@@ -216,6 +217,7 @@ export async function chatCompletionNonStream(
   if (opts?.workspaceRootId) body.workspace_root_id = opts.workspaceRootId;
   if (opts?.workspaceId) body.workspace_id = opts.workspaceId;
   if (opts?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = opts.recordRunsInWorkspace;
+  if (opts?.taskWorkspaceMode !== undefined) body.task_workspace_mode = opts.taskWorkspaceMode;
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
@@ -227,12 +229,14 @@ export async function chatCompletionNonStream(
     throw new Error(t || `HTTP ${r.status}`);
   }
   const j = (await r.json()) as {
-    choices?: { message?: { content?: string; uniflo_html?: string } }[];
+    choices?: { message?: { content?: string; uniflo_html?: string; uniflo_task_workspace_id?: string } }[];
   };
   const msg = j.choices?.[0]?.message;
   const content = msg?.content ?? "";
   const html = typeof msg?.uniflo_html === "string" ? msg.uniflo_html : undefined;
-  return { content, html };
+  const taskWorkspaceId =
+    typeof msg?.uniflo_task_workspace_id === "string" ? msg.uniflo_task_workspace_id : undefined;
+  return { content, html, taskWorkspaceId };
 }
 
 /** 将完整 Markdown 交给后端渲染为安全 HTML（供流式结束或多轮展示）。 */
@@ -303,6 +307,7 @@ export type StreamDelta = {
   content?: string;
   progress?: string;
   thinking?: string;
+  taskWorkspaceId?: string;
   /** 后端 keep-alive；用于刷新加载动画，避免界面静止 */
   heartbeat?: boolean | string;
   finishReason?: string | null;
@@ -330,6 +335,7 @@ function* yieldSseDataLine(
           uniflo_progress?: string;
           uniflo_thinking?: string;
           uniflo_heartbeat?: boolean | string;
+          uniflo_task_workspace_id?: string;
         };
         finish_reason?: string | null;
       }>;
@@ -359,6 +365,9 @@ function* yieldSseDataLine(
       if (typeof delta.uniflo_thinking === "string" && delta.uniflo_thinking.length > 0) {
         out.thinking = delta.uniflo_thinking;
       }
+      if (typeof delta.uniflo_task_workspace_id === "string" && delta.uniflo_task_workspace_id.trim()) {
+        out.taskWorkspaceId = delta.uniflo_task_workspace_id.trim();
+      }
       if ("uniflo_heartbeat" in delta && delta.uniflo_heartbeat !== undefined && delta.uniflo_heartbeat !== null) {
         const hb = delta.uniflo_heartbeat;
         out.heartbeat = typeof hb === "boolean" ? hb : hb;
@@ -369,6 +378,7 @@ function* yieldSseDataLine(
       out.content ||
       out.progress ||
       out.thinking ||
+      out.taskWorkspaceId ||
       out.heartbeat !== undefined ||
       (out.finishReason != null && out.finishReason !== "");
 
@@ -407,6 +417,7 @@ export async function* chatCompletionStream(
   if (search?.workspaceRootId) body.workspace_root_id = search.workspaceRootId;
   if (search?.workspaceId) body.workspace_id = search.workspaceId;
   if (search?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = search.recordRunsInWorkspace;
+  if (search?.taskWorkspaceMode !== undefined) body.task_workspace_mode = search.taskWorkspaceMode;
   // 清单要求「EventSource」仅适用于 GET 长连接。OpenAI 兼容 chat 为 POST，浏览器标准做法是
   // fetch + ReadableStream.getReader() 分段读；与 EventSource 一样不会把整段 body 攒完再解析，
   // 前提是服务端逐块写入且代理不缓冲（见 vite 代理与后端 SSE 头）。
@@ -840,6 +851,13 @@ export async function chatMultipart(
     fd.append("enable_workspace_search", search.enableWorkspaceSearch ? "true" : "false");
   }
   if (search?.workspaceRootId) fd.append("workspace_root_id", search.workspaceRootId);
+  if (search?.workspaceId) fd.append("workspace_id", search.workspaceId);
+  if (search?.recordRunsInWorkspace !== undefined) {
+    fd.append("record_workspace_runs", search.recordRunsInWorkspace ? "true" : "false");
+  }
+  if (search?.taskWorkspaceMode !== undefined) {
+    fd.append("task_workspace_mode", search.taskWorkspaceMode ? "true" : "false");
+  }
   for (const f of files) fd.append("files", f);
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",
@@ -851,17 +869,19 @@ export async function chatMultipart(
     throw new Error(t || `HTTP ${r.status}`);
   }
   const j = (await r.json()) as {
-    choices?: { message?: { content?: string; uniflo_html?: string } }[];
+    choices?: { message?: { content?: string; uniflo_html?: string; uniflo_task_workspace_id?: string } }[];
   };
   const msg = j.choices?.[0]?.message;
   const content = msg?.content ?? "";
+  const taskWorkspaceId =
+    typeof msg?.uniflo_task_workspace_id === "string" ? msg.uniflo_task_workspace_id : undefined;
   let html: string | undefined =
     typeof msg?.uniflo_html === "string" ? msg.uniflo_html : undefined;
   if (!html && content.trim()) {
     const rendered = await renderMarkdownToHtml(content);
     if (rendered) html = rendered;
   }
-  return { content, html };
+  return { content, html, taskWorkspaceId };
 }
 
 export async function fileToDataUrl(file: File): Promise<string> {

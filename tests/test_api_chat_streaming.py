@@ -284,6 +284,54 @@ def test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monk
     asyncio.run(_test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monkeypatch))
 
 
+def test_chat_completions_passes_task_workspace_options(tmp_path) -> None:
+    asyncio.run(_test_chat_completions_passes_task_workspace_options(tmp_path))
+
+
+async def _test_chat_completions_passes_task_workspace_options(tmp_path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    loop = _CaptureAgentLoop(root)
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    workspace = app["workspace_service"].create(
+        title="Proposal",
+        goal="Draft proposal",
+        user_input="draft proposal",
+        status="active",
+        session_key="api:workspace-chat",
+    )
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        async with ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "continue"}],
+                    "workspace_id": workspace.id,
+                    "record_runs_in_workspace": False,
+                    "task_workspace_mode": True,
+                    "session_id": "workspace-chat",
+                },
+            ) as resp:
+                assert resp.status == 200
+                payload = await resp.json()
+    finally:
+        await runner.cleanup()
+
+    assert loop.last_kwargs is not None
+    assert loop.last_kwargs["workspace_id"] == workspace.id
+    assert loop.last_kwargs["omit_workspace_run_ledger"] is True
+    assert loop.last_kwargs["force_task_workspace"] is True
+    assert loop.last_kwargs["session_key"] == f"workspace:{workspace.id}"
+    assert payload["choices"][0]["message"]["uniflo_task_workspace_id"] == workspace.id
+
+
 async def _test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monkeypatch) -> None:
     workspace = tmp_path / "ws"
     extra = tmp_path / "documents"
