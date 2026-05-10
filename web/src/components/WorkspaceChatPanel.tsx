@@ -26,6 +26,15 @@ import { UniFloIconClose, UniFloIconTrash } from "@/components/UniFloIcons";
 const STREAM_CONNECT_PLACEHOLDER = "正在连接服务器…";
 const SCROLL_STICKY_BOTTOM_PX = 96;
 
+function isExecutionPlanProgress(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (/^(请求已接入|校验会话|已就绪|当前会话|排队|工具结束|调用工具|处理失败|排队等待超时)/.test(t)) {
+    return false;
+  }
+  return true;
+}
+
 const MD_STYLES = `
 .ws-md { line-height: 1.7; font-size: 0.875rem; word-wrap: break-word; overflow-wrap: break-word; }
 .ws-md p { margin: 0.4em 0; }
@@ -112,6 +121,8 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
   const chatHistoryScope = `ws-chat:${workspaceId}`;
   /** Latest turn only: `null` = default expand while streaming. */
   const [progressOpenOverride, setProgressOpenOverride] = useState<boolean | null>(null);
+  /** Latest turn only: `null` = default expand while streaming. */
+  const [rawStreamOpenOverride, setRawStreamOpenOverride] = useState<boolean | null>(null);
 
   const voicePrefixRef = useRef("");
   voicePrefixRef.current = input;
@@ -230,6 +241,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
       const wid = workspaceId;
       stickToBottomRef.current = true;
       setProgressOpenOverride(null);
+      setRawStreamOpenOverride(null);
       setBusy(true);
       setStreamOwnerScopeId(scopeId);
       setInput("");
@@ -237,8 +249,11 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
         const searchOpts = { workspaceId: wid, recordRunsInWorkspace: true };
         let acc = "";
         let accProgress = "";
+        let accPlan = "";
         let accThinking = "";
+        let accRaw = "";
         let streamPulse = 0;
+        const RAW_CAP = 200_000;
         patchMessagesForScope(
           scopeId,
           (prev) => [
@@ -248,18 +263,33 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               role: "assistant",
               content: "",
               progressText: STREAM_CONNECT_PLACEHOLDER,
+              executionPlanText: "",
               thinkingText: "",
               streamPulse: 0,
+              streamRawText: "",
             },
           ],
         );
         for await (const piece of chatCompletionStream(model, t, undefined, searchOpts)) {
           if (piece.content) acc += piece.content;
           if (piece.progress) {
-            accProgress =
-              accProgress === STREAM_CONNECT_PLACEHOLDER ? piece.progress : `${accProgress}\n${piece.progress}`;
+            if (isExecutionPlanProgress(piece.progress)) {
+              accPlan = accPlan ? `${accPlan}\n${piece.progress}` : piece.progress;
+            } else {
+              accProgress =
+                accProgress === STREAM_CONNECT_PLACEHOLDER ? piece.progress : `${accProgress}\n${piece.progress}`;
+            }
           }
           if (piece.thinking) accThinking += piece.thinking;
+          if (piece.rawPayload) {
+            accRaw = accRaw ? `${accRaw}\n\n----\n\n${piece.rawPayload}` : piece.rawPayload;
+            if (accRaw.length > RAW_CAP) accRaw = accRaw.slice(-RAW_CAP);
+          }
+          if (piece.finishReason != null && piece.finishReason !== "") {
+            const fr = `\n[finish_reason: ${piece.finishReason}]`;
+            accRaw = accRaw ? accRaw + fr : fr.trim();
+            if (accRaw.length > RAW_CAP) accRaw = accRaw.slice(-RAW_CAP);
+          }
           if (piece.heartbeat !== undefined) streamPulse += 1;
           patchMessagesForScope(scopeId, (prev) => {
             const copy = [...prev];
@@ -269,8 +299,10 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
                 role: "assistant",
                 content: acc,
                 progressText: accProgress,
+                executionPlanText: accPlan,
                 thinkingText: accThinking,
                 streamPulse,
+                streamRawText: accRaw,
               };
             }
             return copy;
@@ -282,7 +314,16 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
             const copy = [...prev];
             const last = copy[copy.length - 1];
             if (last?.role === "assistant") {
-              copy[copy.length - 1] = { role: "assistant", content: acc, ...(html ? { html } : {}) };
+              copy[copy.length - 1] = {
+                role: "assistant",
+                content: acc,
+                ...(html ? { html } : {}),
+                progressText: accProgress,
+                executionPlanText: accPlan,
+                thinkingText: accThinking,
+                streamPulse,
+                streamRawText: accRaw,
+              };
             }
             return copy;
           });
@@ -371,6 +412,59 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
                   ? "rounded-2xl rounded-br-md bg-brand px-3.5 py-2.5"
                   : "rounded-2xl rounded-bl-md border border-brand/25 bg-cream px-3.5 py-2.5 shadow-sm dark:border-goldNight-muted/40 dark:bg-night-soft"
                 }`}>
+                  {msg.role === "assistant" && (msg.progressText || msg.executionPlanText || msg.thinkingText || msg.streamRawText) && (
+                    <div className="mb-2.5 space-y-2 border-b border-surface-border/60 pb-2.5 dark:border-night-border/50">
+                      {msg.executionPlanText ? (
+                        <details open={i === messages.length - 1}>
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">执行计划</summary>
+                          <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">{msg.executionPlanText}</pre>
+                        </details>
+                      ) : null}
+                      {msg.progressText ? (
+                        <details
+                          open={
+                            i === messages.length - 1
+                              ? progressOpenOverride !== null
+                                ? progressOpenOverride
+                                : true
+                              : false
+                          }
+                          onToggle={(e) => {
+                            if (i === messages.length - 1) setProgressOpenOverride(e.currentTarget.open);
+                          }}
+                        >
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">执行进度</summary>
+                          <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">
+                            {msg.progressText}
+                            {streamUiHere && i === messages.length - 1 && <span key={`p-${msg.streamPulse ?? 0}`} className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-brand align-middle" />}
+                          </pre>
+                        </details>
+                      ) : null}
+                      {msg.thinkingText ? (
+                        <details open={i === messages.length - 1}>
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">思考过程</summary>
+                          <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">{msg.thinkingText}</pre>
+                        </details>
+                      ) : null}
+                      {msg.streamRawText ? (
+                        <details
+                          open={
+                            i === messages.length - 1
+                              ? rawStreamOpenOverride !== null
+                                ? rawStreamOpenOverride
+                                : true
+                              : false
+                          }
+                          onToggle={(e) => {
+                            if (i === messages.length - 1) setRawStreamOpenOverride(e.currentTarget.open);
+                          }}
+                        >
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">调用记录</summary>
+                          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[10px] leading-snug text-ink-muted dark:bg-night-soft dark:text-onDark/60">{msg.streamRawText}</pre>
+                        </details>
+                      ) : null}
+                    </div>
+                  )}
                   {msg.role === "assistant" && msg.html ? (
                     <div className="ws-md" dangerouslySetInnerHTML={{ __html: msg.html }} />
                   ) : (
@@ -388,32 +482,6 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
                     </div>
                   )}
 
-                  {msg.role === "assistant" && (msg.progressText || msg.thinkingText) && (
-                    <div className="mt-2.5 space-y-2 border-t border-surface-border/60 pt-2.5 dark:border-night-border/50">
-                      {msg.progressText ? (
-                        <details
-                          open={
-                            progressOpenOverride !== null
-                              ? progressOpenOverride
-                              : !!(streamUiHere && i === messages.length - 1)
-                          }
-                          onToggle={(e) => setProgressOpenOverride(e.currentTarget.open)}
-                        >
-                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">执行进度</summary>
-                          <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">
-                            {msg.progressText}
-                            {streamUiHere && i === messages.length - 1 && <span key={`p-${msg.streamPulse ?? 0}`} className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-brand align-middle" />}
-                          </pre>
-                        </details>
-                      ) : null}
-                      {msg.thinkingText ? (
-                        <details>
-                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">思考过程</summary>
-                          <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">{msg.thinkingText}</pre>
-                        </details>
-                      ) : null}
-                    </div>
-                  )}
                 </div>
               </div>
             ))}

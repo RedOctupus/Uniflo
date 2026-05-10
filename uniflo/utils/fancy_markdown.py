@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import csv
+import html
 import io
+import re
 
-import bleach
-from bs4 import BeautifulSoup
 from loguru import logger
-from markdown_it import MarkdownIt
+
+try:
+    import bleach
+    from bs4 import BeautifulSoup
+    from markdown_it import MarkdownIt
+except ImportError:  # pragma: no cover - exercised by API fallback environments
+    bleach = None
+    BeautifulSoup = None
+    MarkdownIt = None
 
 from uniflo.utils import fancy_store
 from uniflo.utils.url_safe import is_safe_http_url
@@ -127,8 +135,10 @@ _ALLOWED_ATTRS: dict[str, list[str]] = {
 }
 
 
-def _build_md() -> MarkdownIt:
+def _build_md() -> "MarkdownIt":
     """GFM-like preset includes tables + strikethrough; ``html=False`` disables raw HTML in source."""
+    if MarkdownIt is None:
+        raise ImportError("markdown-it-py is not installed")
     return MarkdownIt(
         "gfm-like",
         {"breaks": True, "html": False, "linkify": False},
@@ -155,7 +165,7 @@ def _doc_link_suffix(href: str) -> bool:
     return any(path.endswith(s) for s in _DOC_SUFFIXES)
 
 
-def _append_download_row(soup: BeautifulSoup, after: object, href: str, label: str) -> None:
+def _append_download_row(soup: "BeautifulSoup", after: object, href: str, label: str) -> None:
     row = soup.new_tag("div")
     row["class"] = "uniflo-dl-row"
     a = soup.new_tag("a")
@@ -166,12 +176,148 @@ def _append_download_row(soup: BeautifulSoup, after: object, href: str, label: s
     after.insert_after(row)
 
 
-def _wrap_table(soup: BeautifulSoup, table) -> object:
+def _wrap_table(soup: "BeautifulSoup", table) -> object:
     wrap = soup.new_tag("div")
     wrap["class"] = "uniflo-md-wrap-table"
     table.replace_with(wrap)
     wrap.append(table)
     return wrap
+
+
+def _render_inline_simple(text: str) -> str:
+    out = html.escape(text, quote=False)
+    out = re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
+    out = re.sub(r"\*\*([^*\n]+)\*\*", r"<strong>\1</strong>", out)
+    out = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", out)
+    return out
+
+
+def _is_table_separator(line: str) -> bool:
+    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    return bool(cells) and all(re.fullmatch(r":?-+:?", c or "") for c in cells)
+
+
+def _simple_markdown_to_html(raw_text: str) -> str:
+    """Small, dependency-free Markdown fallback for chat output.
+
+    It intentionally supports only safe text constructs used by agent answers:
+    headings, paragraphs, bullet/numbered lists, fenced code, inline code,
+    emphasis, and GFM-style tables. Raw HTML is escaped.
+    """
+    lines = str(raw_text or "").splitlines()
+    parts: list[str] = []
+    i = 0
+    in_code = False
+    code_buf: list[str] = []
+
+    def flush_code() -> None:
+        nonlocal code_buf
+        parts.append(f"<pre><code>{html.escape(chr(10).join(code_buf))}</code></pre>")
+        code_buf = []
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            if in_code:
+                flush_code()
+                in_code = False
+            else:
+                in_code = True
+                code_buf = []
+            i += 1
+            continue
+        if in_code:
+            code_buf.append(line)
+            i += 1
+            continue
+        if not stripped:
+            i += 1
+            continue
+
+        if (
+            "|" in stripped
+            and i + 1 < len(lines)
+            and "|" in lines[i + 1]
+            and _is_table_separator(lines[i + 1])
+        ):
+            headers = [c.strip() for c in stripped.strip("|").split("|")]
+            i += 2
+            rows: list[list[str]] = []
+            while i < len(lines) and "|" in lines[i].strip() and lines[i].strip():
+                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            head_html = "".join(f"<th>{_render_inline_simple(c)}</th>" for c in headers)
+            body_rows = []
+            for row in rows:
+                cells = row + [""] * max(0, len(headers) - len(row))
+                body_rows.append(
+                    "<tr>" + "".join(f"<td>{_render_inline_simple(c)}</td>" for c in cells[: len(headers)]) + "</tr>"
+                )
+            parts.append(
+                '<div class="uniflo-md-wrap-table"><table><thead><tr>'
+                + head_html
+                + "</tr></thead><tbody>"
+                + "".join(body_rows)
+                + "</tbody></table></div>"
+            )
+            try:
+                csv_buf = io.StringIO()
+                writer = csv.writer(csv_buf)
+                writer.writerow(headers)
+                writer.writerows(rows)
+                tok = fancy_store.register_csv(csv_buf.getvalue().encode("utf-8-sig"), "table-1.csv")
+                parts.append(
+                    '<div class="uniflo-dl-row"><a href="/api/fancy/download?id='
+                    + html.escape(tok, quote=True)
+                    + '" class="uniflo-dl-btn">下载表格（CSV）</a></div>'
+                )
+            except Exception as exc:
+                logger.warning("fallback table csv failed: {}", exc)
+            continue
+
+        heading = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+        if heading:
+            level = len(heading.group(1))
+            parts.append(f"<h{level}>{_render_inline_simple(heading.group(2))}</h{level}>")
+            i += 1
+            continue
+
+        if re.match(r"^[-*]\s+", stripped):
+            items = []
+            while i < len(lines) and re.match(r"^[-*]\s+", lines[i].strip()):
+                items.append(re.sub(r"^[-*]\s+", "", lines[i].strip()))
+                i += 1
+            parts.append("<ul>" + "".join(f"<li>{_render_inline_simple(x)}</li>" for x in items) + "</ul>")
+            continue
+
+        if re.match(r"^\d+[.)]\s+", stripped):
+            items = []
+            while i < len(lines) and re.match(r"^\d+[.)]\s+", lines[i].strip()):
+                items.append(re.sub(r"^\d+[.)]\s+", "", lines[i].strip()))
+                i += 1
+            parts.append("<ol>" + "".join(f"<li>{_render_inline_simple(x)}</li>" for x in items) + "</ol>")
+            continue
+
+        para = [stripped]
+        i += 1
+        while i < len(lines) and lines[i].strip() and not lines[i].strip().startswith("```"):
+            nxt = lines[i].strip()
+            if re.match(r"^(#{1,6})\s+", nxt) or re.match(r"^[-*]\s+", nxt) or re.match(r"^\d+[.)]\s+", nxt):
+                break
+            if "|" in nxt and i + 1 < len(lines) and _is_table_separator(lines[i + 1]):
+                break
+            para.append(nxt)
+            i += 1
+        parts.append(f"<p>{_render_inline_simple(' '.join(para))}</p>")
+
+    if in_code:
+        flush_code()
+
+    return (
+        f'<div class="uniflo-md"><style>{_FANCY_STYLE}</style>'
+        f'<div class="uniflo-md-inner">{"".join(parts)}</div></div>'
+    )
 
 
 def markdown_to_fancy_html(raw_text: str, *, download_path_prefix: str = "/api/fancy/download") -> str:
@@ -181,6 +327,8 @@ def markdown_to_fancy_html(raw_text: str, *, download_path_prefix: str = "/api/f
     """
     if not isinstance(raw_text, str):
         raw_text = str(raw_text or "")
+    if bleach is None or BeautifulSoup is None or MarkdownIt is None:
+        return _simple_markdown_to_html(raw_text)
     md = _build_md()
     rendered = md.render(raw_text)
     doc = BeautifulSoup(f'<div class="uniflo-md-inner">{rendered}</div>', "html.parser")

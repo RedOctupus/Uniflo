@@ -156,6 +156,15 @@ const STORAGE_ROOT_ID_KEY = "uniflo.storageRootId";
 /** Pixels from bottom of scroll container — if farther than this, new chunks won't auto-scroll. */
 const SCROLL_STICKY_BOTTOM_PX = 96;
 
+function isExecutionPlanProgress(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (/^(请求已接入|校验会话|已就绪|当前会话|排队|工具结束|调用工具|处理失败|排队等待超时)/.test(t)) {
+    return false;
+  }
+  return true;
+}
+
 function selectedStorageRootId(): string {
   try {
     const value = window.localStorage.getItem(STORAGE_ROOT_ID_KEY);
@@ -648,6 +657,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
         } else {
           let acc = "";
           let accProgress = "";
+          let accPlan = "";
           let accThinking = "";
           let accRaw = "";
           let streamPulse = 0;
@@ -661,6 +671,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                 role: "assistant",
                 content: "",
                 progressText: STREAM_CONNECT_PLACEHOLDER,
+                executionPlanText: "",
                 thinkingText: "",
                 streamPulse: 0,
                 streamRawText: "",
@@ -672,10 +683,14 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           for await (const piece of chatCompletionStream(model, userLine, apiSid, searchOpts)) {
             if (piece.content) acc += piece.content;
             if (piece.progress) {
-              if (!accProgress || accProgress === STREAM_CONNECT_PLACEHOLDER) {
-                accProgress = piece.progress;
+              if (isExecutionPlanProgress(piece.progress)) {
+                accPlan = accPlan ? `${accPlan}\n${piece.progress}` : piece.progress;
               } else {
-                accProgress = `${accProgress}\n${piece.progress}`;
+                if (!accProgress || accProgress === STREAM_CONNECT_PLACEHOLDER) {
+                  accProgress = piece.progress;
+                } else {
+                  accProgress = `${accProgress}\n${piece.progress}`;
+                }
               }
             }
             if (piece.thinking) accThinking += piece.thinking;
@@ -699,6 +714,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                   role: "assistant",
                   content: acc,
                   progressText: accProgress,
+                  executionPlanText: accPlan,
                   thinkingText: accThinking,
                   streamPulse,
                   streamRawText: accRaw,
@@ -717,6 +733,11 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                   role: "assistant",
                   content: acc,
                   ...(html ? { html } : {}),
+                  progressText: accProgress,
+                  executionPlanText: accPlan,
+                  thinkingText: accThinking,
+                  streamPulse,
+                  streamRawText: accRaw,
                 };
               }
               return copy;
@@ -1055,38 +1076,18 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                     </span>
                   </div>
                 )}
-                {msg.role === "assistant" && msg.html ? (
-                  <div
-                    className="uniflo-md-root mb-3 max-w-full overflow-x-auto text-left [&_a]:break-all"
-                    dangerouslySetInnerHTML={{ __html: msg.html }}
-                  />
-                ) : (
-                  <div
-                    className={[
-                      "mb-3 min-h-[1.35rem] whitespace-pre-wrap",
-                      msg.role === "user" ? "text-onDark" : "text-charcoal dark:text-onDark",
-                    ].join(" ")}
-                  >
-                    {msg.content}
-                    {msg.role === "assistant" &&
-                      !msg.content?.trim() &&
-                      streamUiHere &&
-                      i === messages.length - 1 && (
-                        <span className="text-caption dark:text-onDark/75">{STREAM_CONNECT_PLACEHOLDER}</span>
-                      )}
-                    {msg.role === "assistant" &&
-                      streamUiHere &&
-                      i === messages.length - 1 &&
-                      !!msg.content?.trim() && (
-                        <span
-                          key={`c-${msg.streamPulse ?? 0}`}
-                          className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-brand/70 align-middle"
-                        />
-                      )}
-                  </div>
-                )}
-                {msg.role === "assistant" && (msg.progressText || msg.thinkingText || msg.streamRawText) && (
-                  <div className="space-y-2 border-t border-warmBorder pt-3 dark:border-night-border">
+                {msg.role === "assistant" && (msg.progressText || msg.executionPlanText || msg.thinkingText || msg.streamRawText) && (
+                  <div className="mb-3 space-y-2 border-b border-warmBorder pb-3 dark:border-night-border">
+                    {msg.executionPlanText ? (
+                      <div>
+                        <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
+                          执行计划
+                        </div>
+                        <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark">
+                          {msg.executionPlanText}
+                        </div>
+                      </div>
+                    ) : null}
                     {msg.progressText ? (
                       <div>
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
@@ -1120,34 +1121,57 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                       </div>
                     ) : null}
                     {msg.streamRawText ? (
-                      i === messages.length - 1 ? (
-                        <details
-                          className="group rounded-btn border border-warmBorder bg-cream dark:border-night-border dark:bg-night"
-                          open={
-                            rawStreamOpenOverride !== null
+                      <details
+                        className="group rounded-btn border border-warmBorder bg-cream dark:border-night-border dark:bg-night"
+                        open={
+                          i === messages.length - 1
+                            ? rawStreamOpenOverride !== null
                               ? rawStreamOpenOverride
-                              : !!(streamUiHere && msg.streamRawText)
-                          }
-                          onToggle={(e) => setRawStreamOpenOverride(e.currentTarget.open)}
-                        >
-                          <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-normal text-caption hover:text-charcoal dark:text-onDark/65 dark:hover:text-onDark">
-                            API 原始流（SSE <code className="text-[10px]">data:</code> 帧）
-                          </summary>
-                          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/55">
-                            {msg.streamRawText}
-                          </pre>
-                        </details>
-                      ) : (
-                        <details className="group rounded-btn border border-warmBorder bg-cream dark:border-night-border dark:bg-night">
-                          <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-normal text-caption hover:text-charcoal dark:text-onDark/65 dark:hover:text-onDark">
-                            API 原始流（SSE <code className="text-[10px]">data:</code> 帧）
-                          </summary>
-                          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/55">
-                            {msg.streamRawText}
-                          </pre>
-                        </details>
-                      )
+                              : true
+                            : false
+                        }
+                        onToggle={(e) => {
+                          if (i === messages.length - 1) setRawStreamOpenOverride(e.currentTarget.open);
+                        }}
+                      >
+                        <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-normal text-caption hover:text-charcoal dark:text-onDark/65 dark:hover:text-onDark">
+                          调用记录（SSE <code className="text-[10px]">data:</code> 帧）
+                        </summary>
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/55">
+                          {msg.streamRawText}
+                        </pre>
+                      </details>
                     ) : null}
+                  </div>
+                )}
+                {msg.role === "assistant" && msg.html ? (
+                  <div
+                    className="uniflo-md-root mb-3 max-w-full overflow-x-auto text-left [&_a]:break-all"
+                    dangerouslySetInnerHTML={{ __html: msg.html }}
+                  />
+                ) : (
+                  <div
+                    className={[
+                      "mb-3 min-h-[1.35rem] whitespace-pre-wrap",
+                      msg.role === "user" ? "text-onDark" : "text-charcoal dark:text-onDark",
+                    ].join(" ")}
+                  >
+                    {msg.content}
+                    {msg.role === "assistant" &&
+                      !msg.content?.trim() &&
+                      streamUiHere &&
+                      i === messages.length - 1 && (
+                        <span className="text-caption dark:text-onDark/75">{STREAM_CONNECT_PLACEHOLDER}</span>
+                      )}
+                    {msg.role === "assistant" &&
+                      streamUiHere &&
+                      i === messages.length - 1 &&
+                      !!msg.content?.trim() && (
+                        <span
+                          key={`c-${msg.streamPulse ?? 0}`}
+                          className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-brand/70 align-middle"
+                        />
+                      )}
                   </div>
                 )}
               </div>

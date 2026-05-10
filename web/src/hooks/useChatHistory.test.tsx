@@ -5,10 +5,15 @@ import { useChatHistory } from "@/hooks/useChatHistory";
 
 describe("useChatHistory", () => {
   beforeEach(() => {
-    sessionStorage.clear();
+    try {
+      localStorage.removeItem("uniflo.chatHistory.history-1");
+    } catch {
+      /* ignore */
+    }
+    sessionStorage.removeItem("uniflo.chatHistory.history-1");
   });
 
-  it("persists status and source without volatile stream fields", () => {
+  it("persists status, source, and stream audit fields", () => {
     const { result } = renderHook(() => useChatHistory("history-1", []));
 
     act(() => {
@@ -19,13 +24,21 @@ describe("useChatHistory", () => {
           status: "streaming",
           source: "server",
           progressText: "tool",
+          executionPlanText: "ls .",
           thinkingText: "think",
           streamRawText: "raw",
         },
       ]);
     });
 
-    const raw = sessionStorage.getItem("uniflo.chatHistory.history-1");
+    const raw =
+      (() => {
+        try {
+          return localStorage.getItem("uniflo.chatHistory.history-1");
+        } catch {
+          return null;
+        }
+      })() ?? sessionStorage.getItem("uniflo.chatHistory.history-1");
     expect(raw).toBeTruthy();
     const saved = JSON.parse(raw || "[]");
     expect(saved[0]).toMatchObject({
@@ -33,9 +46,10 @@ describe("useChatHistory", () => {
       content: "partial",
       status: "streaming",
       source: "server",
+      progressText: "tool",
+      executionPlanText: "ls .",
+      thinkingText: "think",
+      streamRawText: "raw",
     });
-    expect(saved[0].progressText).toBeUndefined();
-    expect(saved[0].thinkingText).toBeUndefined();
-    expect(saved[0].streamRawText).toBeUndefined();
   });
 });

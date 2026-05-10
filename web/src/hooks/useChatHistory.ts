@@ -9,6 +9,8 @@ export type ChatBubble = {
   source?: "local" | "server";
   /** 流式阶段：工具/状态（仅内存；持久化时剥离） */
   progressText?: string;
+  /** 流式阶段：模型准备执行的工具/命令计划 */
+  executionPlanText?: string;
   /** 流式阶段：模型 reasoning（仅内存；持久化时剥离） */
   thinkingText?: string;
   /** 流式阶段：心跳计数，用于刷新加载指示动画 */
@@ -20,6 +22,7 @@ export type ChatBubble = {
 const KEY_PREFIX = "uniflo.chatHistory.";
 const MAX_BUBBLES = 200;
 const MAX_CONTENT_CHARS = 20_000;
+const MAX_STREAM_RAW_CHARS = 200_000;
 
 /** 与 ChatSessionContext 一致：用于按「最近活跃」挑选迁移来源会话 */
 const SESSIONS_INDEX_KEY = "uniflo.chatSessionsIndex";
@@ -104,6 +107,21 @@ function safeParse(raw: string | null): ChatBubble[] | null {
           b.status = statusVal;
         }
         if (sourceVal === "local" || sourceVal === "server") b.source = sourceVal;
+        if (role === "assistant") {
+          const progressVal = (it as { progressText?: unknown }).progressText;
+          const planVal = (it as { executionPlanText?: unknown }).executionPlanText;
+          const thinkingVal = (it as { thinkingText?: unknown }).thinkingText;
+          const pulseVal = (it as { streamPulse?: unknown }).streamPulse;
+          const rawVal = (it as { streamRawText?: unknown }).streamRawText;
+          if (typeof progressVal === "string" && progressVal.length > 0) b.progressText = progressVal;
+          if (typeof planVal === "string" && planVal.length > 0) b.executionPlanText = planVal;
+          if (typeof thinkingVal === "string" && thinkingVal.length > 0) b.thinkingText = thinkingVal;
+          if (typeof pulseVal === "number" && Number.isFinite(pulseVal)) b.streamPulse = pulseVal;
+          if (typeof rawVal === "string" && rawVal.length > 0) {
+            b.streamRawText =
+              rawVal.length > MAX_STREAM_RAW_CHARS ? rawVal.slice(-MAX_STREAM_RAW_CHARS) : rawVal;
+          }
+        }
         out.push(b);
       }
     }
@@ -144,20 +162,38 @@ function applyChatLimits(b: ChatBubble[]): ChatBubble[] {
     if (x.source) t.source = x.source;
     if (x.role === "assistant") {
       if (x.progressText) t.progressText = x.progressText;
+      if (x.executionPlanText) t.executionPlanText = x.executionPlanText;
       if (x.thinkingText) t.thinkingText = x.thinkingText;
       if (x.streamPulse != null) t.streamPulse = x.streamPulse;
-      if (x.streamRawText) t.streamRawText = x.streamRawText;
+      if (x.streamRawText) {
+        t.streamRawText =
+          x.streamRawText.length > MAX_STREAM_RAW_CHARS
+            ? x.streamRawText.slice(-MAX_STREAM_RAW_CHARS)
+            : x.streamRawText;
+      }
     }
     return t;
   });
 }
 
-/** 仅持久化用户可见的最终内容，避免把流式中间态写爆存储 */
+/** 持久化最终正文与可审计的过程字段；raw SSE 做上限裁剪，避免写爆存储。 */
 function persistableBubble(x: ChatBubble): ChatBubble {
   const t: ChatBubble = { role: x.role, content: x.content };
   if (x.html) t.html = x.html;
   if (x.status) t.status = x.status;
   if (x.source) t.source = x.source;
+  if (x.role === "assistant") {
+    if (x.progressText) t.progressText = x.progressText;
+    if (x.executionPlanText) t.executionPlanText = x.executionPlanText;
+    if (x.thinkingText) t.thinkingText = x.thinkingText;
+    if (x.streamPulse != null) t.streamPulse = x.streamPulse;
+    if (x.streamRawText) {
+      t.streamRawText =
+        x.streamRawText.length > MAX_STREAM_RAW_CHARS
+          ? x.streamRawText.slice(-MAX_STREAM_RAW_CHARS)
+          : x.streamRawText;
+    }
+  }
   return t;
 }
 
