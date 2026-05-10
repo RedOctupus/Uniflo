@@ -23,7 +23,7 @@ Concrete scenarios showing when and how to use the my tool effectively.
 ### "What model are you running?"
 ```
 → my(action="check", key="model")
-  → 'anthropic/claude-sonnet-4-20250514'
+  → 'vendor/chat-model-example'
 ```
 
 ## Adaptive Behavior
@@ -39,8 +39,8 @@ Concrete scenarios showing when and how to use the my tool effectively.
 
 ### Switching to a faster model for repetitive tasks
 ```
-→ my(action="set", key="model", value="anthropic/claude-haiku-4-5-20251001")
-  → "Set model = 'anthropic/claude-haiku-4-5-20251001' (was 'anthropic/claude-sonnet-4-20250514')"
+→ my(action="set", key="model", value="vendor/fast-model-example")
+  → "Set model = 'vendor/fast-model-example' (was 'vendor/chat-model-example')"
 → "Switched to a faster model for these batch tasks."
 ```
 

@@ -9,9 +9,25 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import tiktoken
 from loguru import logger
+
+# Product default clock: China Standard Time (no DST).
+BEIJING_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def now_beijing() -> datetime:
+    """Current time in Asia/Shanghai (ISO comparisons should use this for session metadata)."""
+    return datetime.now(BEIJING_TZ)
+
+
+def as_beijing(dt: datetime) -> datetime:
+    """Attach or convert to Asia/Shanghai (naive values are treated as Beijing local)."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=BEIJING_TZ)
+    return dt.astimezone(BEIJING_TZ)
 
 
 def strip_think(text: str) -> str:
@@ -95,24 +111,29 @@ def ensure_dir(path: Path) -> Path:
 
 
 def timestamp() -> str:
-    """Current ISO timestamp."""
-    return datetime.now().isoformat()
+    """Current ISO timestamp in Asia/Shanghai."""
+    return now_beijing().isoformat()
 
 
 def current_time_str(timezone: str | None = None) -> str:
     """Return the current time string."""
-    from zoneinfo import ZoneInfo
+    tz_obj: ZoneInfo
+    tz_label: str
+    if timezone:
+        try:
+            tz_obj = ZoneInfo(timezone)
+            tz_label = timezone
+        except (KeyError, Exception):
+            tz_obj = BEIJING_TZ
+            tz_label = "Asia/Shanghai"
+    else:
+        tz_obj = BEIJING_TZ
+        tz_label = "Asia/Shanghai"
 
-    try:
-        tz = ZoneInfo(timezone) if timezone else None
-    except (KeyError, Exception):
-        tz = None
-
-    now = datetime.now(tz=tz) if tz else datetime.now().astimezone()
+    now = datetime.now(tz=tz_obj)
     offset = now.strftime("%z")
     offset_fmt = f"{offset[:3]}:{offset[3:]}" if len(offset) == 5 else offset
-    tz_name = timezone or (time.strftime("%Z") or "UTC")
-    return f"{now.strftime('%Y-%m-%d %H:%M (%A)')} ({tz_name}, UTC{offset_fmt})"
+    return f"{now.strftime('%Y-%m-%d %H:%M (%A)')} ({tz_label}, UTC{offset_fmt})"
 
 
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*]')
@@ -317,7 +338,14 @@ def build_assistant_message(
     msg: dict[str, Any] = {"role": "assistant", "content": content or ""}
     if tool_calls:
         msg["tool_calls"] = tool_calls
-    if reasoning_content is not None or thinking_blocks:
+    if tool_calls:
+        # 思考链 API（DashScope / OpenRouter 路由的思考模型等）常要求在带 tool_calls
+        # 的 assistant 轮次回传 reasoning_content；缺 key 会在下一轮直接 400。
+        if isinstance(reasoning_content, str):
+            msg["reasoning_content"] = reasoning_content
+        else:
+            msg["reasoning_content"] = ""
+    elif reasoning_content is not None or thinking_blocks:
         msg["reasoning_content"] = reasoning_content if reasoning_content is not None else ""
     if thinking_blocks:
         msg["thinking_blocks"] = thinking_blocks
@@ -369,6 +397,14 @@ def estimate_prompt_tokens(
         return 0
 
 
+def _json_len_estimate_payload(value: Any) -> str:
+    """Best-effort JSON for token heuristics; never raises on non-JSON-serializable history."""
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def estimate_message_tokens(message: dict[str, Any]) -> int:
     """Estimate prompt tokens contributed by one persisted message."""
     content = message.get("content")
@@ -382,16 +418,16 @@ def estimate_message_tokens(message: dict[str, Any]) -> int:
                 if text:
                     parts.append(text)
             else:
-                parts.append(json.dumps(part, ensure_ascii=False))
+                parts.append(_json_len_estimate_payload(part))
     elif content is not None:
-        parts.append(json.dumps(content, ensure_ascii=False))
+        parts.append(_json_len_estimate_payload(content))
 
     for key in ("name", "tool_call_id"):
         value = message.get(key)
         if isinstance(value, str) and value:
             parts.append(value)
     if message.get("tool_calls"):
-        parts.append(json.dumps(message["tool_calls"], ensure_ascii=False))
+        parts.append(_json_len_estimate_payload(message["tool_calls"]))
 
     rc = message.get("reasoning_content")
     if isinstance(rc, str) and rc:

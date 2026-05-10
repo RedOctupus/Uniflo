@@ -13,6 +13,7 @@ from uniflo.assets.service import AssetService
 from uniflo.assets.store import AssetStore
 from uniflo.utils.helpers import build_assistant_message, current_time_str, detect_image_mime, truncate_text
 from uniflo.utils.prompt_templates import render_template
+from uniflo.workspaces.service import TaskWorkspaceService
 
 
 class ContextBuilder:
@@ -30,11 +31,13 @@ class ContextBuilder:
         self.memory = MemoryStore(workspace)
         self.skills = SkillsLoader(workspace, disabled_skills=set(disabled_skills) if disabled_skills else None)
         self.assets = AssetService(AssetStore(workspace / "assets" / "assets.json"))
+        self.task_workspaces = TaskWorkspaceService.for_runtime_workspace(workspace)
 
     def build_system_prompt(
         self,
         skill_names: list[str] | None = None,
         channel: str | None = None,
+        task_workspace_id: str | None = None,
     ) -> str:
         """Build the system prompt from identity, bootstrap files, memory, and skills."""
         parts = [self._get_identity(channel=channel)]
@@ -65,6 +68,18 @@ class ContextBuilder:
                 "Application, first use read_file on its SKILL.md path and try to reuse it. Do not "
                 "execute from this summary alone; it is only a directory.\n\n"
                 f"{asset_summary}"
+            )
+
+        workspace_rag = ""
+        if task_workspace_id:
+            workspace_rag = self.task_workspaces.build_rag_augmentation_for_llm(task_workspace_id)
+        if workspace_rag:
+            parts.append(
+                "# Task Workspace — Retrieved Context (RAG)\n\n"
+                "The block below was loaded from the task workspace for this turn: task metadata, "
+                "todos, plan outline, prior result summaries, and context references. "
+                "Confirmed entries may include expanded bodies; recommended entries are candidates only.\n\n"
+                f"{workspace_rag}"
             )
 
         entries = self.memory.read_unprocessed_history(since_cursor=self.memory.get_last_dream_cursor())
@@ -156,14 +171,20 @@ class ContextBuilder:
         current_role: str = "user",
         session_summary: str | None = None,
         runtime_context_lines: list[str] | None = None,
+        task_workspace_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Build the complete message list for an LLM call."""
+        extra_lines = list(runtime_context_lines or [])
+        if task_workspace_id:
+            snap = self.task_workspaces.build_turn_truth_snapshot(task_workspace_id)
+            if snap:
+                extra_lines.append(snap)
         runtime_ctx = self._build_runtime_context(
             channel,
             chat_id,
             self.timezone,
             session_summary=session_summary,
-            extra_lines=runtime_context_lines,
+            extra_lines=extra_lines,
         )
         user_content = self._build_user_content(current_message, media)
 
@@ -174,7 +195,14 @@ class ContextBuilder:
         else:
             merged = [{"type": "text", "text": runtime_ctx}] + user_content
         messages = [
-            {"role": "system", "content": self.build_system_prompt(skill_names, channel=channel)},
+            {
+                "role": "system",
+                "content": self.build_system_prompt(
+                    skill_names,
+                    channel=channel,
+                    task_workspace_id=task_workspace_id,
+                ),
+            },
             *history,
         ]
         if messages[-1].get("role") == current_role:

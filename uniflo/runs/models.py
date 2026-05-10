@@ -17,6 +17,8 @@ class RunRecord:
     input: str
     output: str | None
     error: str | None
+    workspace_id: str | None
+    session_key: str | None
     created_at: str
     updated_at: str
 
@@ -31,6 +33,8 @@ class RunRecord:
             input=str(data.get("input") or ""),
             output=data.get("output"),
             error=data.get("error"),
+            workspace_id=data.get("workspace_id"),
+            session_key=data.get("session_key"),
             created_at=str(data["created_at"]),
             updated_at=str(data["updated_at"]),
         )

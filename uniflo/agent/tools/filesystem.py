@@ -3,6 +3,7 @@
 import difflib
 import mimetypes
 import os
+import platform
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,54 @@ from uniflo.agent.tools.schema import BooleanSchema, IntegerSchema, StringSchema
 from uniflo.agent.tools import file_state
 from uniflo.utils.helpers import build_image_content_blocks, detect_image_mime
 from uniflo.config.paths import get_media_dir
+from uniflo.utils.macos_user_dirs import (
+    filesystem_access_denied_hint,
+    remap_path_if_under_naive_desktop,
+    user_desktop_dir,
+)
+
+# Standard folders under the interactive user's home (Finder, Explorer, etc.).
+_USER_TOP_LEVEL_DIRS: tuple[str, ...] = (
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Movies",
+    "Music",
+    "Pictures",
+)
+
+
+def user_home_extra_read_dirs() -> list[Path]:
+    """Allowlisted home subdirs so read/search tools can reach Desktop/Documents when workspace is restricted."""
+    home = Path.home()
+    out: list[Path] = []
+    for name in _USER_TOP_LEVEL_DIRS:
+        if name == "Desktop":
+            out.append(user_desktop_dir())
+            continue
+        try:
+            out.append((home / name).resolve(strict=False))
+        except OSError:
+            out.append(home / name)
+    return out
+
+
+def _canonical_user_top(first: str) -> str | None:
+    if first in _USER_TOP_LEVEL_DIRS:
+        return first
+    if platform.system() == "Darwin":
+        lower = first.lower()
+        for name in _USER_TOP_LEVEL_DIRS:
+            if lower == name.lower():
+                return name
+    return None
+
+
+def _path_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
 
 
 def _resolve_path(
@@ -23,8 +72,24 @@ def _resolve_path(
     """Resolve path against workspace (if relative) and enforce directory restriction."""
     p = Path(path).expanduser()
     if not p.is_absolute() and workspace:
-        p = workspace / p
-    resolved = p.resolve()
+        parts = p.parts
+        top = _canonical_user_top(parts[0]) if parts else None
+        if top is not None:
+            if top == "Desktop":
+                p = user_desktop_dir().joinpath(*parts[1:])
+            else:
+                p = Path.home().joinpath(top, *parts[1:])
+        else:
+            ws_rel = workspace.joinpath(*parts)
+            desk_rel = user_desktop_dir().joinpath(*parts)
+            if _path_exists(ws_rel):
+                p = ws_rel
+            elif _path_exists(desk_rel):
+                # Bare "uniflo_test_demo" → Desktop/uniflo_test_demo when workspace has no such path
+                p = desk_rel
+            else:
+                p = ws_rel
+    resolved = remap_path_if_under_naive_desktop(p.resolve(strict=False))
     if allowed_dir:
         media_path = get_media_dir().resolve()
         all_dirs = [allowed_dir] + [media_path] + (extra_allowed_dirs or []) 
@@ -259,7 +324,9 @@ class ReadFileTool(_FsTool):
             file_state.record_read(fp, offset=offset, limit=limit)
             return result
         except PermissionError as e:
-            return f"Error: {e}"
+            return f"Error: {e}{filesystem_access_denied_hint(e)}"
+        except OSError as e:
+            return f"Error reading file: {e}{filesystem_access_denied_hint(e)}"
         except Exception as e:
             return f"Error reading file: {e}"
 
@@ -853,6 +920,9 @@ class ListDirTool(_FsTool):
         return (
             "List the contents of a directory. "
             "Set recursive=true to explore nested structure. "
+            "Relative paths resolve under the agent workspace; names like Desktop/... use your real user "
+            "home folder (e.g. ~/Desktop), and a bare folder name is tried on ~/Desktop when it is missing "
+            "from the workspace. "
             "Common noise directories (.git, node_modules, __pycache__, etc.) are auto-ignored."
         )
 
@@ -902,6 +972,8 @@ class ListDirTool(_FsTool):
                 result += f"\n\n(truncated, showing first {cap} of {total} entries)"
             return result
         except PermissionError as e:
-            return f"Error: {e}"
+            return f"Error: {e}{filesystem_access_denied_hint(e)}"
+        except OSError as e:
+            return f"Error listing directory: {e}{filesystem_access_denied_hint(e)}"
         except Exception as e:
             return f"Error listing directory: {e}"

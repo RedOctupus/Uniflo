@@ -7,6 +7,7 @@ All requests route to a single persistent API session.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json as _json
 import os
 import shutil
@@ -19,9 +20,11 @@ import aiohttp
 from aiohttp import web
 from loguru import logger
 
+from uniflo.assets.service import AssetService
 from uniflo.assets.store import AssetStore
 from uniflo.config.paths import get_data_dir, get_media_dir
 from uniflo.config.schema import Config
+from uniflo.data.json_store import read_json, write_json
 from uniflo.desktop_organize.service import DesktopOrganizeService, RestoreConflictError
 from uniflo.library.api import register_library_routes
 from uniflo.library.service import LibraryService
@@ -42,6 +45,7 @@ from uniflo.utils.media_decode import (
     save_base64_data_url as _save_base64_data_url,
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
+from uniflo.workspaces.service import TaskWorkspaceService, _workspace_title_transcript_for_llm
 
 from uniflo.dbms.auth import get_dbms_user_from_token
 from uniflo.dbms.chat_persist import persist_chat_completion
@@ -997,6 +1001,40 @@ async def handle_render_markdown(request: web.Request) -> web.Response:
     return web.json_response({"html": html})
 
 
+async def handle_voice_corrections_get(request: web.Request) -> web.Response:
+    """GET /api/voice-corrections — speech ASR correction pairs from disk."""
+    pairs = request.app["workspace_service"].memory_store.read_voice_corrections()
+    return web.json_response({"pairs": pairs})
+
+
+async def handle_voice_corrections_put(request: web.Request) -> web.Response:
+    """PUT /api/voice-corrections — replace pairs (validated and capped server-side)."""
+    if "json" not in (request.content_type or ""):
+        return _error_json(400, "Content-Type must be application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        return _error_json(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        return _error_json(400, "Body must be a JSON object")
+    pairs = body.get("pairs")
+    if pairs is None:
+        pairs = []
+    if not isinstance(pairs, list):
+        return _error_json(400, "pairs must be an array")
+    count = request.app["workspace_service"].memory_store.write_voice_corrections(pairs)
+    return web.json_response({"ok": True, "count": count})
+
+
+async def handle_github_issue_watch_poll(request: web.Request) -> web.Response:
+    """GET /api/github-issue-watch/poll — new Issues since last flush."""
+    runner = request.app.get("github_issue_watch")
+    if runner is None or not getattr(runner, "enabled", False):
+        return web.json_response({"enabled": False, "events": []})
+    events = await runner.peek_and_flush_outbox()
+    return web.json_response({"enabled": True, "events": events})
+
+
 async def handle_fancy_download(request: web.Request) -> web.Response:
     """GET /api/fancy/download?id=<token> — CSV blob or proxied http(s) file."""
     if request.method != "GET":
@@ -1161,6 +1199,65 @@ def _get_extra_roots_resolved() -> dict[str, Path]:
     return _EXTRA_ROOTS_CACHE
 
 
+def _custom_roots_path(request: web.Request) -> Path:
+    return _workspace_root(request) / "workspace" / "storage_roots.json"
+
+
+def _normalize_root_id(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    cleaned = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "-" for ch in raw)
+    return cleaned.strip("-_")
+
+
+def _read_custom_roots(request: web.Request) -> list[dict[str, str]]:
+    raw = read_json(_custom_roots_path(request), [])
+    if not isinstance(raw, list):
+        return []
+    roots: list[dict[str, str]] = []
+    reserved = {"workspace", "media", "data", "home"}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        rid = _normalize_root_id(item.get("id"))
+        label = str(item.get("label") or rid).strip()
+        path_s = str(item.get("path") or "").strip()
+        if not rid or not path_s or rid in reserved:
+            continue
+        roots.append({"id": rid, "label": label or rid, "path": path_s})
+    return roots
+
+
+def _write_custom_roots(request: web.Request, roots: list[dict[str, str]]) -> None:
+    write_json(_custom_roots_path(request), roots)
+
+
+def _resolve_custom_roots(request: web.Request) -> dict[str, Path]:
+    resolved: dict[str, Path] = {}
+    for spec in _read_custom_roots(request):
+        try:
+            path = Path(spec["path"]).expanduser().resolve()
+        except OSError:
+            continue
+        if path.is_dir():
+            resolved[spec["id"]] = path
+    return resolved
+
+
+def _new_custom_root_id(request: web.Request, label: str, path: Path) -> str:
+    base = _normalize_root_id(label) or _normalize_root_id(path.name) or "root"
+    rid = f"custom-{base}"
+    existing = {item["id"] for item in _read_custom_roots(request)}
+    existing.update({"workspace", "media", "data", "home"})
+    existing.update(item["id"] for item in _parse_uniflo_web_extra_roots())
+    if rid not in existing:
+        return rid
+    for index in range(2, 1000):
+        candidate = f"{rid}-{index}"
+        if candidate not in existing:
+            return candidate
+    return f"custom-root-{uuid.uuid4().hex[:8]}"
+
+
 def _resolve_browser_root(request: web.Request, root_id: str | None) -> Path:
     """Allowlisted roots for the Web UI directory browser."""
     rid = (root_id or "workspace").strip()
@@ -1176,6 +1273,9 @@ def _resolve_browser_root(request: web.Request, root_id: str | None) -> Path:
     extras = _get_extra_roots_resolved()
     if rid in extras:
         return extras[rid]
+    custom = _resolve_custom_roots(request)
+    if rid in custom:
+        return custom[rid]
     raise ValueError(f"Unknown root id: {root_id!r}")
 
 
@@ -1300,7 +1400,94 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
                 "available": p is not None,
             }
         )
+    custom_res = _resolve_custom_roots(request)
+    for spec in _read_custom_roots(request):
+        rid = spec["id"]
+        p = custom_res.get(rid)
+        roots.append(
+            {
+                "id": rid,
+                "source": "custom",
+                "label": spec["label"],
+                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                "path": str(p) if p else spec["path"],
+                "available": p is not None,
+            }
+        )
     return web.json_response({"roots": roots})
+
+
+async def handle_create_workspace_root(request: web.Request) -> web.Response:
+    """POST /api/workspace/roots — add a user-defined storage root."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    raw_path = body.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return _error_json(400, "Field 'path' must be a non-empty string")
+    try:
+        resolved = Path(raw_path).expanduser().resolve()
+    except OSError as e:
+        return _error_json(400, f"Invalid path: {e}")
+    if not resolved.is_dir():
+        return _error_json(400, "Field 'path' must point to an existing directory")
+
+    label = str(body.get("label") or resolved.name or "资料目录").strip()
+    requested_id = _normalize_root_id(body.get("id"))
+    reserved = {"workspace", "media", "data", "home"}
+    existing = _read_custom_roots(request)
+    for item in existing:
+        try:
+            if Path(item["path"]).expanduser().resolve() == resolved:
+                item["label"] = label or item["label"]
+                _write_custom_roots(request, existing)
+                return web.json_response(
+                    {
+                        "root": {
+                            "id": item["id"],
+                            "source": "custom",
+                            "label": item["label"],
+                            "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                            "path": str(resolved),
+                            "available": True,
+                        }
+                    }
+                )
+        except OSError:
+            continue
+
+    if requested_id and requested_id not in reserved and not any(item["id"] == requested_id for item in existing):
+        rid = requested_id
+    else:
+        rid = _new_custom_root_id(request, label, resolved)
+    root = {"id": rid, "label": label or rid, "path": str(resolved)}
+    existing.append(root)
+    _write_custom_roots(request, existing)
+    return web.json_response(
+        {
+            "root": {
+                **root,
+                "source": "custom",
+                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                "available": True,
+            }
+        }
+    )
+
+
+async def handle_delete_workspace_root(request: web.Request) -> web.Response:
+    """DELETE /api/workspace/roots/{root_id} — remove a user-defined storage root."""
+    root_id = request.match_info.get("root_id", "").strip()
+    if not root_id:
+        return _error_json(400, "root_id is required")
+    if root_id in {"workspace", "media", "data", "home"}:
+        return _error_json(403, f"Cannot delete built-in root: {root_id}")
+    roots = _read_custom_roots(request)
+    filtered = [r for r in roots if r["id"] != root_id]
+    if len(filtered) == len(roots):
+        return _error_json(404, f"Custom root not found: {root_id}")
+    _write_custom_roots(request, filtered)
+    return web.json_response({"ok": True, "deleted": root_id})
 
 
 async def handle_workspace_list(request: web.Request) -> web.Response:
@@ -1705,6 +1892,14 @@ def _asset_store(request: web.Request) -> AssetStore:
     return request.app["asset_store"]
 
 
+def _asset_service(request: web.Request) -> AssetService:
+    return AssetService(_asset_store(request))
+
+
+def _workspace_service(request: web.Request) -> TaskWorkspaceService:
+    return request.app["workspace_service"]
+
+
 async def handle_create_run(request: web.Request) -> web.Response:
     """POST /api/runs.
 
@@ -1802,6 +1997,568 @@ async def handle_get_asset(request: web.Request) -> web.Response:
     record = _asset_store(request).get(asset_id)
     if record is None:
         return _error_json(404, f"Asset not found: {asset_id}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_create_workspace(request: web.Request) -> web.Response:
+    """POST /api/workspaces."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    title = body.get("title")
+    goal = body.get("goal")
+    user_input = body.get("user_input") or body.get("userInput") or goal
+    if not isinstance(goal, str) or not goal.strip():
+        return _error_json(400, "Field 'goal' must be a non-empty string")
+    if title is not None and not isinstance(title, str):
+        return _error_json(400, "Field 'title' must be a string when provided")
+    if user_input is not None and not isinstance(user_input, str):
+        return _error_json(400, "Field 'user_input' must be a string when provided")
+    status = body.get("status") or "active"
+    if not isinstance(status, str):
+        return _error_json(400, "Field 'status' must be a string when provided")
+
+    has_explicit_title = isinstance(title, str) and bool(title.strip())
+    initial_title = title.strip() if has_explicit_title else goal[:80].strip()
+    svc = _workspace_service(request)
+    record = svc.create(
+        title=initial_title,
+        goal=goal,
+        user_input=user_input or goal,
+        status=status,
+        session_key=body.get("session_key") if isinstance(body.get("session_key"), str) else None,
+    )
+    svc.bootstrap_workspace(record.id, user_input or goal)
+    record = svc.get(record.id) or record
+    if not has_explicit_title:
+        transcript = _workspace_title_transcript_for_llm(record)
+        if len(transcript.strip()) >= 8:
+            try:
+                provider = request.app["agent_loop"].provider
+                suggested = await svc.suggest_task_workspace_title_llm(transcript, provider)
+                if suggested:
+                    record = svc.update_fields(record.id, title=suggested, undo_label="AI 生成任务名称")
+            except Exception as exc:
+                logger.warning("workspace create LLM title skipped: {}", exc)
+    return web.json_response(record.to_dict(), status=201)
+
+
+async def handle_list_workspaces(request: web.Request) -> web.Response:
+    """GET /api/workspaces."""
+    return web.json_response({"data": [record.to_dict() for record in _workspace_service(request).list()]})
+
+
+async def handle_get_workspace(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}."""
+    workspace_id = request.match_info["workspace_id"]
+    record = _workspace_service(request).get(workspace_id)
+    if record is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_update_workspace(request: web.Request) -> web.Response:
+    """PATCH /api/workspaces/{workspace_id}."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        record = _workspace_service(request).update_fields(
+            request.match_info["workspace_id"],
+            title=body.get("title"),
+            goal=body.get("goal"),
+            user_input=body.get("user_input") or body.get("userInput"),
+            status=body.get("status"),
+            session_key=body.get("session_key") or body.get("sessionKey"),
+            metadata=body.get("metadata"),
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {request.match_info['workspace_id']}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_delete_workspace(request: web.Request) -> web.Response:
+    """DELETE /api/workspaces/{workspace_id}."""
+    workspace_id = request.match_info["workspace_id"]
+    try:
+        _workspace_service(request).delete(workspace_id)
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.Response(status=204)
+
+
+async def handle_add_workspace_context(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    workspace_id = request.match_info["workspace_id"]
+    kind = body.get("kind")
+    ref_id = body.get("ref_id") or body.get("refId")
+    if kind not in {"asset", "memory", "run"}:
+        return _error_json(400, "Field 'kind' must be one of asset, memory, run")
+    if not isinstance(ref_id, str) or not ref_id.strip():
+        return _error_json(400, "Field 'ref_id' must be a non-empty string")
+    status_value = body.get("status") or "recommended"
+    if status_value not in {"recommended", "confirmed", "rejected"}:
+        return _error_json(400, "Field 'status' must be recommended, confirmed, or rejected")
+    metadata = body.get("metadata")
+    try:
+        record = _workspace_service(request).add_context_ref(
+            workspace_id,
+            kind=kind,
+            ref_id=ref_id,
+            status=status_value,
+            title=body.get("title") if isinstance(body.get("title"), str) else None,
+            description=body.get("description") if isinstance(body.get("description"), str) else None,
+            metadata=metadata if isinstance(metadata, dict) else None,
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response(record.to_dict())
+
+
+def _context_status(value: Any, default: str) -> str | None:
+    status_value = value or default
+    if status_value not in {"recommended", "confirmed", "rejected"}:
+        return None
+    return str(status_value)
+
+
+def _filesystem_context_title(rel_path: str, entry_type: str) -> str:
+    if not rel_path:
+        return "资料根目录"
+    name = Path(rel_path).name or rel_path
+    return f"{name}/" if entry_type == "directory" else name
+
+
+async def handle_add_workspace_file_context(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context/files."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    workspace_id = request.match_info["workspace_id"]
+    if _workspace_service(request).get(workspace_id) is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    root_id = body.get("root")
+    if not isinstance(root_id, str) or not root_id.strip():
+        return _error_json(400, "Field 'root' must be a non-empty string")
+    raw_paths = body.get("paths")
+    if not isinstance(raw_paths, list) or not raw_paths:
+        return _error_json(400, "Field 'paths' must be a non-empty array")
+    status_value = _context_status(body.get("status"), "confirmed")
+    if status_value is None:
+        return _error_json(400, "Field 'status' must be recommended, confirmed, or rejected")
+    try:
+        root = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+
+    created_refs: list[dict[str, Any]] = []
+    asset_service = _asset_service(request)
+    workspace_service = _workspace_service(request)
+    for raw_path in raw_paths:
+        if not isinstance(raw_path, str):
+            return _error_json(400, "Every item in 'paths' must be a string")
+        rel_path = "/".join(part for part in raw_path.replace("\\", "/").split("/") if part)
+        try:
+            target = _safe_subpath(root, rel_path)
+        except ValueError:
+            return _error_json(400, f"Path is outside selected root: {raw_path}")
+        if not target.exists():
+            return _error_json(404, f"Path not found: {raw_path}")
+        entry_type = "directory" if target.is_dir() else "file"
+        title = _filesystem_context_title(rel_path, entry_type)
+        asset = asset_service.create_filesystem_asset(
+            title=title,
+            description=f"{root_id}:{rel_path or '/'}",
+            storage_root=root_id,
+            rel_path=rel_path,
+            abs_path=str(target),
+            entry_type=entry_type,
+        )
+        record = workspace_service.add_context_ref(
+            workspace_id,
+            kind="asset",
+            ref_id=asset.id,
+            status=status_value,
+            title=title,
+            description=f"{'文件夹' if entry_type == 'directory' else '文件'} · {root_id}:{rel_path or '/'}",
+            metadata={
+                "source": "manual_file_context",
+                "asset_type": "file",
+                "storage_root": root_id,
+                "rel_path": rel_path,
+                "abs_path": str(target),
+                "entry_type": entry_type,
+            },
+        )
+        refs = [ref.to_dict() for ref in record.context_refs if ref.ref_id == asset.id]
+        if refs:
+            created_refs.append(refs[-1])
+    return web.json_response({"data": created_refs})
+
+
+async def handle_upload_workspace_context(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context/uploads."""
+    workspace_id = request.match_info["workspace_id"]
+    if _workspace_service(request).get(workspace_id) is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+
+    media_dir = get_media_dir("api")
+    media_root = get_media_dir()
+    reader = await request.multipart()
+    status_value = "confirmed"
+    created_refs: list[dict[str, Any]] = []
+    asset_service = _asset_service(request)
+    workspace_service = _workspace_service(request)
+    saw_file = False
+    while True:
+        part = await reader.next()
+        if part is None:
+            break
+        if part.name == "status":
+            candidate = _context_status((await part.read()).decode("utf-8").strip(), "confirmed")
+            if candidate is None:
+                return _error_json(400, "Field 'status' must be recommended, confirmed, or rejected")
+            status_value = candidate
+            continue
+        if part.name != "files":
+            continue
+        saw_file = True
+        raw = await part.read()
+        if len(raw) > MAX_FILE_SIZE:
+            return _error_json(413, f"File '{part.filename}' exceeds {MAX_FILE_SIZE // (1024 * 1024)}MB limit")
+        base = safe_filename(part.filename or "upload.bin")
+        digest = hashlib.sha256(raw).hexdigest()
+        dest = media_dir / digest
+        if not dest.exists():
+            dest.write_bytes(raw)
+        try:
+            rel_path = dest.resolve().relative_to(media_root.resolve()).as_posix()
+        except ValueError:
+            rel_path = f"api/{digest}"
+        asset = asset_service.create_filesystem_asset(
+            title=base,
+            description=f"上传文件 · {base}",
+            storage_root="media",
+            rel_path=rel_path,
+            abs_path=str(dest.resolve()),
+            entry_type="file",
+            metadata={"upload_filename": base, "content_sha256": digest},
+        )
+        record = workspace_service.add_context_ref(
+            workspace_id,
+            kind="asset",
+            ref_id=asset.id,
+            status=status_value,
+            title=base,
+            description=f"上传文件 · {base}",
+            metadata={
+                "source": "manual_upload_context",
+                "asset_type": "file",
+                "storage_root": "media",
+                "rel_path": rel_path,
+                "abs_path": str(dest.resolve()),
+                "entry_type": "file",
+                "upload_filename": base,
+                "content_sha256": digest,
+            },
+        )
+        refs = [ref.to_dict() for ref in record.context_refs if ref.ref_id == asset.id]
+        if refs:
+            created_refs.append(refs[-1])
+    if not saw_file:
+        return _error_json(400, "Multipart field 'files' is required")
+    return web.json_response({"data": created_refs})
+
+
+def _context_id_list(body: dict[str, Any]) -> list[str] | None:
+    raw = body.get("context_ref_ids") or body.get("contextRefIds")
+    if not isinstance(raw, list):
+        return None
+    values = [str(item).strip() for item in raw if str(item).strip()]
+    return values or None
+
+
+async def handle_list_recommended_workspace_context(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}/context/recommended."""
+    try:
+        refs = _workspace_service(request).list_context_refs(
+            request.match_info["workspace_id"],
+            status="recommended",
+            enrich=True,
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {request.match_info['workspace_id']}")
+    return web.json_response({"data": refs})
+
+
+async def handle_batch_workspace_context_status(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context/confirm|reject."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    context_ref_ids = _context_id_list(body)
+    if not context_ref_ids:
+        return _error_json(400, "Field 'context_ref_ids' must be a non-empty array")
+    action = request.match_info["action"]
+    if action not in {"confirm", "reject"}:
+        return _error_json(404, "Unknown context action")
+    try:
+        record = _workspace_service(request).batch_set_context_status(
+            request.match_info["workspace_id"],
+            context_ref_ids,
+            status="confirmed" if action == "confirm" else "rejected",
+        )
+    except KeyError:
+        return _error_json(404, "Workspace or context reference not found")
+    return web.json_response(record.to_dict())
+
+
+async def handle_set_workspace_context_status(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/context/{context_ref_id}/confirm|reject."""
+    action = request.match_info["action"]
+    if action not in {"confirm", "reject"}:
+        return _error_json(404, "Unknown context action")
+    try:
+        record = _workspace_service(request).set_context_status(
+            request.match_info["workspace_id"],
+            request.match_info["context_ref_id"],
+            "confirmed" if action == "confirm" else "rejected",
+        )
+    except KeyError:
+        return _error_json(404, "Workspace or context reference not found")
+    return web.json_response(record.to_dict())
+
+
+async def handle_add_workspace_todo(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/todos."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    title = body.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return _error_json(400, "Field 'title' must be a non-empty string")
+    metadata = body.get("metadata")
+    try:
+        record = _workspace_service(request).add_todo(
+            request.match_info["workspace_id"],
+            title=title,
+            status=body.get("status") if isinstance(body.get("status"), str) else "pending",
+            source=body.get("source") if isinstance(body.get("source"), str) else None,
+            metadata=metadata if isinstance(metadata, dict) else None,
+        )
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {request.match_info['workspace_id']}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_update_workspace_todo(request: web.Request) -> web.Response:
+    """PATCH /api/workspaces/{workspace_id}/todos/{todo_id}."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        record = _workspace_service(request).update_todo(
+            request.match_info["workspace_id"],
+            request.match_info["todo_id"],
+            title=body.get("title"),
+            status=body.get("status"),
+            metadata=body.get("metadata"),
+        )
+    except KeyError:
+        return _error_json(404, "Workspace or todo not found")
+    return web.json_response(record.to_dict())
+
+
+async def handle_delete_workspace_todo(request: web.Request) -> web.Response:
+    """DELETE /api/workspaces/{workspace_id}/todos/{todo_id}."""
+    try:
+        record = _workspace_service(request).delete_todo(
+            request.match_info["workspace_id"],
+            request.match_info["todo_id"],
+        )
+    except KeyError:
+        return _error_json(404, "Workspace or todo not found")
+    return web.json_response(record.to_dict())
+
+
+async def handle_get_workspace_runs(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}/runs."""
+    workspace_id = request.match_info["workspace_id"]
+    svc = _workspace_service(request)
+    if svc.get(workspace_id) is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response({"data": [run.to_dict() for run in svc._workspace_runs(workspace_id)]})
+
+
+async def handle_get_workspace_ledger(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}/ledger."""
+    try:
+        payload = _workspace_service(request).build_execution_ledger(request.match_info["workspace_id"])
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {request.match_info['workspace_id']}")
+    return web.json_response(payload)
+
+
+async def handle_generate_workspace_plan(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/generate-plan."""
+    workspace_id = request.match_info["workspace_id"]
+    svc = _workspace_service(request)
+    if svc.get(workspace_id) is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    try:
+        record = await svc.generate_plan(workspace_id, request.app["agent_loop"].provider)
+    except (ValueError, KeyError) as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Plan generation failed: {exc}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_update_plan_step(request: web.Request) -> web.Response:
+    """PATCH /api/workspaces/{workspace_id}/plan/steps/{step_id}."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        record = _workspace_service(request).update_plan_step(
+            request.match_info["workspace_id"],
+            request.match_info["step_id"],
+            body,
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(record.to_dict())
+
+
+async def handle_append_plan_step(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/plan/steps."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        record = _workspace_service(request).append_plan_step(request.match_info["workspace_id"], body)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(record.to_dict())
+
+
+async def handle_delete_plan_step(request: web.Request) -> web.Response:
+    """DELETE /api/workspaces/{workspace_id}/plan/steps/{step_id}."""
+    try:
+        record = _workspace_service(request).delete_plan_step(
+            request.match_info["workspace_id"],
+            request.match_info["step_id"],
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(record.to_dict())
+
+
+async def handle_run_plan_step(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/plan/steps/{step_id}/run."""
+    try:
+        record = await _workspace_service(request).run_plan_step(
+            request.match_info["workspace_id"],
+            request.match_info["step_id"],
+            request.app["agent_loop"],
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Step execution failed: {exc}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_execute_plan_step(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/plan/execute."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    step_id = body.get("step_id")
+    if not step_id or not str(step_id).strip():
+        return _error_json(400, "step_id is required in JSON body")
+    try:
+        record = await _workspace_service(request).run_plan_step(
+            request.match_info["workspace_id"],
+            str(step_id).strip(),
+            request.app["agent_loop"],
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Step execution failed: {exc}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_get_workspace_undo_history(request: web.Request) -> web.Response:
+    """GET /api/workspaces/{workspace_id}/undo/history."""
+    workspace_id = request.match_info["workspace_id"]
+    svc = _workspace_service(request)
+    if svc.get(workspace_id) is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    return web.json_response({"data": svc.list_undo_history(workspace_id)})
+
+
+async def handle_undo_workspace(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/undo."""
+    workspace_id = request.match_info["workspace_id"]
+    svc = _workspace_service(request)
+    if svc.get(workspace_id) is None:
+        return _error_json(404, f"Workspace not found: {workspace_id}")
+    steps_back = 1
+    raw_text = await request.text()
+    if raw_text.strip():
+        try:
+            body = _json.loads(raw_text)
+        except _json.JSONDecodeError:
+            return _error_json(400, "Invalid JSON body")
+        if isinstance(body, dict) and "steps_back" in body:
+            try:
+                steps_back = int(body["steps_back"])
+            except (TypeError, ValueError):
+                return _error_json(400, "invalid_steps_back")
+    try:
+        record = svc.undo_to_steps(workspace_id, steps_back)
+    except ValueError as exc:
+        code = str(exc.args[0]) if exc.args else str(exc)
+        if code in {"nothing_to_undo", "invalid_steps_back"}:
+            return _error_json(400, code)
+        raise
+    return web.json_response(record.to_dict())
+
+
+async def handle_lock_workspace_root(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/lock-root."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    root_id = body.get("root_id")
+    if not isinstance(root_id, str) or not root_id.strip():
+        return _error_json(400, "Field 'root_id' must be a non-empty string")
+    try:
+        record = _workspace_service(request).lock_root(request.match_info["workspace_id"], root_id)
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {request.match_info['workspace_id']}")
+    return web.json_response(record.to_dict())
+
+
+async def handle_unlock_workspace_root(request: web.Request) -> web.Response:
+    """DELETE /api/workspaces/{workspace_id}/lock-root."""
+    try:
+        record = _workspace_service(request).unlock_root(request.match_info["workspace_id"])
+    except KeyError:
+        return _error_json(404, f"Workspace not found: {request.match_info['workspace_id']}")
     return web.json_response(record.to_dict())
 
 
@@ -1979,6 +2736,7 @@ def create_app(
     app["trace_store"] = trace_store
     app["asset_store"] = asset_store
     app["run_service"] = RunService(store=run_store, trace_store=trace_store)
+    app["workspace_service"] = TaskWorkspaceService.for_runtime_workspace(workspace)
     app["library_service"] = LibraryService()
     app["desktop_organize_service"] = DesktopOrganizeService(
         provider_getter=lambda: getattr(agent_loop, "provider", None),
@@ -1996,10 +2754,15 @@ def create_app(
     app.router.add_get("/health", handle_health)
     app.router.add_get("/api/chat/sessions/{session_id}", handle_get_chat_session)
     app.router.add_post("/api/chat/sessions/{session_id}/cancel", handle_cancel_chat_session)
+    app.router.add_get("/api/github-issue-watch/poll", handle_github_issue_watch_poll)
     app.router.add_post("/api/render/markdown", handle_render_markdown)
+    app.router.add_get("/api/voice-corrections", handle_voice_corrections_get)
+    app.router.add_put("/api/voice-corrections", handle_voice_corrections_put)
     app.router.add_get("/api/fancy/download", handle_fancy_download)
     app.router.add_get("/api/runtime/status", handle_runtime_status)
     app.router.add_get("/api/workspace/roots", handle_workspace_roots)
+    app.router.add_post("/api/workspace/roots", handle_create_workspace_root)
+    app.router.add_delete("/api/workspace/roots/{root_id}", handle_delete_workspace_root)
     app.router.add_get("/api/workspace/list", handle_workspace_list)
     app.router.add_get("/api/workspace/search", handle_workspace_search)
     app.router.add_get("/api/workspace/stats", handle_workspace_stats)
@@ -2018,6 +2781,41 @@ def create_app(
     app.router.add_get("/api/runs/{run_id}", handle_get_run)
     app.router.add_get("/api/assets", handle_list_assets)
     app.router.add_get("/api/assets/{asset_id}", handle_get_asset)
+    app.router.add_post("/api/workspaces", handle_create_workspace)
+    app.router.add_get("/api/workspaces", handle_list_workspaces)
+    app.router.add_get("/api/workspaces/{workspace_id}", handle_get_workspace)
+    app.router.add_patch("/api/workspaces/{workspace_id}", handle_update_workspace)
+    app.router.add_delete("/api/workspaces/{workspace_id}", handle_delete_workspace)
+    app.router.add_post("/api/workspaces/{workspace_id}/context", handle_add_workspace_context)
+    app.router.add_post("/api/workspaces/{workspace_id}/context/files", handle_add_workspace_file_context)
+    app.router.add_post("/api/workspaces/{workspace_id}/context/uploads", handle_upload_workspace_context)
+    app.router.add_get(
+        "/api/workspaces/{workspace_id}/context/recommended",
+        handle_list_recommended_workspace_context,
+    )
+    app.router.add_post(
+        "/api/workspaces/{workspace_id}/context/{action}",
+        handle_batch_workspace_context_status,
+    )
+    app.router.add_post(
+        "/api/workspaces/{workspace_id}/context/{context_ref_id}/{action}",
+        handle_set_workspace_context_status,
+    )
+    app.router.add_post("/api/workspaces/{workspace_id}/todos", handle_add_workspace_todo)
+    app.router.add_patch("/api/workspaces/{workspace_id}/todos/{todo_id}", handle_update_workspace_todo)
+    app.router.add_delete("/api/workspaces/{workspace_id}/todos/{todo_id}", handle_delete_workspace_todo)
+    app.router.add_get("/api/workspaces/{workspace_id}/runs", handle_get_workspace_runs)
+    app.router.add_get("/api/workspaces/{workspace_id}/ledger", handle_get_workspace_ledger)
+    app.router.add_post("/api/workspaces/{workspace_id}/generate-plan", handle_generate_workspace_plan)
+    app.router.add_post("/api/workspaces/{workspace_id}/plan/steps", handle_append_plan_step)
+    app.router.add_patch("/api/workspaces/{workspace_id}/plan/steps/{step_id}", handle_update_plan_step)
+    app.router.add_delete("/api/workspaces/{workspace_id}/plan/steps/{step_id}", handle_delete_plan_step)
+    app.router.add_post("/api/workspaces/{workspace_id}/plan/execute", handle_execute_plan_step)
+    app.router.add_post("/api/workspaces/{workspace_id}/plan/steps/{step_id}/run", handle_run_plan_step)
+    app.router.add_get("/api/workspaces/{workspace_id}/undo/history", handle_get_workspace_undo_history)
+    app.router.add_post("/api/workspaces/{workspace_id}/undo", handle_undo_workspace)
+    app.router.add_post("/api/workspaces/{workspace_id}/lock-root", handle_lock_workspace_root)
+    app.router.add_delete("/api/workspaces/{workspace_id}/lock-root", handle_unlock_workspace_root)
     app.router.add_post(
         "/api/second-level-skills/from-run",
         handle_create_second_level_skill_from_run,

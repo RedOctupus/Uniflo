@@ -122,5 +122,27 @@ export function useChatHistory(sessionId: string, initial: ChatBubble[]) {
     setMessages(initial);
   }, [initial, setMessages]);
 
-  return { messages, setMessages, reset };
+  const patchMessagesForScope = useCallback(
+    (scopeId: string, updater: (prev: ChatBubble[]) => ChatBubble[]) => {
+      const targetKey = `${KEY_PREFIX}${scopeId}`;
+      let prev: ChatBubble[] = [];
+      try {
+        prev = safeParse(sessionStorage.getItem(targetKey)) ?? [];
+      } catch {
+        prev = [];
+      }
+      const next = applyChatLimits(updater(prev));
+      try {
+        sessionStorage.setItem(targetKey, JSON.stringify(next.map(persistableBubble)));
+      } catch {
+        /* ignore quota / storage disabled */
+      }
+      if (targetKey === key) {
+        setMessagesState(next);
+      }
+    },
+    [key],
+  );
+
+  return { messages, setMessages, reset, patchMessagesForScope };
 }

@@ -60,7 +60,7 @@ class ProviderSpec:
     # Direct providers skip API-key validation (user supplies everything)
     is_direct: bool = False
 
-    # Provider supports cache_control on content blocks (e.g. Anthropic prompt caching)
+    # Provider supports cache_control on content blocks (prompt caching)
     supports_prompt_caching: bool = False
 
     # How to inject the thinking on/off toggle into extra_body.
@@ -121,8 +121,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         supports_prompt_caching=True,
     ),
     # AiHubMix: global gateway, OpenAI-compatible interface.
-    # strip_model_prefix=True: doesn't understand "anthropic/claude-3",
-    # strips to bare "claude-3".
+    # strip_model_prefix=True: strips vendor prefixes like "provider/model-name"
     ProviderSpec(
         name="aihubmix",
         keywords=("aihubmix",),
@@ -201,12 +200,12 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
 
 
     # === Standard providers (matched by model-name keywords) ===============
-    # Anthropic: native Anthropic SDK
+    # Native Messages-schema SDK backend
     ProviderSpec(
         name="anthropic",
         keywords=("anthropic", "claude"),
         env_key="ANTHROPIC_API_KEY",
-        display_name="Anthropic",
+        display_name="Messages API",
         backend="anthropic",
         supports_prompt_caching=True,
     ),
@@ -304,12 +303,12 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         default_api_base="https://api.minimax.io/v1",
         thinking_style="reasoning_split",
     ),
-    # MiniMax Anthropic-compatible endpoint: supports thinking mode
+    # MiniMax Messages-schema compatible endpoint: supports thinking mode
     ProviderSpec(
         name="minimax_anthropic",
         keywords=("minimax_anthropic",),
         env_key="MINIMAX_API_KEY",
-        display_name="MiniMax (Anthropic)",
+        display_name="MiniMax (Messages)",
         backend="anthropic",
         default_api_base="https://api.minimax.io/anthropic",
     ),

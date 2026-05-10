@@ -13,6 +13,7 @@ import type { DbmsUiAuthScope } from "@/types/dbms";
 import { AIHome } from "@/pages/AIHome";
 import { Library } from "@/pages/Library";
 import { Storage } from "@/pages/Storage";
+import { Workspace } from "@/pages/Workspace";
 import { Organize } from "@/pages/Organize";
 import { Summarize } from "@/pages/Summarize";
 import { SafeEdit } from "@/pages/SafeEdit";
@@ -94,6 +95,7 @@ function Shell() {
           <Route element={layoutEl}>
             <Route path="/" element={<AIHome toast={push} />} />
             <Route path="/library/*" element={libraryEl} />
+            <Route path="/workspace" element={<Workspace toast={push} />} />
             <Route path="/storage" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
             <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />

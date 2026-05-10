@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { Toggle } from "@/components/Toggle";
@@ -55,7 +55,7 @@ function loadView(): StorageView {
   }
 }
 
-function StorageFileBrowser({
+export function StorageFileBrowser({
   roots,
   rootId,
   onRootChange,
@@ -68,6 +68,7 @@ function StorageFileBrowser({
   onRefresh,
   selectLabel,
   rootsPending = false,
+  renderEntryActions,
 }: {
   roots: WorkspaceRootInfo[];
   /** 为 true 且 roots 为空时显示「加载中…」（与 API 失败后的空数组区分） */
@@ -82,6 +83,7 @@ function StorageFileBrowser({
   listTruncated: boolean;
   onRefresh: () => void;
   selectLabel: string;
+  renderEntryActions?: (entry: WorkspaceEntry, entryRelPath: string) => ReactNode;
 }) {
   const meta = roots.find((r) => r.id === rootId);
   const crumbs = relPath ? relPath.split("/").filter(Boolean) : [];
@@ -177,12 +179,13 @@ function StorageFileBrowser({
                 <th className="px-4 py-2">名称</th>
                 <th className="px-4 py-2">类型</th>
                 <th className="px-4 py-2">大小</th>
+                {renderEntryActions ? <th className="px-4 py-2 text-right">操作</th> : null}
               </tr>
             </thead>
             <tbody>
               {relPath && (
                 <tr className="border-b border-surface-border/80">
-                  <td className="px-4 py-2" colSpan={3}>
+                  <td className="px-4 py-2" colSpan={renderEntryActions ? 4 : 3}>
                     <button
                       type="button"
                       className="text-brand hover:underline"
@@ -197,27 +200,33 @@ function StorageFileBrowser({
                   </td>
                 </tr>
               )}
-              {entries.map((e) => (
-                <tr key={e.name} className="border-b border-surface-border/60 last:border-0">
-                  <td className="px-4 py-2 font-medium text-ink dark:text-slate-100">
-                    {e.type === "dir" ? (
-                      <button
-                        type="button"
-                        className="text-left text-brand hover:underline"
-                        onClick={() => setRelPath(relPath ? `${relPath}/${e.name}` : e.name)}
-                      >
-                        📁 {e.name}
-                      </button>
-                    ) : (
-                      <span>📄 {e.name}</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2 text-ink-muted">{e.type === "dir" ? "文件夹" : "文件"}</td>
-                  <td className="px-4 py-2 text-ink-muted">
-                    {e.type === "file" ? formatBytes(e.size) : "—"}
-                  </td>
-                </tr>
-              ))}
+              {entries.map((e) => {
+                const entryRelPath = relPath ? `${relPath}/${e.name}` : e.name;
+                return (
+                  <tr key={e.name} className="border-b border-surface-border/60 last:border-0">
+                    <td className="px-4 py-2 font-medium text-ink dark:text-slate-100">
+                      {e.type === "dir" ? (
+                        <button
+                          type="button"
+                          className="text-left text-brand hover:underline"
+                          onClick={() => setRelPath(entryRelPath)}
+                        >
+                          📁 {e.name}
+                        </button>
+                      ) : (
+                        <span>📄 {e.name}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2 text-ink-muted">{e.type === "dir" ? "文件夹" : "文件"}</td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {e.type === "file" ? formatBytes(e.size) : "—"}
+                    </td>
+                    {renderEntryActions ? (
+                      <td className="px-4 py-2 text-right">{renderEntryActions(e, entryRelPath)}</td>
+                    ) : null}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

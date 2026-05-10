@@ -14,7 +14,8 @@ export type MemoryKey =
   | "fileLinks"
   | "sortPreference"
   | "searchHabits"
-  | "editPreference";
+  | "editPreference"
+  | "voiceCorrections";
 
 type OrganizeRuleKey = "byTopic" | "byTime" | "autoTag";
 
@@ -84,6 +85,7 @@ const defaultMemory: Record<MemoryKey, boolean> = {
   sortPreference: true,
   searchHabits: true,
   editPreference: true,
+  voiceCorrections: true,
 };
 
 const defaultOrganize: Record<OrganizeRuleKey, boolean> = {
@@ -170,6 +172,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       sortPreference: false,
       searchHabits: false,
       editPreference: false,
+      voiceCorrections: false,
     };
     setMemorySwitches(off);
     localStorage.setItem(LS.memory, JSON.stringify(off));

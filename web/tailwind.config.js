@@ -6,9 +6,33 @@ export default {
     extend: {
       colors: {
         brand: {
-          DEFAULT: "#6C5CE7",
-          hover: "#5B4BC4",
-          soft: "#A29BFE",
+          DEFAULT: "#786b3e",
+          hover: "#5e522f",
+          disabled: "#e4ddd6",
+          soft: "rgba(120, 107, 62, 0.15)",
+        },
+        cream: "#f8f7f4",
+        canvas: "#f8f7f4",
+        charcoal: "#141413",
+        caption: "#6c6a64",
+        mutedSoft: "#8e8b82",
+        body: "#3d3d3a",
+        surfaceCard: "#ede8df",
+        surfaceSoft: "#f3f1ec",
+        creamStrong: "#e6dfd6",
+        warmBorder: "#e4ddd6",
+        hairline: "#e4ddd6",
+        onDark: "rgb(240 232 210 / <alpha-value>)",
+        goldNight: {
+          bright: "rgb(247 240 218 / <alpha-value>)",
+          muted: "rgb(198 186 138 / <alpha-value>)",
+        },
+        night: {
+          DEFAULT: "#000000",
+          elevated: "#2a2624",
+          soft: "#141211",
+          border: "#34302c",
+          highlight: "#3d3835",
         },
         surface: {
           card: "#F8F9FA",
@@ -21,6 +45,12 @@ export default {
         success: "#00B894",
         warn: "#FDCB6E",
         danger: "#D63031",
+      },
+      borderRadius: {
+        xs: "4px",
+        btn: "8px",
+        card: "12px",
+        panel: "16px",
       },
       fontFamily: {
         sans: [
