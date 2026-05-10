@@ -25,7 +25,7 @@ For local end-to-end use, start the API and Web UI from the current branch with
 one command:
 
 ```bash
-cd /Users/fanyuhang/Documents/OpenUniflo/Uniflo
+cd /Uniflo
 uv run python -m uniflo serve --host 127.0.0.1 --port 8900 --build-web
 ```
 
