@@ -1,6 +1,8 @@
 # OS / editors
 .DS_Store
 .idea/
+.archive_dev0_0_3/
+nanobot/
 
 # Python virtualenv (repo root or subprojects)
 .venv/
@@ -10,6 +12,7 @@ venv/
 .env
 .env.*
 !.env.example
+!.env.development
 
 # Python caches / test artifacts
 __pycache__/
@@ -35,6 +38,11 @@ openmanus/logs/
 .skillsmp_cache/
 
 # Tooling / local editor state
+.agents/
+.claude/
+.codex/
+.specify/
+.vscode/
 .cursor/
 .playwright-cli/
 *.log
@@ -58,8 +66,16 @@ scripts/manual_test_skill_sources.py
 # Local installed/generated skills (not source controlled)
 skills/*
 !skills/README.md
+!skills/builtin/
+!skills/builtin/**
+skills/builtin/**/__pycache__/
+skills/builtin/**/*.pyc
 !skills/default/
 !skills/default/**
 !skills/user/
 skills/user/*
 !skills/user/README.md
+!skills/second_level/
+skills/second_level/*
+!skills/second_level/README.md
+uv.lock

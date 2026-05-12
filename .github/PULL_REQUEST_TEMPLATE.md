@@ -1,17 +1,49 @@
-**Features**
-<!-- Describe the features or bug fixes in this PR. For bug fixes, link to the issue. -->
+## 变更概述
 
-- Feature 1
-- Feature 2
+<!-- 简要说明这个 PR 改了什么、为什么改。有关联 Issue 时请使用 Fixes #123 / Closes #123。 -->
 
-**Feature Docs**
-<!-- Provide RFC, tutorial, or use case links for significant updates. Optional for minor changes. -->
+## 变更类型
 
-**Influence**
-<!-- Explain the impact of these changes for reviewer focus. -->
+- [ ] Bug 修复
+- [ ] 新功能
+- [ ] 重构
+- [ ] 文档
+- [ ] 测试
+- [ ] 构建 / CI / 打包
 
-**Result**
-<!-- Include screenshots or logs of unit tests or running results. -->
+## 影响范围
 
-**Other**
-<!-- Additional notes about this PR. -->
+- [ ] Agent Runtime
+- [ ] CLI
+- [ ] API 服务
+- [ ] Web UI
+- [ ] 存储 / 工作区根目录
+- [ ] 文档
+- [ ] 其他
+
+## 测试验证
+
+<!-- 列出实际执行过的检查；如果没有运行测试，请说明原因。 -->
+
+- [ ] 单元测试
+- [ ] 集成 / E2E 测试
+- [ ] 手动 CLI 验证
+- [ ] 手动 Web UI 验证
+- [ ] 未运行
+
+命令 / 证据：
+
+```text
+
+```
+
+## 评审重点
+
+<!-- 标出迁移、兼容性风险、后续工作、截图，或需要重点审查的代码区域。 -->
+
+## 检查清单
+
+- [ ] 变更范围与本 PR 的目标保持一致。
+- [ ] 行为变化已同步更新文档或示例。
+- [ ] 对行为变化补充或更新了必要测试。
+- [ ] 未提交密钥、令牌或私有本地路径。

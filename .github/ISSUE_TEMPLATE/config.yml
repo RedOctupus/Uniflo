@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: "Join the Community Group"
-    about: Join the OpenManus community to discuss and get help from others
-    url: https://github.com/FoundationAgents/OpenManus?tab=readme-ov-file#community-group
+  - name: 问题咨询与讨论
+    url: https://github.com/OpenUniflo/Uniflo/discussions
+    about: 用于提问、交流想法，或讨论尚未形成明确 Issue 的内容。

@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* 手册：按钮 hover 轻微上移 + 阴影 */
+@layer utilities {
+  .btn-brand {
+    @apply rounded-xl bg-brand px-5 py-2.5 font-semibold text-white shadow-md transition-all duration-200;
+  }
+  .btn-brand:hover:not(:disabled) {
+    @apply -translate-y-0.5 shadow-lift bg-brand-hover;
+  }
+  .btn-brand:active:not(:disabled) {
+    @apply translate-y-0 shadow-md;
+  }
+  .btn-brand:disabled {
+    @apply cursor-not-allowed bg-surface-border text-ink-muted;
+  }
+  .particle-readable-surface {
+    @apply bg-cream shadow-sm dark:bg-night;
+  }
+  html.dark .panel-night {
+    background-color: #171514;
+    background-image: linear-gradient(165deg, #35302e 0%, #2c2825 14%, #221f1d 52%, #181716 100%);
+  }
+  html.dark .hover-panel-night:hover {
+    background-color: #171514;
+    background-image: linear-gradient(165deg, #35302e 0%, #2c2825 14%, #221f1d 52%, #181716 100%);
+  }
+}

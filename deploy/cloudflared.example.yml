@@ -1,0 +1,13 @@
+# Cloudflare Tunnel 的 config.yml 片段示例（实际文件由 `cloudflared tunnel` 创建/同步，以控制台为准）
+#
+# 典型目标：把公网 HTTPS 主机名转发到本机 Uniflo
+#
+# ingress:
+#   - hostname: uniflo.example.com
+#     service: http://127.0.0.1:8900
+#   - service: http_status:404
+
+ingress:
+  - hostname: REPLACE_WITH_YOUR_HOSTNAME
+    service: http://127.0.0.1:8900
+  - service: http_status:404

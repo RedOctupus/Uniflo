@@ -1,1 +1,0 @@
-"""Frontend/client module."""
