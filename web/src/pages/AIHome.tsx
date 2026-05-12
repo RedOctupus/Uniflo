@@ -7,6 +7,7 @@ import {
 } from "@/components/UniFloIcons";
 import { ChatWorkspaceLedgerMirror } from "@/components/ChatWorkspaceLedgerMirror";
 import {
+  cancelChatSession,
   chatCompletionNonStream,
   chatCompletionStream,
   chatMultipart,
@@ -29,6 +30,7 @@ import {
   githubIssueAssistantLine,
   subscribeGithubIssueWatchEvents,
 } from "@/lib/githubIssueAlerts";
+import { isImeComposingKeyEvent } from "@/lib/keyboardIme";
 import {
   ensureVoiceCorrectionsLoaded,
   formatVoiceCorrectionRecordedToast,
@@ -110,6 +112,7 @@ function ChatSessionTitleBanner({
             return;
           }
           if (e.key === "Enter") {
+            if (isImeComposingKeyEvent(e)) return;
             e.preventDefault();
             committingRef.current = true;
             finish();
@@ -180,15 +183,27 @@ function compactWorkspaceId(id: string): string {
   return `${t.slice(0, 8)}…${t.slice(-4)}`;
 }
 
+function isFetchAbortError(e: unknown): boolean {
+  if (typeof DOMException !== "undefined" && e instanceof DOMException && e.name === "AbortError") {
+    return true;
+  }
+  return e instanceof Error && e.name === "AbortError";
+}
+
 function formatSendError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
-  const abort =
-    (typeof DOMException !== "undefined" &&
-      e instanceof DOMException &&
-      e.name === "AbortError") ||
-    /abort/i.test(raw);
-  if (abort) {
-    return `${raw}（长流式：请确认 uniflo serve 已运行，并重启 npm run dev；使用 accel-proxy 时设 VITE_API_PROXY_TARGET=http://127.0.0.1:8001）`;
+  if (
+    typeof DOMException !== "undefined" &&
+    e instanceof DOMException &&
+    e.name === "TimeoutError"
+  ) {
+    return "请求超时。若对话较长或模型较慢，可稍后重试；并确认 uniflo serve 在运行。";
+  }
+  if (isFetchAbortError(e)) {
+    return `${raw}（若未手动中断，请确认 uniflo serve 与前端代理已启动）`;
+  }
+  if (/abort/i.test(raw)) {
+    return `${raw}（若未手动中断，请确认 uniflo serve 与前端代理已启动）`;
   }
   return raw;
 }
@@ -307,6 +322,8 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
   /** 顶栏「根据对话总结标题」进行中 */
   const [titleGenBusy, setTitleGenBusy] = useState(false);
   const titleGenBusyRef = useRef(false);
+  /** 中止当前轮对话请求（流式 / multipart / 非流式回退） */
+  const sendAbortRef = useRef<AbortController | null>(null);
   const [slideIndex, setSlideIndex] = useState(0);
   const [slideVisible, setSlideVisible] = useState(true);
   /** 仅占位/光标：仅在「本条会话正在流式输出且当前选中该会话」时显示 */
@@ -590,6 +607,12 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
     return () => window.removeEventListener("keydown", onKey);
   }, [bindTaskModalOpen]);
 
+  const interruptSend = useCallback(() => {
+    if (!busy) return;
+    if (sessionId) void cancelChatSession(sessionId).catch(() => {});
+    sendAbortRef.current?.abort();
+  }, [busy, sessionId]);
+
   const sendText = useCallback(
     async (text: string, files: File[] = []) => {
       const t = text.trim();
@@ -625,6 +648,9 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
       setStreamOwnerScopeId(scopeId);
       setInput("");
       setWorkspaceJumpBanner(null);
+      sendAbortRef.current?.abort();
+      const sendAc = new AbortController();
+      sendAbortRef.current = sendAc;
       try {
         const searchOpts = {
           enableWebSearch: aiWebSearch,
@@ -632,6 +658,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           workspaceRootId: selectedStorageRootId(),
           ...(taskWorkspaceMode ? { taskWorkspaceMode: true as const } : {}),
           ...(currentWorkspaceId ? { workspaceId: currentWorkspaceId } : {}),
+          signal: sendAc.signal,
         };
         if (files.length > 0) {
           patchMessagesForScope(
@@ -764,18 +791,42 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           }
         }
       } catch (e) {
-        const msg = formatSendError(e);
-        toast(msg, "err");
-        patchMessagesForScope(scopeId, (prev) => {
-          const copy = [...prev];
-          const last = copy[copy.length - 1];
-          if (last?.role === "assistant") {
-            copy[copy.length - 1] = { role: "assistant", content: `请求失败：${msg}` };
+        if (isFetchAbortError(e)) {
+          toast("已中断", "info");
+          patchMessagesForScope(scopeId, (prev) => {
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            if (last?.role === "assistant") {
+              const base = (last.content ?? "").trim();
+              const prog = String(last.progressText ?? "").trim();
+              const merged =
+                base || (prog && prog !== STREAM_CONNECT_PLACEHOLDER ? prog : "");
+              copy[copy.length - 1] = {
+                ...last,
+                content: merged ? `${merged}\n\n（已中断）` : "（已中断）",
+              };
+              return copy;
+            }
+            if (last?.role === "user") {
+              return [...copy, { role: "assistant", content: "（已中断）" }];
+            }
             return copy;
-          }
-          return [...copy, { role: "assistant", content: `请求失败：${msg}` }];
-        });
+          });
+        } else {
+          const msg = formatSendError(e);
+          toast(msg, "err");
+          patchMessagesForScope(scopeId, (prev) => {
+            const copy = [...prev];
+            const last = copy[copy.length - 1];
+            if (last?.role === "assistant") {
+              copy[copy.length - 1] = { role: "assistant", content: `请求失败：${msg}` };
+              return copy;
+            }
+            return [...copy, { role: "assistant", content: `请求失败：${msg}` }];
+          });
+        }
       } finally {
+        if (sendAbortRef.current === sendAc) sendAbortRef.current = null;
         bumpWorkspaceMirror();
         setStreamOwnerScopeId(null);
         setBusy(false);
@@ -1332,6 +1383,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
+                if (isImeComposingKeyEvent(e)) return;
                 e.preventDefault();
                 void sendText(input);
               }
@@ -1357,6 +1409,16 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
               <BrandLogoStatic size={22} className="h-5 w-5 shrink-0 opacity-[0.92]" />
             )}
           </button>
+          {busy ? (
+            <button
+              type="button"
+              className="shrink-0 rounded-xl border border-warmBorder bg-transparent px-3 py-2 text-sm font-medium text-caption transition hover:bg-surfaceSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-night-border dark:text-onDark/75 dark:hover:bg-onDark/[0.06]"
+              onClick={interruptSend}
+              title="停止当前生成，并请求服务端取消本会话中的进行中的回复"
+            >
+              中断
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn-brand shrink-0 px-5 py-2.5 text-sm"

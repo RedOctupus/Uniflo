@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from filelock import FileLock
 
@@ -300,7 +300,14 @@ class DesktopOrganizeService:
             )
         return normalized
 
-    async def build_plan(self, rules: dict[str, bool] | None = None) -> DesktopOrganizePlan:
+    async def build_plan(
+        self,
+        rules: dict[str, bool] | None = None,
+        *,
+        on_llm_delta: Callable[[str], Awaitable[None]] | None = None,
+        on_llm_thinking: Callable[[str], Awaitable[None]] | None = None,
+        on_progress: Callable[[str], Awaitable[None]] | None = None,
+    ) -> DesktopOrganizePlan:
         desktop_root = self.get_desktop_root()
         if desktop_root is None or not desktop_root.is_dir():
             raise ValueError("Desktop directory is unavailable on this machine")
@@ -316,22 +323,43 @@ class DesktopOrganizeService:
             truncated=truncated,
         )
         prompt = self._build_plan_prompt(plan_input)
-        response = await provider.chat_with_retry(
-            [
-                {
-                    "role": "system",
-                    "content": (
-                        "You plan desktop organization. "
-                        "Output JSON only. Do not add markdown fences or commentary."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-            tools=None,
-            model=model,
-            temperature=0.2,
-            max_tokens=2500,
-        )
+        if on_progress:
+            n = len(top_level_entries)
+            suffix = "（桌面列表已截断，仅部分进入模型）" if truncated else ""
+            await on_progress(f"已扫描桌面顶层 {n} 项{suffix}。")
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You plan desktop organization. "
+                    "Output JSON only. Do not add markdown fences or commentary."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        if on_progress:
+            await on_progress("正在调用模型生成 JSON 计划（可能需要数十秒）…")
+        use_stream = on_llm_delta is not None or on_llm_thinking is not None
+        if use_stream:
+            response = await provider.chat_stream_with_retry(
+                messages=messages,
+                tools=None,
+                model=model,
+                temperature=0.2,
+                max_tokens=2500,
+                on_content_delta=on_llm_delta,
+                on_reasoning_delta=on_llm_thinking,
+            )
+        else:
+            response = await provider.chat_with_retry(
+                messages=messages,
+                tools=None,
+                model=model,
+                temperature=0.2,
+                max_tokens=2500,
+            )
+        if on_progress:
+            await on_progress("模型输出已收齐，正在解析与校验…")
         raw = response.content or ""
         try:
             payload = json.loads(_json_only(raw))

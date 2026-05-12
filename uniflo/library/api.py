@@ -166,6 +166,7 @@ async def handle_search_files(request: web.Request) -> web.Response:
         include_deleted=_bool_value(body.get("include_deleted"), False),
         limit=_int_value(body.get("limit"), 20, minimum=0, maximum=200),
         offset=_int_value(body.get("offset"), 0, minimum=0, maximum=100000),
+        fuzzy=_bool_value(body.get("fuzzy"), True),
     )
     return web.json_response({"data": data, "total": len(data)})
 

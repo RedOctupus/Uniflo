@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import re
 import shutil
 import uuid
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +67,46 @@ def _new_event_id() -> str:
 
 def _new_snapshot_id() -> str:
     return f"library_snapshot_{uuid.uuid4().hex[:12]}"
+
+
+def _library_query_tokens(query: str | None) -> list[str]:
+    """Lowercase tokens split on whitespace; empty query → no tokens."""
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    return [t for t in re.split(r"\s+", q) if t]
+
+
+_FUZZY_WORD_RE = re.compile(r"[\w\-.]{3,}", re.UNICODE)
+
+
+def _fuzzy_token_in_text(token: str, text_lower: str, *, cutoff: float = 0.78) -> bool:
+    """True if *token* is substring of *text_lower* or close to some word (typo-tolerant)."""
+    if not token or not text_lower:
+        return False
+    if token in text_lower:
+        return True
+    if len(token) < 4:
+        return False
+
+    candidates: set[str] = set()
+    for w in _FUZZY_WORD_RE.findall(text_lower):
+        candidates.add(w)
+        for p in re.split(r"_+", w):
+            if len(p) >= 3:
+                candidates.add(p)
+        if "." in w:
+            stem = w.rsplit(".", 1)[0]
+            for p in re.split(r"_+", stem):
+                if len(p) >= 3:
+                    candidates.add(p)
+
+    for w in candidates:
+        if len(w) < 4:
+            continue
+        if SequenceMatcher(None, token, w).ratio() >= cutoff:
+            return True
+    return False
 
 
 def _normalize_tags(tags: list[str] | str | None) -> list[str]:
@@ -754,9 +796,10 @@ class LibraryService:
         limit: int = 20,
         offset: int = 0,
         include_absolute_paths: bool = False,
+        fuzzy: bool = True,
     ) -> list[dict[str, Any]]:
         wanted_tags = {tag.lower() for tag in _normalize_tags(tags)}
-        needle = (query or "").strip().lower()
+        tokens = _library_query_tokens(query)
         results: list[dict[str, Any]] = []
         for record in self.list_records(
             include_archived=include_archived,
@@ -768,16 +811,22 @@ class LibraryService:
             if wanted_tags and not wanted_tags.issubset(record_tags):
                 continue
             snippet = ""
-            if needle and not self._record_matches(record, needle):
-                content = self._safe_extracted_content(record)
-                pos = content.lower().find(needle) if content else -1
-                if pos < 0:
-                    continue
-                start = max(0, pos - 120)
-                end = min(len(content), pos + len(needle) + 120)
-                snippet = content[start:end].replace("\n", " ")
-            elif needle:
+            if not tokens:
+                pass
+            elif self._record_matches_tokens(record, tokens, fuzzy=fuzzy):
                 snippet = record.preview[:240].replace("\n", " ")
+            else:
+                content = self._safe_extracted_content(record)
+                if not content:
+                    continue
+                lower = content.lower()
+                if not all(t in lower for t in tokens):
+                    continue
+                pos = min(lower.find(t) for t in tokens)
+                span = max(len(t) for t in tokens)
+                start = max(0, pos - 120)
+                end = min(len(content), pos + span + 120)
+                snippet = content[start:end].replace("\n", " ")
             payload = self._payload(record, include_absolute_paths=include_absolute_paths)
             if snippet:
                 payload["snippet"] = snippet
@@ -788,19 +837,33 @@ class LibraryService:
             return results[offset:]
         return results[offset : offset + limit]
 
-    def _record_matches(self, record: LibraryRecord, needle: str) -> bool:
+    def _haystack_for_record(self, record: LibraryRecord) -> str:
         fields = [
             record.file_id,
             record.filename,
-            record.display_name,
-            record.mime,
+            record.display_name or "",
+            record.mime or "",
             record.category or "",
             record.source or "",
             record.notes or "",
             " ".join(record.tags),
-            record.preview,
+            record.preview or "",
         ]
-        return needle in " ".join(fields).lower()
+        return " ".join(str(f) for f in fields).lower()
+
+    def _record_matches_tokens(
+        self, record: LibraryRecord, tokens: list[str], *, fuzzy: bool
+    ) -> bool:
+        if not tokens:
+            return True
+        hay = self._haystack_for_record(record)
+        for t in tokens:
+            if t in hay:
+                continue
+            if fuzzy and _fuzzy_token_in_text(t, hay):
+                continue
+            return False
+        return True
 
     def _safe_extracted_content(self, record: LibraryRecord) -> str:
         path = self.resolve_library_path(record.extracted_text_path)

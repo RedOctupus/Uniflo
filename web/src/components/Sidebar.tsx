@@ -4,6 +4,7 @@ import { useAppState } from "@/context/AppState";
 import { useChatSession } from "@/context/ChatSessionContext";
 import { useWorkspaceDiskPercent } from "@/hooks/useWorkspaceStats";
 import { fetchHealth } from "@/lib/api";
+import { isImeComposingKeyEvent } from "@/lib/keyboardIme";
 import { sessionHasTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
 import { BrandMark } from "./BrandMark";
 import { BrandWordmark } from "./BrandWordmark";
@@ -322,6 +323,7 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                                 onClick={(e) => e.stopPropagation()}
                                 onKeyDown={(e) => {
                                   if (e.key === "Enter") {
+                                    if (isImeComposingKeyEvent(e)) return;
                                     e.preventDefault();
                                     skipRenameBlurRef.current = true;
                                     renameSession(s.id, renameDraft);

@@ -16,6 +16,7 @@ import {
   runVoiceComposerPipeline,
 } from "@/lib/voiceCorrectionMemory";
 import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
+import { isImeComposingKeyEvent } from "@/lib/keyboardIme";
 import {
   githubIssueAssistantLine,
   subscribeGithubIssueWatchEvents,
@@ -368,7 +369,10 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendText(input); }
+    if (e.key !== "Enter" || e.shiftKey) return;
+    if (isImeComposingKeyEvent(e)) return;
+    e.preventDefault();
+    void sendText(input);
   };
 
   if (!open) return null;

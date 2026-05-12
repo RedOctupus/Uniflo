@@ -294,6 +294,30 @@ async def test_library_api_lifecycle(tmp_path: Path):
         payload = await response.json()
         assert payload["data"][0]["file_id"] == file_id
 
+        response = await client.post("/api/library/search", json={"query": "api hello"})
+        assert response.status == 200
+        payload = await response.json()
+        assert payload["data"][0]["file_id"] == file_id
+
+        form_fuzzy = FormData()
+        form_fuzzy.add_field(
+            "files", b"x", filename="quarterly_report_notes.txt", content_type="text/plain"
+        )
+        response = await client.post("/api/library", data=form_fuzzy)
+        assert response.status == 201
+        payload = await response.json()
+        fuzzy_fid = payload["data"][0]["file_id"]
+
+        response = await client.post("/api/library/search", json={"query": "quaterly", "fuzzy": True})
+        assert response.status == 200
+        payload = await response.json()
+        assert any(row["file_id"] == fuzzy_fid for row in payload["data"])
+
+        response = await client.post("/api/library/search", json={"query": "quaterly", "fuzzy": False})
+        assert response.status == 200
+        payload = await response.json()
+        assert not any(row["file_id"] == fuzzy_fid for row in payload["data"])
+
         response = await client.patch(
             f"/api/library/{file_id}",
             json={"tags": ["api", "updated"], "notes": "patched"},

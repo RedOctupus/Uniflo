@@ -35,6 +35,15 @@ from uniflo.runs.second_level_skills import SecondLevelSkillService
 from uniflo.runs.service import RunService, RunStore
 from uniflo.trace.store import TraceStore
 from uniflo.utils.helpers import safe_filename
+from uniflo.utils.semantic_query_expand import expand_workspace_search_coarse_query
+from uniflo.utils.semantic_rerank import (
+    attach_previews_to_candidates,
+    rerank_candidates_by_llm,
+    select_shallow_path_candidates,
+    stable_fallback_items,
+)
+from uniflo.utils.workspace_search import workspace_search_matches
+from uniflo.utils.workspace_search_candidates import collect_candidates, parse_semantic_exts_query
 from uniflo.utils.media_decode import (
     MAX_FILE_SIZE,
 )
@@ -1371,6 +1380,53 @@ def _resolve_browser_root(request: web.Request, root_id: str | None) -> Path:
     raise ValueError(f"Unknown root id: {root_id!r}")
 
 
+def _query_flag(val: str | None) -> bool:
+    if not isinstance(val, str):
+        return False
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _workspace_abs_path_under_root(abs_path: str, root_path: Path) -> bool:
+    try:
+        p = Path(abs_path).expanduser().resolve()
+        root = root_path.resolve()
+    except OSError:
+        return False
+    try:
+        return bool(p.is_relative_to(root))
+    except AttributeError:
+        try:
+            p.relative_to(root)
+            return True
+        except ValueError:
+            return False
+
+
+_SEMANTIC_MAX_CANDIDATES = 72
+
+
+def _semantic_search_llm_timeouts() -> tuple[float, float]:
+    """(expand_llm_timeout_s, rerank_llm_timeout_s).
+
+    Override with env ``UNIFLO_SEMANTIC_EXPAND_TIMEOUT_S`` / ``UNIFLO_SEMANTIC_RERANK_TIMEOUT_S`` (seconds, min 8).
+    """
+    out: list[float] = []
+    for env_key, default in (
+        ("UNIFLO_SEMANTIC_EXPAND_TIMEOUT_S", 30.0),
+        ("UNIFLO_SEMANTIC_RERANK_TIMEOUT_S", 75.0),
+    ):
+        raw = os.environ.get(env_key)
+        if raw is None or not str(raw).strip():
+            out.append(default)
+            continue
+        try:
+            v = float(raw)
+            out.append(v if v >= 8.0 else default)
+        except (TypeError, ValueError):
+            out.append(default)
+    return out[0], out[1]
+
+
 def _chat_tools_for_workspace_root(
     base_tools: ToolRegistry,
     request: web.Request,
@@ -1642,7 +1698,13 @@ async def handle_workspace_list(request: web.Request) -> web.Response:
 
 
 async def handle_workspace_search(request: web.Request) -> web.Response:
-    """GET /api/workspace/search?q=&root= — filename substring search (bounded scan)."""
+    """GET /api/workspace/search?q=&root=&scope=&style=&semantic=
+
+    * ``semantic=true``: scandir coarse filter → optional ``semantic_quick=1`` (no LLM) →
+      else read 512B previews (top 30 shallow paths) → LLM JSON rank. Full path needs
+      ``agent_loop`` + provider; quick path does not.
+    * ``semantic=false``: bounded substring/glob scan via ``workspace_search_matches``.
+    """
     root_id = request.query.get("root", "workspace")
     if not isinstance(root_id, str):
         root_id = "workspace"
@@ -1652,46 +1714,298 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
         return _error_json(400, str(exc))
 
     q_raw = request.query.get("q", "")
-    q = q_raw.strip().lower() if isinstance(q_raw, str) else ""
+    if not isinstance(q_raw, str):
+        q_raw = ""
+    q = q_raw.strip()
     if not q:
         return web.json_response({"data": [], "truncated": False, "scanned": 0, "root": root_id})
 
-    root = root.resolve()
+    scope_raw = request.query.get("scope", "file")
+    if not isinstance(scope_raw, str):
+        scope_raw = "file"
+    style_raw = request.query.get("style", "auto")
+    if not isinstance(style_raw, str):
+        style_raw = "auto"
+    scope_clean = scope_raw.strip().lower()
+    if scope_clean not in ("file", "path"):
+        scope_clean = "file"
+    style_clean = style_raw.strip().lower()
+    if style_clean not in ("auto", "substring", "glob"):
+        style_clean = "auto"
+
+    sem_raw = request.query.get("semantic")
+    semantic = isinstance(sem_raw, str) and sem_raw.strip().lower() in ("1", "true", "yes", "on")
+
+    root_path = root.resolve()
+
+    if semantic:
+        semantic_quick = _query_flag(request.query.get("semantic_quick"))
+        include_large = _query_flag(request.query.get("include_large"))
+        common_dirs_only = _query_flag(request.query.get("common_dirs_only"))
+        exts_raw = request.query.get("exts")
+        exts_allowed = parse_semantic_exts_query(exts_raw if isinstance(exts_raw, str) else None)
+        rerank_model_raw = request.query.get("rerank_model")
+        rerank_model_override = (
+            rerank_model_raw.strip()
+            if isinstance(rerank_model_raw, str) and rerank_model_raw.strip()
+            else None
+        )
+        literal_coarse = _query_flag(request.query.get("semantic_literal"))
+
+        agent_loop = request.app.get("agent_loop")
+        provider = getattr(agent_loop, "provider", None) if agent_loop else None
+        model = getattr(agent_loop, "model", None) if agent_loop else None
+
+        if not semantic_quick and provider is None:
+            return _error_json(
+                503,
+                "语义检索需要已配置的大模型（请检查 API Key 与 provider）；或关闭语义检索后重试。",
+            )
+
+        collect_q = q
+        expansion_terms: list[str] = []
+        expansion_warn: str | None = None
+        expand_to_s, rerank_to_s = _semantic_search_llm_timeouts()
+        if provider is not None and not literal_coarse:
+            model_for_expand = rerank_model_override or model or str(request.app.get("model_name") or "")
+            collect_q, expansion_terms, expansion_warn = await expand_workspace_search_coarse_query(
+                provider,
+                model_for_expand or None,
+                q,
+                timeout_s=expand_to_s,
+            )
+
+        candidates, files_scanned, cand_truncated = collect_candidates(
+            root_path,
+            collect_q,
+            max_candidates=_SEMANTIC_MAX_CANDIDATES,
+            include_large=include_large,
+            common_dirs_only=common_dirs_only,
+            allowed_suffixes=exts_allowed,
+        )
+        empty_semantic: dict[str, Any] = {
+            "data": [],
+            "truncated": cand_truncated,
+            "scanned": files_scanned,
+            "root": root_id,
+            "scope": scope_clean,
+            "style": style_clean,
+            "semantic": True,
+            "ranked_by_ai": False,
+            "candidate_count": 0,
+            "rank_pending": False,
+        }
+        if expansion_terms:
+            empty_semantic["semantic_expansion"] = expansion_terms
+        if expansion_warn:
+            empty_semantic["semantic_expansion_warning"] = expansion_warn
+        if not candidates:
+            return web.json_response(empty_semantic)
+
+        if semantic_quick:
+            data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+            quick_body: dict[str, Any] = {
+                "data": data,
+                "candidates": candidates,
+                "truncated": cand_truncated,
+                "scanned": files_scanned,
+                "root": root_id,
+                "scope": scope_clean,
+                "style": style_clean,
+                "semantic": True,
+                "ranked_by_ai": False,
+                "candidate_count": len(candidates),
+                "rank_pending": True,
+            }
+            if expansion_terms:
+                quick_body["semantic_expansion"] = expansion_terms
+            if expansion_warn:
+                quick_body["semantic_expansion_warning"] = expansion_warn
+            return web.json_response(quick_body)
+
+        shallow = select_shallow_path_candidates(candidates, limit=30)
+        enriched = await attach_previews_to_candidates(shallow)
+        model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
+        rer = await rerank_candidates_by_llm(
+            provider,
+            model_for_rank or None,
+            q,
+            enriched,
+            top_k=20,
+            timeout_s=rerank_to_s,
+        )
+        ranked_by_ai = False
+        semantic_warning: str | None = None
+        if rer.get("warning") or not rer.get("items"):
+            data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+            semantic_warning = rer.get("warning") or "fallback"
+        else:
+            data = rer["items"]
+            ranked_by_ai = True
+        body: dict[str, Any] = {
+            "data": data,
+            "truncated": cand_truncated,
+            "scanned": files_scanned,
+            "root": root_id,
+            "scope": scope_clean,
+            "style": style_clean,
+            "semantic": True,
+            "ranked_by_ai": ranked_by_ai,
+            "candidate_count": len(candidates),
+            "rank_pending": False,
+        }
+        if semantic_warning:
+            body["semantic_warning"] = semantic_warning
+        if expansion_terms:
+            body["semantic_expansion"] = expansion_terms
+        if expansion_warn:
+            body["semantic_expansion_warning"] = expansion_warn
+        return web.json_response(body)
+
     matches: list[dict[str, Any]] = []
     max_matches = 200
-    max_scan = 40_000
     scanned = 0
     try:
-        for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        for dirpath, _dirnames, filenames in os.walk(root_path, topdown=True, followlinks=False):
             for fn in filenames:
                 scanned += 1
-                if scanned > max_scan or len(matches) >= max_matches:
+                if len(matches) >= max_matches:
                     break
-                if q not in fn.lower():
-                    continue
                 fp = Path(dirpath) / fn
                 try:
-                    rel = fp.relative_to(root)
+                    rel = fp.relative_to(root_path)
+                    rel_posix = str(rel).replace("\\", "/")
+                    if not workspace_search_matches(
+                        q, fn, rel_posix, scope=scope_clean, style=style_clean
+                    ):
+                        continue
                     st = fp.stat()
                     matches.append(
                         {
-                            "path": str(rel).replace("\\", "/"),
+                            "path": rel_posix,
                             "name": fn,
                             "size": st.st_size,
                             "mtime": int(st.st_mtime),
                         }
                     )
-                except OSError:
+                except (OSError, ValueError):
                     continue
-            if scanned > max_scan or len(matches) >= max_matches:
+            if len(matches) >= max_matches:
                 break
     except OSError as exc:
         return _error_json(500, str(exc))
 
-    truncated = scanned >= max_scan or len(matches) >= max_matches
+    truncated = len(matches) >= max_matches
     return web.json_response(
-        {"data": matches, "truncated": truncated, "scanned": scanned, "root": root_id}
+        {
+            "data": matches,
+            "truncated": truncated,
+            "scanned": scanned,
+            "root": root_id,
+            "scope": scope_clean,
+            "style": style_clean,
+            "semantic": False,
+        }
     )
+
+
+async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
+    """POST /api/workspace/search/semantic-rank — LLM rerank for candidates from semantic quick."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    root_id = body.get("root", "workspace")
+    if not isinstance(root_id, str):
+        root_id = "workspace"
+    try:
+        root = _resolve_browser_root(request, root_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    root_path = root.resolve()
+    q_raw = body.get("q", "")
+    if not isinstance(q_raw, str):
+        q_raw = ""
+    q = q_raw.strip()
+    if not q:
+        return _error_json(400, "q is required")
+    raw_cands = body.get("candidates")
+    if not isinstance(raw_cands, list) or not raw_cands:
+        return _error_json(400, "candidates must be a non-empty list")
+    if len(raw_cands) > _SEMANTIC_MAX_CANDIDATES:
+        return _error_json(400, f"candidates length must be at most {_SEMANTIC_MAX_CANDIDATES}")
+
+    normalized: list[dict[str, Any]] = []
+    for i, row in enumerate(raw_cands):
+        if not isinstance(row, dict):
+            return _error_json(400, f"candidates[{i}] must be an object")
+        abs_path = row.get("abs_path")
+        rel_posix = row.get("rel_posix")
+        name = row.get("name")
+        if not isinstance(abs_path, str) or not isinstance(rel_posix, str) or not isinstance(name, str):
+            return _error_json(400, f"candidates[{i}] needs abs_path, rel_posix, name as strings")
+        if not abs_path.strip() or not name.strip():
+            return _error_json(400, f"candidates[{i}] has empty path or name")
+        if not _workspace_abs_path_under_root(abs_path, root_path):
+            return _error_json(403, "candidate path escapes root")
+        try:
+            size = int(row.get("size", 0))
+            mtime = int(row.get("mtime", 0))
+        except (TypeError, ValueError):
+            return _error_json(400, f"candidates[{i}] has invalid size/mtime")
+        normalized.append(
+            {
+                "abs_path": abs_path,
+                "rel_posix": rel_posix.replace("\\", "/"),
+                "name": name,
+                "size": size,
+                "mtime": mtime,
+            }
+        )
+
+    agent_loop = request.app.get("agent_loop")
+    provider = getattr(agent_loop, "provider", None) if agent_loop else None
+    model = getattr(agent_loop, "model", None) if agent_loop else None
+    if provider is None:
+        return _error_json(
+            503,
+            "语义排序需要已配置的大模型（请检查 API Key 与 provider）。",
+        )
+    rm = body.get("rerank_model")
+    rerank_model_override = rm.strip() if isinstance(rm, str) and rm.strip() else None
+    _, rerank_to_s = _semantic_search_llm_timeouts()
+
+    shallow = select_shallow_path_candidates(normalized, limit=30)
+    enriched = await attach_previews_to_candidates(shallow)
+    model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
+    rer = await rerank_candidates_by_llm(
+        provider,
+        model_for_rank or None,
+        q,
+        enriched,
+        top_k=20,
+        timeout_s=rerank_to_s,
+    )
+    ranked_by_ai = False
+    semantic_warning: str | None = None
+    if rer.get("warning") or not rer.get("items"):
+        data = stable_fallback_items(normalized, top_k=min(200, len(normalized)))
+        semantic_warning = rer.get("warning") or "fallback"
+    else:
+        data = rer["items"]
+        ranked_by_ai = True
+    out_body: dict[str, Any] = {
+        "data": data,
+        "truncated": False,
+        "scanned": 0,
+        "root": root_id,
+        "semantic": True,
+        "ranked_by_ai": ranked_by_ai,
+        "candidate_count": len(normalized),
+        "rank_pending": False,
+    }
+    if semantic_warning:
+        out_body["semantic_warning"] = semantic_warning
+    return web.json_response(out_body)
 
 
 async def handle_workspace_stats(request: web.Request) -> web.Response:
@@ -1839,15 +2153,68 @@ async def handle_desktop_organize_status(request: web.Request) -> web.Response:
     return web.json_response(_desktop_organize_service(request).status())
 
 
-async def handle_desktop_organize_plan(request: web.Request) -> web.Response:
+async def handle_desktop_organize_plan(request: web.Request) -> web.Response | web.StreamResponse:
+    """POST /api/desktop-organize/plan — JSON plan, or SSE when Accept has text/event-stream or query stream=1."""
     body = await _json_body(request)
     if isinstance(body, web.Response):
         return body
     rules = body.get("rules") if isinstance(body.get("rules"), dict) else {}
+    normalized = {str(key): bool(value) for key, value in rules.items()}
+    accept = (request.headers.get("Accept") or "").lower()
+    stream_q = (request.rel_url.query.get("stream") or "").strip().lower()
+    wants_stream = "text/event-stream" in accept or stream_q in ("1", "true", "yes", "sse")
+
+    if wants_stream:
+        svc = _desktop_organize_service(request)
+        resp = web.StreamResponse()
+        resp.content_type = "text/event-stream"
+        resp.headers["Cache-Control"] = "no-cache"
+        resp.headers["Connection"] = "keep-alive"
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["X-Accel-Buffering"] = "no"
+        await resp.prepare(request)
+
+        async def write_event(obj: dict[str, Any]) -> None:
+            line = _json.dumps(obj, ensure_ascii=False)
+            await resp.write(f"data: {line}\n\n".encode("utf-8"))
+
+        async def on_progress(msg: str) -> None:
+            if msg.strip():
+                await write_event({"type": "progress", "text": msg.strip()})
+
+        async def on_delta(chunk: str) -> None:
+            if chunk:
+                await write_event({"type": "delta", "text": chunk})
+
+        async def on_thinking(chunk: str) -> None:
+            if chunk:
+                await write_event({"type": "thinking", "text": chunk})
+
+        try:
+            await write_event({"type": "progress", "text": "已接入，开始生成桌面整理计划…"})
+            plan = await svc.build_plan(
+                normalized,
+                on_progress=on_progress,
+                on_llm_delta=on_delta,
+                on_llm_thinking=on_thinking,
+            )
+            await write_event({"type": "done", "plan": plan.to_dict()})
+        except ValueError as exc:
+            await write_event({"type": "error", "message": str(exc), "code": "bad_request"})
+        except RuntimeError as exc:
+            await write_event({"type": "error", "message": str(exc), "code": "unavailable"})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("desktop organize plan SSE failed")
+            await write_event({"type": "error", "message": str(exc), "code": "server_error"})
+        finally:
+            try:
+                await resp.write(b"data: [DONE]\n\n")
+            except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+                pass
+        return resp
+
     try:
-        plan = await _desktop_organize_service(request).build_plan(
-            {str(key): bool(value) for key, value in rules.items()}
-        )
+        plan = await _desktop_organize_service(request).build_plan(normalized)
     except ValueError as exc:
         return _error_json(400, str(exc))
     except RuntimeError as exc:
@@ -2857,6 +3224,7 @@ def create_app(
     app.router.add_delete("/api/workspace/roots/{root_id}", handle_delete_workspace_root)
     app.router.add_get("/api/workspace/list", handle_workspace_list)
     app.router.add_get("/api/workspace/search", handle_workspace_search)
+    app.router.add_post("/api/workspace/search/semantic-rank", handle_workspace_semantic_rank)
     app.router.add_get("/api/workspace/stats", handle_workspace_stats)
     app.router.add_post("/api/library/import", handle_library_import)
     register_library_routes(app)

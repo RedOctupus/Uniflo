@@ -70,6 +70,8 @@ export type ChatSearchOptions = {
   workspaceId?: string;
   recordRunsInWorkspace?: boolean;
   taskWorkspaceMode?: boolean;
+  /** 中止本次请求（流式 / multipart / 非流式回退） */
+  signal?: AbortSignal;
 };
 
 export type HealthInfo = {
@@ -218,11 +220,17 @@ export async function chatCompletionNonStream(
   if (opts?.workspaceId) body.workspace_id = opts.workspaceId;
   if (opts?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = opts.recordRunsInWorkspace;
   if (opts?.taskWorkspaceMode !== undefined) body.task_workspace_mode = opts.taskWorkspaceMode;
+  const userSig = opts?.signal;
+  const timeoutSig = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal =
+    userSig && timeoutSig
+      ? AbortSignal.any([userSig, timeoutSig])
+      : userSig ?? timeoutSig;
   const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
     body: JSON.stringify(body),
-    signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
+    signal,
   });
   if (!r.ok) {
     const t = await r.text();
@@ -396,7 +404,6 @@ function* yieldSseDataLine(
 export type ChatStreamOptions = ChatSearchOptions & {
   /** 为 false 时不附带 rawPayload，略减内存（默认附带，便于前端展示原始 SSE） */
   includeRawPayload?: boolean;
-  signal?: AbortSignal;
 };
 
 export async function* chatCompletionStream(
@@ -863,6 +870,7 @@ export async function chatMultipart(
     method: "POST",
     headers: { ...sessionDbmsAuthHeaders() },
     body: fd,
+    signal: search?.signal,
   });
   if (!r.ok) {
     const t = await r.text();
@@ -1023,19 +1031,76 @@ export type WorkspaceSearchHit = {
   name: string;
   size: number;
   mtime: number;
+  /** 语义检索且 LLM 排序成功时存在 */
+  relevance_score?: number;
+  reason?: string;
+};
+
+/** POST /api/workspace/search/semantic-rank 与 quick 响应中的候选行 */
+export type SemanticSearchCandidateRow = {
+  abs_path: string;
+  rel_posix: string;
+  name: string;
+  size: number;
+  mtime: number;
+};
+
+export type WorkspaceSearchOptions = {
+  /** ``file``: 仅文件名；``path``: 完整相对路径（含目录） */
+  scope?: "file" | "path";
+  /** ``auto``: 含 ``*?[]`` 时用通配；否则子串/多词；``substring`` 强制子串；``glob`` 强制通配 */
+  style?: "auto" | "substring" | "glob";
+  /** 调用大模型：先粗筛候选、读摘要再排序；失败时降级为按时间排序的候选列表 */
+  semantic?: boolean;
+  /** 仅粗筛 + 候选列表，不调用 LLM（随后应调用 ``fetchWorkspaceSemanticRank``） */
+  semanticQuick?: boolean;
+  /** 包含大于 50MB 的文件 */
+  includeLarge?: boolean;
+  /** 根为家目录时仅扫 Desktop/Documents 等常用子目录 */
+  commonDirsOnly?: boolean;
+  /** 逗号分隔扩展名（无点），如 ``pdf,md``；与后端允许集合求交 */
+  exts?: string;
+  /** 覆盖本次排序所用模型（服务端支持时） */
+  rerankModel?: string;
+  /** 为 true 时粗筛仅用输入原词，不调用大模型做关键词发散 */
+  semanticLiteral?: boolean;
+  signal?: AbortSignal;
 };
 
 export async function fetchWorkspaceSearch(
   q: string,
   rootId: string = "workspace",
+  opts?: WorkspaceSearchOptions,
 ): Promise<{
   data: WorkspaceSearchHit[];
   truncated: boolean;
   scanned: number;
   root: string;
+  scope?: string;
+  style?: string;
+  semantic?: boolean;
+  ranked_by_ai?: boolean;
+  candidate_count?: number;
+  semantic_warning?: string;
+  rank_pending?: boolean;
+  candidates?: SemanticSearchCandidateRow[];
+  semantic_expansion?: string[];
+  semantic_expansion_warning?: string;
 }> {
   const params = new URLSearchParams({ q, root: rootId });
-  const r = await fetch(`${API_PREFIX}/api/workspace/search?${params.toString()}`);
+  if (opts?.scope) params.set("scope", opts.scope);
+  if (opts?.style) params.set("style", opts.style);
+  if (opts?.semantic) params.set("semantic", "true");
+  if (opts?.semanticQuick) params.set("semantic_quick", "true");
+  if (opts?.includeLarge) params.set("include_large", "true");
+  if (opts?.commonDirsOnly) params.set("common_dirs_only", "true");
+  if (opts?.exts) params.set("exts", opts.exts);
+  if (opts?.rerankModel) params.set("rerank_model", opts.rerankModel);
+  if (opts?.semanticLiteral) params.set("semantic_literal", "true");
+  const r = await fetch(`${API_PREFIX}/api/workspace/search?${params.toString()}`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+    signal: opts?.signal,
+  });
   if (!r.ok) {
     const t = await r.text();
     throw new Error(t || `HTTP ${r.status}`);
@@ -1045,6 +1110,61 @@ export async function fetchWorkspaceSearch(
     truncated: boolean;
     scanned: number;
     root: string;
+    scope?: string;
+    style?: string;
+    semantic?: boolean;
+    ranked_by_ai?: boolean;
+    candidate_count?: number;
+    semantic_warning?: string;
+    rank_pending?: boolean;
+    candidates?: SemanticSearchCandidateRow[];
+    semantic_expansion?: string[];
+    semantic_expansion_warning?: string;
+  };
+}
+
+export async function fetchWorkspaceSemanticRank(
+  q: string,
+  rootId: string,
+  candidates: SemanticSearchCandidateRow[],
+  opts?: { rerankModel?: string; signal?: AbortSignal },
+): Promise<{
+  data: WorkspaceSearchHit[];
+  truncated: boolean;
+  scanned: number;
+  root: string;
+  semantic?: boolean;
+  ranked_by_ai?: boolean;
+  candidate_count?: number;
+  semantic_warning?: string;
+}> {
+  const r = await fetch(`${API_PREFIX}/api/workspace/search/semantic-rank`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({
+      q,
+      root: rootId,
+      candidates,
+      ...(opts?.rerankModel ? { rerank_model: opts.rerankModel } : {}),
+    }),
+    signal: opts?.signal,
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  return (await r.json()) as {
+    data: WorkspaceSearchHit[];
+    truncated: boolean;
+    scanned: number;
+    root: string;
+    semantic?: boolean;
+    ranked_by_ai?: boolean;
+    candidate_count?: number;
+    semantic_warning?: string;
   };
 }
 
@@ -1149,6 +1269,8 @@ export async function searchLibraryFiles(payload: {
   includeDeleted?: boolean;
   limit?: number;
   offset?: number;
+  /** 默认 true：元数据（文件名等）支持轻微拼写差异；设为 false 则仅子串/多词精确包含 */
+  fuzzy?: boolean;
 }): Promise<LibraryListResponse> {
   const r = await fetch(`${API_PREFIX}/api/library/search`, {
     method: "POST",
@@ -1411,6 +1533,134 @@ export async function createDesktopOrganizePlan(
     throw new Error(t || `HTTP ${r.status}`);
   }
   return (await r.json()) as DesktopOrganizePlan;
+}
+
+function _looksLikeDesktopOrganizePlan(x: unknown): x is DesktopOrganizePlan {
+  if (!x || typeof x !== "object") return false;
+  const o = x as Record<string, unknown>;
+  return (
+    typeof o.plan_id === "string" &&
+    o.plan_id.length > 0 &&
+    Array.isArray(o.operations) &&
+    typeof o.summary === "string"
+  );
+}
+
+export type DesktopOrganizePlanStreamEvent =
+  | { type: "progress"; text: string }
+  | { type: "delta"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "done"; plan: DesktopOrganizePlan }
+  | { type: "error"; message: string; code?: string };
+
+function _parseDesktopOrganizePlanSsePayload(payload: string): DesktopOrganizePlanStreamEvent | "[DONE]" | null {
+  const trimmed = payload.trim();
+  if (trimmed === "[DONE]") return "[DONE]";
+  if (!trimmed) return null;
+  try {
+    const o = JSON.parse(trimmed) as Record<string, unknown>;
+    const ty = o.type;
+    if (ty === "progress" && typeof o.text === "string") {
+      return { type: "progress", text: o.text };
+    }
+    if (ty === "delta" && typeof o.text === "string") {
+      return { type: "delta", text: o.text };
+    }
+    if (ty === "thinking" && typeof o.text === "string") {
+      return { type: "thinking", text: o.text };
+    }
+    if (ty === "done" && o.plan && typeof o.plan === "object") {
+      return { type: "done", plan: o.plan as DesktopOrganizePlan };
+    }
+    if (ty === "error" && typeof o.message === "string") {
+      return {
+        type: "error",
+        message: o.message,
+        ...(typeof o.code === "string" ? { code: o.code } : {}),
+      };
+    }
+  } catch {
+    /* ignore malformed line */
+  }
+  return null;
+}
+
+function* _yieldDesktopOrganizePlanSseBlock(block: string): Generator<DesktopOrganizePlanStreamEvent | "[DONE]", void> {
+  for (const line of block.split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("data:")) continue;
+    const payload = t.slice(5).trim();
+    const parsed = _parseDesktopOrganizePlanSsePayload(payload);
+    if (parsed === "[DONE]") {
+      yield "[DONE]";
+      return;
+    }
+    if (parsed) yield parsed;
+  }
+}
+
+/** 流式：POST /api/desktop-organize/plan?stream=1 + Accept: text/event-stream；若服务端回 JSON（代理剥 Accept）则整段解析为 plan。 */
+export async function* streamDesktopOrganizePlan(
+  rules: DesktopOrganizeRuleSet,
+  opts?: { signal?: AbortSignal },
+): AsyncGenerator<DesktopOrganizePlanStreamEvent> {
+  const r = await fetch(`${API_PREFIX}/api/desktop-organize/plan?stream=1`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({ rules }),
+    cache: "no-store",
+    signal: opts?.signal,
+  });
+  if (!r.ok || !r.body) {
+    const t = await r.text().catch(() => "");
+    throw new Error(t || `HTTP ${r.status}`);
+  }
+  const ct = (r.headers.get("content-type") || "").toLowerCase();
+  // 部分代理会剥掉 Accept，服务端走 JSON 分支；若仍按 SSE 读则永远收不到 done
+  if (ct.includes("application/json") && !ct.includes("text/event-stream")) {
+    const j = (await r.json()) as Record<string, unknown>;
+    if (j && typeof j.error === "object" && j.error !== null) {
+      const err = j.error as { message?: string };
+      throw new Error(typeof err.message === "string" ? err.message : "请求失败");
+    }
+    if (_looksLikeDesktopOrganizePlan(j)) {
+      yield { type: "done", plan: j };
+      return;
+    }
+    throw new Error("服务器返回了 JSON，但不是有效的桌面整理计划");
+  }
+
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) buffer += dec.decode(value, { stream: true });
+    if (done) buffer += dec.decode();
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() ?? "";
+    for (const block of parts) {
+      for (const ev of _yieldDesktopOrganizePlanSseBlock(block)) {
+        if (ev === "[DONE]") return;
+        yield ev;
+      }
+    }
+    if (done) {
+      for (const line of buffer.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        const parsed = _parseDesktopOrganizePlanSsePayload(payload);
+        if (parsed === "[DONE]") return;
+        if (parsed) yield parsed;
+      }
+      break;
+    }
+  }
 }
 
 export async function applyDesktopOrganizePlan(planId: string): Promise<{

@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Toggle } from "@/components/Toggle";
 import { useAppState } from "@/context/AppState";
 import { useSettingsOutlet } from "@/hooks/useSettingsOutlet";
 import {
   applyDesktopOrganizePlan,
-  createDesktopOrganizePlan,
   deleteDesktopOrganizeSnapshot,
   fetchDesktopOrganizeSnapshots,
   fetchDesktopOrganizeStatus,
   restoreDesktopOrganizeSnapshot,
+  streamDesktopOrganizePlan,
   type DesktopOrganizePlan,
   type DesktopOrganizeStatus,
   type DesktopSnapshotRecord,
@@ -27,6 +27,13 @@ function describeOperation(plan: DesktopOrganizePlan["operations"][number]): str
   return `移动 ${plan.source ?? ""} -> ${plan.destination ?? ""}`;
 }
 
+function isAbortError(e: unknown): boolean {
+  if (typeof DOMException !== "undefined" && e instanceof DOMException && e.name === "AbortError") {
+    return true;
+  }
+  return e instanceof Error && e.name === "AbortError";
+}
+
 export function Organize() {
   const { toast } = useSettingsOutlet();
   const { organizeRules, setOrganizeRule } = useAppState();
@@ -36,6 +43,13 @@ export function Organize() {
   const [plan, setPlan] = useState<DesktopOrganizePlan | null>(null);
   const [snapshots, setSnapshots] = useState<DesktopSnapshotRecord[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [planGenProgress, setPlanGenProgress] = useState("");
+  const [planGenThinking, setPlanGenThinking] = useState("");
+  const [planGenRaw, setPlanGenRaw] = useState("");
+  const [planGenStreamPulse, setPlanGenStreamPulse] = useState(0);
+  const planAbortRef = useRef<AbortController | null>(null);
+  /** 仅用户点击「中断生成」时为 true，用于区分「新开一轮」触发的 abort */
+  const planCancelRequestedRef = useRef(false);
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -61,15 +75,66 @@ export function Organize() {
   }, [loadStatus]);
 
   const generatePlan = useCallback(async () => {
+    planCancelRequestedRef.current = false;
+    planAbortRef.current?.abort();
+    const ac = new AbortController();
+    planAbortRef.current = ac;
     setBusyKey("plan");
+    setPlanGenProgress("");
+    setPlanGenThinking("");
+    setPlanGenRaw("");
+    setPlanGenStreamPulse(0);
+    const RAW_CAP = 120_000;
+    let receivedDone = false;
     try {
-      const nextPlan = await createDesktopOrganizePlan(organizeRules);
-      setPlan(nextPlan);
-      toast("已生成桌面整理计划", "ok");
+      for await (const ev of streamDesktopOrganizePlan(organizeRules, { signal: ac.signal })) {
+        if (ev.type === "progress") {
+          setPlanGenProgress((p) => (p ? `${p}\n${ev.text}` : ev.text));
+        } else if (ev.type === "delta") {
+          setPlanGenRaw((r) => {
+            const next = r + ev.text;
+            return next.length > RAW_CAP ? next.slice(-RAW_CAP) : next;
+          });
+          setPlanGenStreamPulse((n) => n + 1);
+        } else if (ev.type === "thinking") {
+          setPlanGenThinking((t) => t + ev.text);
+          setPlanGenStreamPulse((n) => n + 1);
+        } else if (ev.type === "done") {
+          receivedDone = true;
+          setPlan(ev.plan);
+          toast("已生成桌面整理计划", "ok");
+        } else if (ev.type === "error") {
+          throw new Error(ev.message);
+        }
+      }
+      if (!receivedDone) {
+        if (ac.signal.aborted) {
+          if (planCancelRequestedRef.current) {
+            toast("已取消生成", "info");
+          }
+          return;
+        }
+        throw new Error(
+          "未收到计划完成事件。若刚升级过前端，请重启 uniflo serve；仍失败则可能是代理缓冲或中断了 SSE，可重试一次。",
+        );
+      }
     } catch (error) {
-      toast(error instanceof Error ? error.message : String(error), "err");
+      if (isAbortError(error)) {
+        if (planCancelRequestedRef.current) {
+          toast("已取消生成", "info");
+        }
+      } else {
+        toast(error instanceof Error ? error.message : String(error), "err");
+      }
     } finally {
+      planCancelRequestedRef.current = false;
+      if (planAbortRef.current === ac) planAbortRef.current = null;
       setBusyKey(null);
+      if (receivedDone) {
+        setPlanGenProgress("");
+        setPlanGenThinking("");
+        setPlanGenRaw("");
+      }
     }
   }, [organizeRules, toast]);
 
@@ -200,6 +265,18 @@ export function Organize() {
             >
               {busyKey === "plan" ? "生成中..." : "生成整理计划"}
             </button>
+            {busyKey === "plan" ? (
+              <button
+                type="button"
+                className="rounded-xl border border-warmBorder px-3 py-2 text-sm font-medium text-ink-muted transition hover:border-danger/50 hover:text-danger dark:border-night-border dark:text-onDark/70"
+                onClick={() => {
+                  planCancelRequestedRef.current = true;
+                  planAbortRef.current?.abort();
+                }}
+              >
+                中断生成
+              </button>
+            ) : null}
             <button
               type="button"
               className="rounded-xl border border-brand/40 px-3 py-2 text-sm font-semibold text-brand hover:bg-brand/5"
@@ -210,6 +287,64 @@ export function Organize() {
             </button>
           </div>
         </div>
+
+        {busyKey === "plan" ? (
+          <div className="mt-5 rounded-2xl border border-brand/30 bg-brand/[0.04] p-4 dark:border-brand/35 dark:bg-brand/[0.07]">
+            <p className="text-xs font-semibold text-brand dark:text-brand">模型正在生成整理计划</p>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              下方三块均可展开。多数 OpenAI 兼容模型<strong className="font-medium text-ink dark:text-onDark">不会单独流式返回「思考」</strong>
+              ，推理内容往往已叠在「模型输出」的 JSON 里；只有网关转发 <code className="text-[10px]">uniflo_thinking</code>{" "}
+              的推理模型才会在本页「思考过程」中出现文字。
+            </p>
+            <div className="mt-3 space-y-2">
+              <details open className="rounded-lg border border-surface-border/80 bg-white/80 dark:bg-night-soft">
+                <summary className="cursor-pointer select-none px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/65 dark:hover:text-onDark">
+                  执行进度
+                </summary>
+                {planGenProgress.trim() ? (
+                  <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words px-2.5 pb-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:text-onDark/70">
+                    {planGenProgress}
+                  </pre>
+                ) : (
+                  <p className="px-2.5 pb-2 text-[11px] leading-relaxed text-ink-muted dark:text-onDark/65">
+                    等待服务端进度…
+                  </p>
+                )}
+              </details>
+              <details open className="rounded-lg border border-surface-border/80 bg-white/80 dark:bg-night-soft">
+                <summary className="cursor-pointer select-none px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/65 dark:hover:text-onDark">
+                  思考过程（推理链）
+                </summary>
+                {planGenThinking.trim() ? (
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all px-2.5 pb-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:text-onDark/70">
+                    {planGenThinking}
+                  </pre>
+                ) : (
+                  <p className="px-2.5 pb-2 text-[11px] leading-relaxed text-ink-muted dark:text-onDark/65">
+                    当前流中尚未收到单独的思考片段。若你使用的是普通聊天模型，这是正常现象——请直接查看下一项「模型输出」里逐字累积的 JSON，即模型在组织桌面计划时的可见输出。
+                  </p>
+                )}
+              </details>
+              {planGenRaw ? (
+                <details open className="rounded-lg border border-surface-border/80 bg-white/80 dark:bg-night-soft">
+                  <summary className="cursor-pointer select-none px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/65 dark:hover:text-onDark">
+                    模型输出（JSON 流片段）
+                    <span
+                      key={`pulse-${planGenStreamPulse}`}
+                      className="ml-1 inline-block h-3 w-0.5 animate-pulse bg-brand/70 align-middle"
+                      aria-hidden
+                    />
+                  </summary>
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all px-2.5 pb-2 font-mono text-[10px] leading-snug text-ink-muted dark:text-onDark/60">
+                    {planGenRaw}
+                  </pre>
+                </details>
+              ) : (
+                <p className="text-[11px] text-ink-muted">等待首包…若长时间无输出，请检查本机 API 与模型可用性。</p>
+              )}
+            </div>
+          </div>
+        ) : null}
 
         <div className="mt-5 space-y-3">
           <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-surface-card/40 p-4">

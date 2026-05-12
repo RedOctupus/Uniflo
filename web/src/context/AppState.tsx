@@ -68,6 +68,9 @@ type AppStateValue = {
   setRightSidebarCollapsed: (v: boolean) => void;
   recentSearches: string[];
   addRecentSearch: (q: string) => void;
+  /** 移除一条与 *q* 完全相同的最近搜索（去重后列表中可能有多条时一并移除） */
+  removeRecentSearch: (q: string) => void;
+  clearRecentSearches: () => void;
   apiConnected: boolean | null;
   setApiConnected: (v: boolean | null) => void;
   /** 是否在对话中允许联网搜索（web_search / web_fetch） */
@@ -235,6 +238,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const removeRecentSearch = useCallback((q: string) => {
+    setRecentSearches((prev) => {
+      const next = prev.filter((x) => x !== q);
+      localStorage.setItem(LS.recentSearches, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const clearRecentSearches = useCallback(() => {
+    setRecentSearches([]);
+    localStorage.setItem(LS.recentSearches, "[]");
+  }, []);
+
   const setApiConnected = useCallback((v: boolean | null) => {
     setApiConnectedState(v);
     if (v === true) localStorage.setItem(LS.apiConnected, "1");
@@ -284,6 +300,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setRightSidebarCollapsed,
       recentSearches,
       addRecentSearch,
+      removeRecentSearch,
+      clearRecentSearches,
       apiConnected,
       setApiConnected,
       aiWebSearch,
@@ -316,6 +334,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setRightSidebarCollapsed,
       recentSearches,
       addRecentSearch,
+      removeRecentSearch,
+      clearRecentSearches,
       apiConnected,
       setApiConnected,
       aiWebSearch,

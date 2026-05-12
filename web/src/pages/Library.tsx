@@ -582,7 +582,7 @@ export function Library({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
                   value={collectionQuery}
                   onChange={(event) => setCollectionQuery(event.target.value)}
                   onKeyDown={(event) => event.key === "Enter" && void loadCollection()}
-                  placeholder="按文件名、标签、分类、预览或抽取文本搜索馆藏"
+                  placeholder="多词用空格（需同时命中）；文件名等元数据支持轻微拼写差异；可搜抽取正文"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none dark:text-white"
                 />
                 <button

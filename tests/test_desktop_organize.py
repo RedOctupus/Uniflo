@@ -64,6 +64,34 @@ class _RawDesktopPlanProvider(LLMProvider):
         return LLMResponse(content=self._content, finish_reason="stop")
 
 
+class _StreamingDesktopPlanProvider(_DesktopPlanProvider):
+    """Splits planner JSON across multiple stream chunks for callback coverage."""
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] | None = None,
+        model: str | None = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
+        tool_choice: str | dict[str, object] | None = None,
+        on_content_delta=None,
+        on_reasoning_delta=None,
+    ) -> LLMResponse:
+        full = json.dumps(
+            {"summary": self._summary, "operations": self._operations},
+            ensure_ascii=False,
+        )
+        if on_content_delta:
+            step = 10
+            for i in range(0, len(full), step):
+                await on_content_delta(full[i : i + step])
+        if on_reasoning_delta:
+            await on_reasoning_delta("stub-reasoning")
+        return LLMResponse(content=full, finish_reason="stop")
+
+
 @pytest.mark.asyncio
 async def test_desktop_organize_service_plans_applies_and_restores(tmp_path: Path):
     desktop = tmp_path / "Desktop"
@@ -195,6 +223,96 @@ async def test_desktop_organize_delete_snapshot_keeps_applied_plan_stable(tmp_pa
     repeated = service.apply_plan(plan.plan_id)
     assert repeated["already_applied"] is True
     assert repeated["snapshot"] is None
+
+
+@pytest.mark.asyncio
+async def test_desktop_organize_build_plan_streams_callbacks(tmp_path: Path) -> None:
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    (desktop / "notes.txt").write_text("notes", encoding="utf-8")
+
+    provider = _StreamingDesktopPlanProvider(
+        [
+            {"op": "mkdir", "path": "Documents", "reason": "创建文档目录"},
+            {
+                "op": "move",
+                "source": "notes.txt",
+                "destination": "Documents/notes.txt",
+                "reason": "收纳",
+            },
+        ],
+    )
+    service = DesktopOrganizeService(
+        desktop_root=desktop,
+        state_root=tmp_path / "desktop-organize",
+        provider_getter=lambda: provider,
+        model_getter=lambda: "fake-model",
+    )
+
+    deltas: list[str] = []
+
+    async def on_d(s: str) -> None:
+        deltas.append(s)
+
+    async def on_t(s: str) -> None:
+        pass
+
+    async def on_p(s: str) -> None:
+        pass
+
+    plan = await service.build_plan(
+        {"byTopic": True},
+        on_llm_delta=on_d,
+        on_llm_thinking=on_t,
+        on_progress=on_p,
+    )
+    assert len(deltas) > 1
+    assert "".join(deltas) == json.dumps(
+        {"summary": "整理桌面文件", "operations": provider._operations},
+        ensure_ascii=False,
+    )
+    assert plan.operations[0].op == "mkdir"
+
+
+@pytest.mark.asyncio
+async def test_desktop_organize_plan_stream_http(tmp_path: Path) -> None:
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    (desktop / "a.txt").write_text("a", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    provider = _StreamingDesktopPlanProvider(
+        [
+            {"op": "mkdir", "path": "Docs", "reason": "d"},
+            {"op": "move", "source": "a.txt", "destination": "Docs/a.txt", "reason": "m"},
+        ],
+        summary="流式测试计划",
+    )
+    app = create_app(SimpleNamespace(workspace=workspace, provider=provider, model="fake-model"))
+    app["desktop_organize_service"] = DesktopOrganizeService(
+        desktop_root=desktop,
+        state_root=tmp_path / "desktop-organize",
+        provider_getter=lambda: provider,
+        model_getter=lambda: "fake-model",
+    )
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    try:
+        response = await client.post(
+            "/api/desktop-organize/plan?stream=1",
+            json={"rules": {"byTopic": True}},
+            headers={"Accept": "text/event-stream"},
+        )
+        assert response.status == 200
+        raw = await response.read()
+        text = raw.decode("utf-8")
+        assert '"type": "delta"' in text
+        assert '"type": "done"' in text
+        assert "流式测试计划" in text
+        assert "data: [DONE]" in text
+    finally:
+        await client.close()
 
 
 @pytest.mark.asyncio
