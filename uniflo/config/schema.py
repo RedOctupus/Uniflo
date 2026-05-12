@@ -162,6 +162,15 @@ class ApiConfig(Base):
     host: str = "127.0.0.1"  # Safer default: local-only bind.
     port: int = 8900
     timeout: float = 480.0  # Per-request timeout in seconds (default 8 min).
+    github_issue_watch: "GithubIssueWatchConfig" = Field(default_factory=lambda: GithubIssueWatchConfig())
+
+
+class GithubIssueWatchConfig(Base):
+    """GitHub Issue polling configuration for the Web UI notification bridge."""
+
+    enabled: bool = False
+    repos: list[str] = Field(default_factory=list)
+    poll_interval_s: int = Field(default=180, ge=15)
 
 
 class DbmsConfig(Base):
