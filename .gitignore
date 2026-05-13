@@ -79,3 +79,7 @@ skills/user/*
 skills/second_level/*
 !skills/second_level/README.md
 uv.lock
+
+
+AGENTS.md
+web/src/lib/uniFloInlineEmoji.ts
