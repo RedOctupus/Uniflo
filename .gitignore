@@ -80,6 +80,20 @@ skills/second_level/*
 !skills/second_level/README.md
 uv.lock
 
+# macOS: `!skills/builtin/**` re-includes that tree, which overrides the early `.DS_Store` rule
+# for paths like `skills/builtin/.DS_Store`. A later pattern wins — keep these at EOF.
+**/.DS_Store
 
-AGENTS.md
+# Local-only / generated (not intended for remote)
+/AGENTS.md
 web/src/lib/uniFloInlineEmoji.ts
+
+# macOS: `!skills/builtin/**` re-includes that tree, which overrides the early `.DS_Store` rule
+# for paths like `skills/builtin/.DS_Store`. A later pattern wins — keep these at EOF.
+**/.DS_Store
+
+# Local-only / generated (not intended for remote)
+/AGENTS.md
+web/src/lib/uniFloInlineEmoji.ts
+
+

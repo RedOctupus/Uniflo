@@ -4,6 +4,10 @@ import { Toggle } from "@/components/Toggle";
 import { fetchHealth, type HealthInfo } from "@/lib/api";
 import { useSettingsOutlet } from "@/hooks/useSettingsOutlet";
 
+const SECTION = "typeless-panel p-5 md:p-6";
+const SETTING_ROW =
+  "typeless-row flex w-full items-center justify-between gap-4 px-4 py-3 text-left";
+
 /** 设置 → 常规 */
 export function SettingsIndex() {
   const { toast } = useSettingsOutlet();
@@ -36,12 +40,13 @@ export function SettingsIndex() {
   }, []);
 
   return (
-    <div className="space-y-8">
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">外观</h2>
+    <div className="space-y-5">
+      <section className={SECTION}>
+        <p className="typeless-kicker">Appearance</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">外观</h2>
         <button
           type="button"
-          className="mt-3 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
+          className={`${SETTING_ROW} mt-4`}
           onClick={() => {
             const order: Array<"system" | "light" | "dark"> = ["system", "light", "dark"];
             const i = order.indexOf(
@@ -51,63 +56,65 @@ export function SettingsIndex() {
             toast("已切换主题模式", "ok");
           }}
         >
-          <span className="font-medium text-ink dark:text-white">深色模式</span>
-          <span className="text-sm text-ink-muted">
+          <span className="font-medium text-ink dark:text-onDark">深色模式</span>
+          <span className="typeless-muted text-sm">
             {theme === "system" ? "跟随系统" : theme === "dark" ? "始终开启" : "始终关闭"} →
           </span>
         </button>
         <button
           type="button"
-          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
+          className={`${SETTING_ROW} mt-2`}
           onClick={() => {
             setSidebarCollapsed(!sidebarCollapsed);
             toast(sidebarCollapsed ? "侧栏已展开（宽屏）" : "侧栏已收起", "ok");
           }}
         >
-          <span className="font-medium text-ink dark:text-white">侧栏折叠</span>
-          <span className="text-sm text-ink-muted">{sidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
+          <span className="font-medium text-ink dark:text-onDark">侧栏折叠</span>
+          <span className="typeless-muted text-sm">{sidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
         </button>
         <button
           type="button"
-          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
+          className={`${SETTING_ROW} mt-2`}
           onClick={() => {
             setRightSidebarCollapsed(!rightSidebarCollapsed);
             toast(rightSidebarCollapsed ? "右侧会话栏已展开" : "右侧会话栏已收起", "ok");
           }}
         >
-          <span className="font-medium text-ink dark:text-white">会话栏折叠</span>
-          <span className="text-sm text-ink-muted">{rightSidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
+          <span className="font-medium text-ink dark:text-onDark">会话栏折叠</span>
+          <span className="typeless-muted text-sm">{rightSidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
         </button>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">后端与工作区</h2>
-        <p className="mt-2 text-sm text-ink-muted">
+      <section className={SECTION}>
+        <p className="typeless-kicker">Runtime</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">后端与工作区</h2>
+        <p className="typeless-muted mt-2 text-sm leading-6">
           以下信息来自 <code className="text-ink">GET /health</code>，与 Agent 使用同一 API 进程。
         </p>
         {health?.status === "ok" ? (
-          <div className="mt-3 space-y-2 rounded-xl border border-surface-border px-4 py-3 text-sm">
-            <p className="text-ink dark:text-slate-100">
-              <span className="text-ink-muted">模型：</span> {health.model ?? "—"}
+          <div className="typeless-panel-soft mt-4 space-y-2 px-4 py-3 text-sm">
+            <p className="text-ink dark:text-onDark">
+              <span className="typeless-muted">模型：</span> {health.model ?? "—"}
             </p>
-            <p className="break-all text-ink dark:text-slate-100">
-              <span className="text-ink-muted">工作区：</span> {health.workspace ?? "—"}
+            <p className="break-all text-ink dark:text-onDark">
+              <span className="typeless-muted">工作区：</span> {health.workspace ?? "—"}
             </p>
           </div>
         ) : (
-          <p className="mt-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-ink">
-            未连接 API。请运行 <code className="rounded bg-surface-card px-1">uniflo serve</code>{" "}
+          <p className="mt-4 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-ink dark:text-onDark">
+            未连接 API。请运行 <code className="rounded bg-[rgba(255,250,246,0.26)] px-1">uniflo serve</code>{" "}
             （默认端口 8900），并确保本页通过 Vite 代理访问后端。
           </p>
         )}
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">AI 选项</h2>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+      <section className={SECTION}>
+        <p className="typeless-kicker">AI</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">AI 选项</h2>
+        <div className={`${SETTING_ROW} mt-4`}>
           <div className="min-w-0 flex-1">
-            <p className="font-medium text-ink dark:text-white">主动建议</p>
-            <p className="text-xs text-ink-muted">AI 建议快捷短语</p>
+            <p className="font-medium text-ink dark:text-onDark">主动建议</p>
+            <p className="typeless-muted text-xs">AI 建议快捷短语</p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle
@@ -117,10 +124,10 @@ export function SettingsIndex() {
             />
           </div>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+        <div className={`${SETTING_ROW} mt-2`}>
           <div className="min-w-0 flex-1">
-            <p className="font-medium text-ink dark:text-white">语音输入</p>
-            <p className="text-xs text-ink-muted">浏览器麦克风</p>
+            <p className="font-medium text-ink dark:text-onDark">语音输入</p>
+            <p className="typeless-muted text-xs">浏览器麦克风</p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle checked={voiceInput} onChange={setVoiceInput} ariaLabel="语音输入" />
@@ -128,18 +135,19 @@ export function SettingsIndex() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">通知</h2>
-        <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+      <section className={SECTION}>
+        <p className="typeless-kicker">Notice</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">通知</h2>
+        <div className={`${SETTING_ROW} mt-4`}>
           <div className="min-w-0 flex-1">
-            <p className="font-medium leading-snug text-ink dark:text-white">桌面通知</p>
-            <p className="text-xs text-ink-muted">由浏览器控制；与后端推送无关。</p>
+            <p className="font-medium leading-snug text-ink dark:text-onDark">桌面通知</p>
+            <p className="typeless-muted text-xs">由浏览器控制；与后端推送无关。</p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle checked={desktopAlerts} onChange={setDesktopAlerts} ariaLabel="桌面通知" />
           </div>
         </div>
-        <p className="mt-4 text-center text-xs text-ink-muted">Uniflo Web · 本地前端</p>
+        <p className="typeless-muted mt-4 text-center text-xs">Uniflo Web · 本地前端</p>
       </section>
     </div>
   );

@@ -60,18 +60,13 @@ const TABS: Array<{ id: WorkspaceTab; label: string }> = [
 ];
 
 /** 与 AI Home 主对话栏同一套：外层磨砂 + 内层低对比暖色描边（避免「铁框白板」） */
-const WS_PAGE_SHELL =
-  "rounded-panel border border-warmBorder bg-[rgba(250,249,245,0.75)] backdrop-blur-md shadow-sm dark:border-warmBorder/45 dark:bg-[rgba(30,28,26,0.58)] dark:backdrop-blur-md";
+const WS_PAGE_SHELL = "typeless-shell";
 const WS_CARD_PAD = "p-4";
-const WS_CARD =
-  `rounded-card border border-warmBorder/80 bg-white/95 shadow-card dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none ${WS_CARD_PAD}`;
-const WS_ASIDE =
-  "rounded-card border border-warmBorder/80 bg-[rgba(255,255,253,0.82)] p-3 shadow-card backdrop-blur-sm dark:border-warmBorder/22 dark:bg-[rgba(40,38,34,0.55)] dark:shadow-none";
-const WS_CARD_LOOSE =
-  "rounded-card border border-warmBorder/80 bg-white/95 p-8 shadow-card dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none";
+const WS_CARD = `typeless-panel ${WS_CARD_PAD}`;
+const WS_ASIDE = "typeless-panel p-3";
+const WS_CARD_LOOSE = "typeless-panel p-8";
 /** 任务列表单行卡片（无内边距，由内部 button 负责 padding） */
-const WS_LIST_ROW_IDLE =
-  "rounded-card border border-warmBorder/80 bg-white/95 shadow-card transition hover:border-brand/35 dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none dark:hover:border-brand/45 p-0 overflow-hidden";
+const WS_LIST_ROW_IDLE = "typeless-row p-0 overflow-hidden";
 
 function loadCurrentWorkspaceId(): string {
   try {
@@ -122,12 +117,12 @@ function statusClass(status: string): string {
   if (status === "completed")
     return "border-success/30 bg-success/10 text-success dark:border-success/30 dark:bg-success/10 dark:text-success";
   if (status === "archived")
-    return "border-surface-border bg-surface-card text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/65";
+    return "border-warmBorder bg-[rgba(255,250,246,0.26)] text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/65";
   if (status === "blocked" || status === "failed")
     return "border-danger/30 bg-danger/10 text-danger dark:border-danger/30 dark:bg-danger/10 dark:text-danger";
   if (status === "draft")
     return "border-warn/30 bg-warn/15 text-ink dark:border-warn/30 dark:bg-warn/15 dark:text-onDark";
-  return "border-brand/30 bg-brand/10 text-brand dark:border-brand/30 dark:bg-brand/10 dark:text-brand";
+  return "border-[#24368f]/30 bg-[#2436bd]/10 text-[#24368f] dark:border-[#24368f]/30 dark:bg-[#2436bd]/10 dark:text-[#24368f]";
 }
 
 function statusLabel(status: string): string {
@@ -349,7 +344,7 @@ function contextRefStatusChipClass(status: string): string {
   if (status === "confirmed")
     return "border-success/30 bg-success/10 text-success dark:border-success/30 dark:bg-success/10 dark:text-success";
   if (status === "rejected")
-    return "border-ink-muted/25 bg-surface-card text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/60";
+    return "border-ink-muted/25 bg-[rgba(255,250,246,0.26)] text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/60";
   return "border-warn/35 bg-warn/10 text-ink dark:border-warn/35 dark:bg-warn/10 dark:text-onDark";
 }
 
@@ -547,7 +542,7 @@ function CreateWorkspacePanel({
         <label className="block">
           <span className="text-xs font-medium text-ink-muted">标题</span>
           <input
-            className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+            className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="客户方案整理"
@@ -556,7 +551,7 @@ function CreateWorkspacePanel({
         <label className="block">
           <span className="text-xs font-medium text-ink-muted">目标</span>
           <textarea
-            className="mt-1 min-h-24 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+            className="mt-1 min-h-24 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             placeholder="根据会议记录和客户资料，生成下一次客户方案。"
@@ -664,7 +659,7 @@ function WorkspaceCard({
       className={[
         "flex min-w-0 transition",
         active
-          ? "rounded-card border border-brand bg-surfaceSoft shadow-card ring-1 ring-brand/25 dark:bg-[rgba(40,38,34,0.82)] dark:border-brand dark:backdrop-blur-sm p-0 overflow-hidden"
+          ? "typeless-tab-active flex min-w-0 overflow-hidden p-0"
           : WS_LIST_ROW_IDLE,
       ].join(" ")}
     >
@@ -698,13 +693,13 @@ function WorkspaceCard({
                 }
               }}
               onBlur={saveRename}
-              className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark bg-transparent border-b border-brand/50 focus:outline-none focus:ring-0 px-0.5"
+              className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark bg-transparent border-b border-[#24368f]/50 focus:outline-none focus:ring-0 px-0.5"
               onClick={(e) => e.stopPropagation()}
             />
           ) : (
             <div className="group/title min-w-0 flex items-center gap-1">
               <span
-                className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark cursor-pointer hover:underline decoration-brand/50"
+                className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark cursor-pointer hover:underline decoration-[#24368f]/50"
                 onClick={startRename}
                 title="点击编辑任务名称"
               >
@@ -714,7 +709,7 @@ function WorkspaceCard({
                 <button
                   type="button"
                   onClick={startRename}
-                  className="opacity-0 group-hover/title:opacity-100 shrink-0 p-0.5 rounded hover:bg-surface-border/50 transition-opacity"
+                  className="opacity-0 group-hover/title:opacity-100 shrink-0 p-0.5 rounded hover:bg-warmBorder/50 transition-opacity"
                   title="编辑任务名称"
                 >
                   <svg className="w-3 h-3 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -806,21 +801,21 @@ function OverviewPanel({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               rows={4}
-              className="w-full resize-y rounded-md border border-brand/50 bg-transparent px-3 py-2 text-sm leading-6 text-ink focus:outline-none focus:ring-2 focus:ring-brand/40 dark:text-onDark"
+              className="w-full resize-y rounded-md border border-[#24368f]/50 bg-transparent px-3 py-2 text-sm leading-6 text-ink focus:outline-none focus:ring-2 focus:ring-[#24368f]/40 dark:text-onDark"
             />
             <div className="flex gap-2">
               <button
                 type="button"
                 disabled={saving || !draft.trim()}
                 onClick={() => void saveEdit()}
-                className="rounded-md bg-brand px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                className="rounded-md bg-[#2436bd] px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
               >
                 {saving ? "保存中…" : "保存"}
               </button>
               <button
                 type="button"
                 onClick={cancelEdit}
-                className="rounded-md border border-surface-border px-3 py-1 text-xs text-ink-muted dark:border-night-border dark:text-onDark/60"
+                className="rounded-md border border-warmBorder px-3 py-1 text-xs text-ink-muted dark:border-night-border dark:text-onDark/60"
               >
                 取消
               </button>
@@ -834,7 +829,7 @@ function OverviewPanel({
             <button
               type="button"
               onClick={startEdit}
-              className="mt-2 text-xs text-brand opacity-0 transition group-hover:opacity-100"
+              className="mt-2 text-xs text-[#24368f] opacity-0 transition group-hover:opacity-100"
             >
               编辑
             </button>
@@ -1096,7 +1091,7 @@ function AddContextPanel({
   };
 
   return (
-    <section className="rounded-lg border border-brand/20 bg-surface-card p-4 dark:bg-night-soft">
+    <section className="rounded-lg border border-[#24368f]/20 bg-[rgba(255,250,246,0.26)] p-4 dark:bg-night-soft">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h3 className="text-sm font-semibold text-ink dark:text-onDark">添加上下文</h3>
@@ -1106,7 +1101,7 @@ function AddContextPanel({
         </div>
         <button
           type="button"
-          className="rounded-lg border border-brand/30 bg-white px-3 py-2 text-sm font-semibold text-brand disabled:opacity-50 panel-night"
+          className="rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-3 py-2 text-sm font-semibold text-[#24368f] disabled:opacity-50 panel-night"
           disabled={busy}
           onClick={() => fileInputRef.current?.click()}
         >
@@ -1123,8 +1118,8 @@ function AddContextPanel({
       <div
         className={`mt-4 rounded-lg border px-3 py-2 text-xs leading-5 ${
           lockedRootId
-            ? "border-brand/40 bg-brand/5 dark:bg-brand/10"
-            : "border-surface-border bg-white dark:bg-night-soft"
+            ? "border-[#24368f]/40 bg-[#2436bd]/5 dark:bg-[#2436bd]/10"
+            : "border-warmBorder bg-[rgba(255,251,246,0.76)] dark:bg-night-soft"
         }`}
       >
         <div className="flex items-start justify-between gap-3">
@@ -1135,7 +1130,7 @@ function AddContextPanel({
                 {selectedRoot?.label ?? rootId}
               </span>
               {lockedRootId && (
-                <span className="ml-2 inline-flex items-center rounded-full bg-brand/20 px-2 py-0.5 text-[11px] font-semibold text-brand">
+                <span className="ml-2 inline-flex items-center rounded-full bg-[#2436bd]/20 px-2 py-0.5 text-[11px] font-semibold text-[#24368f]">
                   已锁定
                 </span>
               )}
@@ -1152,7 +1147,7 @@ function AddContextPanel({
           {lockedRootId ? (
             <button
               type="button"
-              className="shrink-0 rounded-lg border border-brand/30 bg-white px-2.5 py-1 text-xs font-semibold text-brand disabled:opacity-50 panel-night"
+              className="shrink-0 rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-2.5 py-1 text-xs font-semibold text-[#24368f] disabled:opacity-50 panel-night"
               disabled={lockBusy}
               onClick={() => setShowUnlockConfirm(true)}
             >
@@ -1161,7 +1156,7 @@ function AddContextPanel({
           ) : (
             <button
               type="button"
-              className="shrink-0 rounded-lg border border-surface-border bg-white px-2.5 py-1 text-xs font-semibold text-ink-muted hover:border-brand/40 hover:text-brand disabled:opacity-50 panel-night"
+              className="shrink-0 rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-2.5 py-1 text-xs font-semibold text-ink-muted hover:border-[#24368f]/40 hover:text-[#24368f] disabled:opacity-50 panel-night"
               disabled={lockBusy}
               onClick={() => void doLockRoot()}
             >
@@ -1175,7 +1170,7 @@ function AddContextPanel({
         <div className="block">
           <span className="text-xs font-medium text-ink-muted">资料根目录</span>
           <div
-            className={`mt-1 flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-surface-border bg-white px-2 py-1.5 dark:bg-night-soft ${
+            className={`mt-1 flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-2 py-1.5 dark:bg-night-soft ${
               lockedRootId ? "pointer-events-none opacity-60" : ""
             }`}
           >
@@ -1191,8 +1186,8 @@ function AddContextPanel({
                     key={root.id}
                     className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-sm transition-colors ${
                       isSelected
-                        ? "bg-surfaceSoft font-medium text-brand dark:bg-night"
-                        : "cursor-pointer text-ink hover:bg-surfaceSoft dark:text-onDark dark:hover:bg-night-soft"
+                        ? "bg-[rgba(255,250,246,0.30)] font-medium text-[#24368f] dark:bg-night"
+                        : "cursor-pointer text-ink hover:bg-[rgba(255,250,246,0.30)] dark:text-onDark dark:hover:bg-night-soft"
                     } ${isDeleting ? "opacity-50" : ""}`}
                     onClick={() => !isDeleting && setRootId(root.id)}
                   >
@@ -1227,7 +1222,7 @@ function AddContextPanel({
             value={manualPath}
             onChange={(event) => setManualPath(event.target.value)}
             placeholder="docs/brief.md 或 customer-files/"
-            className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+            className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
           />
           <span className="mt-1 block text-[11px] text-ink-muted">
             示例：<code>docs/brief.md</code> 或 <code>customer-files/</code>
@@ -1241,32 +1236,32 @@ function AddContextPanel({
         </label>
         <button
           type="button"
-          className="self-end rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          className="self-end rounded-lg bg-[#2436bd] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           disabled={busy || !manualPath.trim()}
           onClick={() => void addManualPath()}
         >
           加入上下文
         </button>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-brand/10 pt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#24368f]/10 pt-3">
         <span className="text-xs text-ink-muted">不确定路径怎么填？</span>
         <button
           type="button"
-          className="rounded-lg border border-brand/30 bg-white px-3 py-1.5 text-xs font-semibold text-brand panel-night"
+          className="rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-3 py-1.5 text-xs font-semibold text-[#24368f] panel-night"
           onClick={onOpenFiles}
         >
           去资料页选择文件 / 文件夹
         </button>
         <button
           type="button"
-          className="rounded-lg border border-surface-border bg-white px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-brand/40 hover:text-brand panel-night"
+          className="rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-[#24368f]/40 hover:text-[#24368f] panel-night"
           onClick={() => setShowCustomRoot((value) => !value)}
         >
           添加自己的资料目录
         </button>
       </div>
       {showCustomRoot ? (
-        <div className="mt-3 rounded-lg border border-surface-border bg-white p-3 panel-night">
+        <div className="mt-3 rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] p-3 panel-night">
           <p className="text-xs leading-5 text-ink-muted">
             这里定义的是“资料根目录”：后续填写的相对路径、资料页浏览和加入上下文，都会相对于这个目录。
           </p>
@@ -1277,7 +1272,7 @@ function AddContextPanel({
                 value={customLabel}
                 onChange={(event) => setCustomLabel(event.target.value)}
                 placeholder="客户资料 / 本次项目"
-                className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+                className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
               />
             </label>
             <label className="block">
@@ -1287,11 +1282,11 @@ function AddContextPanel({
                   value={customPath}
                   onChange={(event) => setCustomPath(event.target.value)}
                   placeholder="/Users/me/Documents/customer-files"
-                  className="min-w-0 flex-1 rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+                  className="min-w-0 flex-1 rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
                 />
                 <button
                   type="button"
-                  className="shrink-0 rounded-lg border border-brand/30 bg-white px-3 py-2 text-sm font-semibold text-brand dark:bg-night-soft"
+                  className="shrink-0 rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-3 py-2 text-sm font-semibold text-[#24368f] dark:bg-night-soft"
                   onClick={() => setShowDirectoryPicker(true)}
                 >
                   浏览选择
@@ -1300,7 +1295,7 @@ function AddContextPanel({
             </label>
             <button
               type="button"
-              className="self-end rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="self-end rounded-lg bg-[#2436bd] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
               disabled={rootBusy || !customPath.trim()}
               onClick={() => void addCustomRoot()}
             >
@@ -1322,7 +1317,7 @@ function AddContextPanel({
       ) : null}
       {showUnlockConfirm ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/60">
-          <div className="w-80 rounded-xl border border-surface-border bg-white p-5 shadow-xl panel-night dark:border-goldNight-muted/35">
+          <div className="w-80 rounded-xl border border-warmBorder bg-[rgba(255,251,246,0.76)] p-5 shadow-xl panel-night dark:border-goldNight-muted/35">
             <h3 className="text-sm font-semibold text-ink dark:text-onDark">确认解锁资料目录</h3>
             <p className="mt-2 text-xs leading-5 text-ink-muted">
               解锁后可以切换资料根目录。此操作可撤销。
@@ -1330,14 +1325,14 @@ function AddContextPanel({
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                className="rounded-lg border border-surface-border bg-white px-3 py-1.5 text-sm font-semibold text-ink-muted hover:border-brand/40 dark:bg-night-soft"
+                className="rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-1.5 text-sm font-semibold text-ink-muted hover:border-[#24368f]/40 dark:bg-night-soft"
                 onClick={() => setShowUnlockConfirm(false)}
               >
                 取消
               </button>
               <button
                 type="button"
-                className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+                className="rounded-lg bg-[#2436bd] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
                 disabled={lockBusy}
                 onClick={() => void doUnlockRoot()}
               >
@@ -1402,7 +1397,7 @@ function DirectoryPickerDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
-      <section className="flex max-h-[82vh] w-full max-w-3xl flex-col rounded-2xl border border-surface-border bg-white p-4 shadow-xl panel-night">
+      <section className="flex max-h-[82vh] w-full max-w-3xl flex-col rounded-2xl border border-warmBorder bg-[rgba(255,251,246,0.76)] p-4 shadow-xl panel-night">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h3 className="text-base font-semibold text-ink dark:text-onDark">选择资料目录</h3>
@@ -1422,7 +1417,7 @@ function DirectoryPickerDialog({
                 setRootId(event.target.value);
                 setRelPath("");
               }}
-              className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+              className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
             >
               {roots.map((root) => (
                 <option key={root.id} value={root.id}>
@@ -1431,14 +1426,14 @@ function DirectoryPickerDialog({
               ))}
             </select>
           </label>
-          <div className="rounded-lg border border-surface-border bg-surface-card px-3 py-2 text-xs leading-5 text-ink-muted dark:bg-night-soft">
+          <div className="rounded-lg border border-warmBorder bg-[rgba(255,250,246,0.26)] px-3 py-2 text-xs leading-5 text-ink-muted dark:bg-night-soft">
             当前目录：
             <code className="ml-1 break-all text-ink dark:text-onDark">{currentAbs || "/"}</code>
           </div>
         </div>
 
         <nav className="mt-3 flex flex-wrap items-center gap-1 text-sm">
-          <button type="button" className="font-medium text-brand hover:underline" onClick={() => setRelPath("")}>
+          <button type="button" className="font-medium text-[#24368f] hover:underline" onClick={() => setRelPath("")}>
             根目录
           </button>
           {crumbs.map((crumb, index) => {
@@ -1446,7 +1441,7 @@ function DirectoryPickerDialog({
             return (
               <span key={path} className="flex items-center gap-1">
                 <span className="text-ink-muted">/</span>
-                <button type="button" className="text-brand hover:underline" onClick={() => setRelPath(path)}>
+                <button type="button" className="text-[#24368f] hover:underline" onClick={() => setRelPath(path)}>
                   {crumb}
                 </button>
               </span>
@@ -1454,17 +1449,17 @@ function DirectoryPickerDialog({
           })}
         </nav>
 
-        <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-xl border border-surface-border bg-white dark:bg-night-soft">
+        <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-xl border border-warmBorder bg-[rgba(255,251,246,0.76)] dark:bg-night-soft">
           {loading ? (
             <p className="px-4 py-8 text-center text-sm text-ink-muted">加载目录中...</p>
           ) : error ? (
             <p className="px-4 py-8 text-center text-sm text-danger">{error}</p>
           ) : (
-            <div className="divide-y divide-surface-border/70">
+            <div className="divide-y divide-warmBorder/70">
               {relPath ? (
                 <button
                   type="button"
-                  className="block w-full px-4 py-3 text-left text-sm font-medium text-brand hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                  className="block w-full px-4 py-3 text-left text-sm font-medium text-[#24368f] hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                   onClick={() => setRelPath(parentPath())}
                 >
                   ↑ 上级目录
@@ -1479,7 +1474,7 @@ function DirectoryPickerDialog({
                     <button
                       key={folder.name}
                       type="button"
-                      className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                      className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                       onClick={() => setRelPath(nextPath)}
                     >
                       <span className="min-w-0 truncate font-medium text-ink dark:text-onDark">📁 {folder.name}</span>
@@ -1495,12 +1490,12 @@ function DirectoryPickerDialog({
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-ink-muted">会选择当前正在浏览的目录，而不是列表里某个文件。</p>
           <div className="flex gap-2">
-            <button type="button" className="rounded-lg border border-surface-border px-4 py-2 text-sm font-semibold text-ink-muted" onClick={onCancel}>
+            <button type="button" className="rounded-lg border border-warmBorder px-4 py-2 text-sm font-semibold text-ink-muted" onClick={onCancel}>
               取消
             </button>
             <button
               type="button"
-              className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="rounded-lg bg-[#2436bd] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
               disabled={!currentAbs}
               onClick={() =>
                 onSelect({
@@ -1540,7 +1535,7 @@ function ContextGroup({
     <section className={WS_CARD}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink dark:text-onDark">{title}</h3>
-        <span className="shrink-0 rounded-full bg-surface-card px-2 py-0.5 text-xs tabular-nums text-ink-muted dark:bg-night-soft dark:text-onDark/60">{refs.length}</span>
+        <span className="shrink-0 rounded-full bg-[rgba(255,250,246,0.26)] px-2 py-0.5 text-xs tabular-nums text-ink-muted dark:bg-night-soft dark:text-onDark/60">{refs.length}</span>
       </div>
       {sectionHint ? (
         <p className="mt-2 text-xs leading-relaxed text-ink-muted">{sectionHint}</p>
@@ -1565,19 +1560,19 @@ function ContextGroup({
             return (
               <article
                 key={ref.id}
-                className="rounded-xl border border-surface-border/80 bg-surface-card p-3.5 dark:bg-night-soft"
+                className="rounded-xl border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] p-3.5 dark:bg-night-soft"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm panel-night dark:text-onDark">
+                  <span className="rounded-full bg-[rgba(255,250,246,0.34)] px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm panel-night dark:text-onDark">
                     {contextKindLabel(ref.kind)}
                   </span>
                   {entryLabel ? (
-                    <span className="rounded-full bg-surfaceSoft px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
+                    <span className="rounded-full bg-[rgba(255,250,246,0.30)] px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
                       {entryLabel}
                     </span>
                   ) : null}
                   {storageRoot ? (
-                    <span className="rounded-full bg-surfaceSoft px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
+                    <span className="rounded-full bg-[rgba(255,250,246,0.30)] px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
                       {storageRoot}
                     </span>
                   ) : null}
@@ -1594,8 +1589,8 @@ function ContextGroup({
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-ink dark:text-onDark/90">{preview}</p>
                 ) : null}
                 {showExpand && bodySource ? (
-                  <details className="group mt-2 rounded-lg border border-surface-border/60 bg-white panel-night">
-                    <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-medium text-brand hover:underline group-open:no-underline">
+                  <details className="group mt-2 rounded-lg border border-warmBorder/60 bg-[rgba(255,250,246,0.34)] panel-night">
+                    <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-medium text-[#24368f] hover:underline group-open:no-underline">
                       查看完整节选
                     </summary>
                     <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words px-2 pb-2 font-mono text-[11px] leading-relaxed text-ink-muted">
@@ -1623,7 +1618,7 @@ function ContextGroup({
                     type="button"
                     disabled={busyRefId === ref.id || ref.status === "rejected"}
                     onClick={() => onReject(ref.id)}
-                    className="rounded-lg border border-surface-border px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-danger/30 hover:text-danger disabled:opacity-40"
+                    className="rounded-lg border border-warmBorder px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-danger/30 hover:text-danger disabled:opacity-40"
                   >
                     不需要
                   </button>
@@ -1924,14 +1919,14 @@ function PlanPanel({
     const stepTodoDone = primaryTodo ? todoDoneStatus(primaryTodo.status) : false;
     const canOneClickRun = inTodoBucket && !stepTodoDone;
     return (
-      <article key={stepId} className="overflow-hidden rounded-lg border border-surface-border/80 bg-surface-card dark:bg-night-soft">
-        <div className="flex w-full items-start gap-2 p-3 hover:bg-surfaceSoft dark:hover:bg-night transition-colors">
+      <article key={stepId} className="overflow-hidden rounded-lg border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] dark:bg-night-soft">
+        <div className="flex w-full items-start gap-2 p-3 hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night transition-colors">
           {primaryTodo ? (
             <button
               type="button"
               disabled={busyTodoId === primaryTodo.id}
               onClick={() => onToggleTodo(primaryTodo)}
-              className={`shrink-0 pt-0.5 text-base disabled:opacity-50 ${todoDoneStatus(primaryTodo.status) ? "text-success" : primaryTodo.status === "in_progress" ? "text-brand" : "text-ink-muted"}`}
+              className={`shrink-0 pt-0.5 text-base disabled:opacity-50 ${todoDoneStatus(primaryTodo.status) ? "text-success" : primaryTodo.status === "in_progress" ? "text-[#24368f]" : "text-ink-muted"}`}
               aria-label="切换步骤待办状态"
               title="切换待办（To Do / 已完成）"
             >
@@ -1944,7 +1939,7 @@ function PlanPanel({
             type="button"
             onClick={() => toggleStep(stepId)}
             className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-brand">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surfaceSoft text-xs font-bold text-brand dark:bg-night-soft">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[rgba(255,250,246,0.30)] text-xs font-bold text-[#24368f] dark:bg-night-soft">
               {index + 1}
             </span>
             <div className="min-w-0 flex-1">
@@ -1953,12 +1948,12 @@ function PlanPanel({
                   {String(step.name ?? step.id ?? "步骤")}
                 </p>
                 {checklist.length > 0 ? (
-                  <span className="shrink-0 rounded-full border border-surface-border/80 bg-surface-card px-2 py-0.5 text-[10px] text-ink-muted dark:bg-night-soft">
+                  <span className="shrink-0 rounded-full border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] px-2 py-0.5 text-[10px] text-ink-muted dark:bg-night-soft">
                     {chkClosedCount}/{checklist.length} 细项
                   </span>
                 ) : null}
                 {step.kind ? (
-                  <span className="shrink-0 rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-ink-muted dark:bg-night-soft dark:text-onDark/60">{String(step.kind)}</span>
+                  <span className="shrink-0 rounded-full bg-[rgba(255,250,246,0.26)] px-2 py-0.5 text-[11px] text-ink-muted dark:bg-night-soft dark:text-onDark/60">{String(step.kind)}</span>
                 ) : null}
               </div>
               {!expanded && preview ? (
@@ -1978,7 +1973,7 @@ function PlanPanel({
                   e.stopPropagation();
                   openLinkEditor(primaryTodo, step);
                 }}
-                className="rounded-md border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted hover:border-brand/40 hover:text-ink">
+                className="rounded-md border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted hover:border-[#24368f]/40 hover:text-ink">
                 关联细项
               </button>
             ) : null}
@@ -1998,35 +1993,35 @@ function PlanPanel({
         </div>
         {/* Expanded body */}
         {expanded && (
-          <div className="border-t border-surface-border/50 px-3 pb-3 pt-2 space-y-3">
+          <div className="border-t border-warmBorder/50 px-3 pb-3 pt-2 space-y-3">
             {editing ? (
               <div className="space-y-2">
                 <label className="block">
                   <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">步骤名称</span>
                   <input type="text" value={editValues.name}
                     onChange={(e) => setEditValues((v) => ({ ...v, name: e.target.value }))}
-                    className="mt-1 w-full rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand" />
+                    className="mt-1 w-full rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                 </label>
                 <label className="block">
                   <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">预期产出</span>
                   <textarea rows={2} value={editValues.expected_output}
                     onChange={(e) => setEditValues((v) => ({ ...v, expected_output: e.target.value }))}
-                    className="mt-1 w-full resize-none rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand" />
+                    className="mt-1 w-full resize-none rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                 </label>
                 <label className="block">
                   <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">详细说明（可选）</span>
                   <textarea rows={2} value={editValues.description}
                     onChange={(e) => setEditValues((v) => ({ ...v, description: e.target.value }))}
                     placeholder="补充说明此步骤的具体操作…"
-                    className="mt-1 w-full resize-none rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark placeholder:text-ink-muted/60 focus:outline-none focus:ring-1 focus:ring-brand" />
+                    className="mt-1 w-full resize-none rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark placeholder:text-ink-muted/60 focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                 </label>
                 <div className="flex gap-2">
                   <button type="button" disabled={savingStepId === stepId} onClick={() => void handleSaveStep(stepId)}
-                    className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
+                    className="rounded-lg bg-[#2436bd] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
                     {savingStepId === stepId ? "保存中…" : "保存"}
                   </button>
                   <button type="button" onClick={() => setEditingStepId(null)}
-                    className="rounded-lg border border-surface-border px-3 py-1 text-xs text-ink-muted hover:text-ink">
+                    className="rounded-lg border border-warmBorder px-3 py-1 text-xs text-ink-muted hover:text-ink">
                     取消
                   </button>
                 </div>
@@ -2037,7 +2032,7 @@ function PlanPanel({
                 {step.description ? <p className="text-xs leading-5 text-ink-muted/70 italic">{String(step.description)}</p> : null}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button type="button" onClick={() => startEdit(step)}
-                    className="rounded-lg border border-surface-border px-2.5 py-1 text-xs text-ink-muted hover:border-brand/40 hover:text-ink">
+                    className="rounded-lg border border-warmBorder px-2.5 py-1 text-xs text-ink-muted hover:border-[#24368f]/40 hover:text-ink">
                     编辑
                   </button>
                   <button type="button" disabled={runningStepId !== null || runningWholePlan} onClick={() => void handleRunStep(stepId)}
@@ -2045,7 +2040,7 @@ function PlanPanel({
                     {runningStepId === stepId ? "执行中…" : "执行"}
                   </button>
                   <button type="button" disabled={deletingStepId === stepId} onClick={() => void handleDeletePlanStep(stepId)}
-                    className="rounded-lg border border-surface-border/80 px-2.5 py-1 text-xs text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
+                    className="rounded-lg border border-warmBorder/80 px-2.5 py-1 text-xs text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
                     {deletingStepId === stepId ? "删除中…" : "删除步骤"}
                   </button>
                 </div>
@@ -2063,7 +2058,7 @@ function PlanPanel({
                           type="button"
                           disabled={clearingRunStepId === stepId}
                           onClick={() => void handleClearRunResult(stepId)}
-                          className="rounded-md border border-surface-border/80 px-2 py-0.5 text-[10px] text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
+                          className="rounded-md border border-warmBorder/80 px-2 py-0.5 text-[10px] text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
                           {clearingRunStepId === stepId ? "清除中…" : "清除"}
                         </button>
                       </div>
@@ -2077,7 +2072,7 @@ function PlanPanel({
             )}
             {/* Step checklist (mirrors plan sub-items; synced when step runs successfully) */}
             {!editing && (
-              <div className="border-t border-surface-border/40 pt-3">
+              <div className="border-t border-warmBorder/40 pt-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">执行细项</p>
                 <p className="mt-0.5 text-[11px] text-ink-muted/90">每条细项为「待做」或「已完成」；可与 To-Do 做要点映射。</p>
                 <div className="mt-2 space-y-1.5">
@@ -2089,7 +2084,7 @@ function PlanPanel({
                         <div className="space-y-1">
                           <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">To Do · 细项</p>
                           {chkUndoneRows.map((c) => (
-                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-surface-border/50 bg-surface-card px-2 py-1.5 dark:bg-night-soft">
+                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-warmBorder/50 bg-[rgba(255,250,246,0.26)] px-2 py-1.5 dark:bg-night-soft">
                               <button
                                 type="button"
                                 disabled={patchingChecklistStepId === stepId}
@@ -2118,10 +2113,10 @@ function PlanPanel({
                         </div>
                       ) : null}
                       {chkDoneRows.length > 0 ? (
-                        <div className={chkUndoneRows.length > 0 ? "space-y-1 border-t border-surface-border/30 pt-2" : "space-y-1"}>
+                        <div className={chkUndoneRows.length > 0 ? "space-y-1 border-t border-warmBorder/30 pt-2" : "space-y-1"}>
                           <p className="text-[10px] font-semibold uppercase tracking-wider text-success/90">已完成 · 细项</p>
                           {chkDoneRows.map((c) => (
-                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-surface-border/50 bg-surface-card px-2 py-1.5 dark:bg-night-soft">
+                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-warmBorder/50 bg-[rgba(255,250,246,0.26)] px-2 py-1.5 dark:bg-night-soft">
                               <button
                                 type="button"
                                 disabled={patchingChecklistStepId === stepId}
@@ -2166,7 +2161,7 @@ function PlanPanel({
                         }
                       }}
                       placeholder="添加一条细项…"
-                      className="min-w-0 flex-1 rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand"
+                      className="min-w-0 flex-1 rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
                     />
                     <button
                       type="button"
@@ -2177,7 +2172,7 @@ function PlanPanel({
                         void patchStepChecklist(stepId, [...checklist, { id: `chk_${Date.now()}`, title: line, done: false }]);
                         setNewChecklistLine((p) => ({ ...p, [stepId]: "" }));
                       }}
-                      className="shrink-0 rounded-md bg-brand px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                      className="shrink-0 rounded-md bg-[#2436bd] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                     >
                       添加
                     </button>
@@ -2187,14 +2182,14 @@ function PlanPanel({
             )}
             {/* Linked todos summary */}
             {linkedTodos.length > 0 && (
-              <div className="border-t border-surface-border/40 pt-2">
+              <div className="border-t border-warmBorder/40 pt-2">
                 <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">关联 Todo</p>
                 <div className="space-y-1">
                   {linkedTodos.map((t) => {
                     const done = ["done", "completed", "success"].includes(t.status || "");
                     return (
                       <div key={t.id} className="flex items-center gap-2 text-xs">
-                        <span className={done ? "text-success" : t.status === "in_progress" ? "text-brand" : "text-ink-muted"}>
+                        <span className={done ? "text-success" : t.status === "in_progress" ? "text-[#24368f]" : "text-ink-muted"}>
                           {done ? "✓" : t.status === "in_progress" ? "●" : "○"}
                         </span>
                         <span className={`flex-1 truncate ${done ? "line-through text-ink-muted" : "text-ink dark:text-onDark"}`}>{t.title}</span>
@@ -2233,7 +2228,7 @@ function PlanPanel({
               type="button"
               disabled={generatingPlan || runningWholePlan}
               onClick={onGeneratePlan}
-              className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
+              className="rounded-lg bg-[#2436bd] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
               {generatingPlan ? "生成中…" : steps.length > 0 ? "重新生成" : "生成计划"}
             </button>
           </div>
@@ -2249,7 +2244,7 @@ function PlanPanel({
                   <p className="text-sm text-ink-muted">当前没有处于待执行状态的步骤（若未完成误在「已完成」，可点圆圈恢复）。</p>
                 ) : partitionedSteps.todoBucket.map((step) => renderPlanStepCard(step, "todo"))}
               </div>
-              <div className="space-y-2 border-t border-surface-border/50 pt-4">
+              <div className="space-y-2 border-t border-warmBorder/50 pt-4">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-success">已完成</p>
                 {partitionedSteps.finishBucket.length === 0 ? (
                   <p className="text-sm text-ink-muted">暂无已完成步骤。执行助手步骤或勾选待办后，条目会归入此处并展示摘要与结果。</p>
@@ -2257,7 +2252,7 @@ function PlanPanel({
               </div>
             </>
           )}
-          <div className="mt-4 flex flex-col gap-2 border-t border-surface-border/60 pt-4 sm:flex-row sm:items-center">
+          <div className="mt-4 flex flex-col gap-2 border-t border-warmBorder/60 pt-4 sm:flex-row sm:items-center">
             <input
               type="text"
               value={newManualStepName}
@@ -2266,13 +2261,13 @@ function PlanPanel({
                 if (e.key === "Enter") void handleAppendManualStep();
               }}
               placeholder="手动添加一步（步骤名称）…"
-              className="min-w-0 flex-1 rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand"
+              className="min-w-0 flex-1 rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
             />
             <button
               type="button"
               disabled={appendingStep || !newManualStepName.trim()}
               onClick={() => void handleAppendManualStep()}
-              className="shrink-0 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+              className="shrink-0 rounded-lg bg-[#2436bd] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
               {appendingStep ? "添加中…" : "添加步骤"}
             </button>
           </div>
@@ -2302,10 +2297,10 @@ function PlanPanel({
             const isExpandedTodo = expandedTodoIds.has(todo.id);
             const isAddingSub = addingSubFor === todo.id;
             return (
-              <div key={todo.id} className="overflow-hidden rounded-lg border border-surface-border/80 bg-surface-card dark:bg-night-soft">
+              <div key={todo.id} className="overflow-hidden rounded-lg border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] dark:bg-night-soft">
                 <div className="flex items-center gap-2 px-3 py-2.5">
                   <button type="button" disabled={busyTodoId === todo.id} onClick={() => onToggleTodo(todo)}
-                    className={`shrink-0 text-base disabled:opacity-50 ${done ? "text-success" : inProgress ? "text-brand" : "text-ink-muted"}`}
+                    className={`shrink-0 text-base disabled:opacity-50 ${done ? "text-success" : inProgress ? "text-[#24368f]" : "text-ink-muted"}`}
                     aria-label="切换状态">
                     {done ? "✓" : inProgress ? "●" : "○"}
                   </button>
@@ -2317,7 +2312,7 @@ function PlanPanel({
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") onSaveEditTodo(todo); if (e.key === "Escape") onCancelEditTodo(); }}
-                        className="w-full rounded border border-brand/40 bg-white px-2 py-0.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand"
+                        className="w-full rounded border border-[#24368f]/40 bg-[rgba(255,250,246,0.34)] px-2 py-0.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
                       />
                     ) : (
                       <p className={`text-sm font-medium ${done ? "line-through text-ink-muted" : "text-ink dark:text-onDark"}`}>{todo.title}</p>
@@ -2334,9 +2329,9 @@ function PlanPanel({
                   {editingTodoId === todo.id ? (
                     <>
                       <button type="button" disabled={busyTodoId === todo.id} onClick={() => onSaveEditTodo(todo)}
-                        className="shrink-0 rounded-md bg-brand px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50">保存</button>
+                        className="shrink-0 rounded-md bg-[#2436bd] px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50">保存</button>
                       <button type="button" onClick={onCancelEditTodo}
-                        className="shrink-0 rounded-md border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted hover:border-ink-muted/40">取消</button>
+                        className="shrink-0 rounded-md border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted hover:border-ink-muted/40">取消</button>
                     </>
                   ) : (
                     <>
@@ -2349,7 +2344,7 @@ function PlanPanel({
                   {todoStepId && chkForStep.length > 0 ? (
                     <button type="button"
                       onClick={() => openLinkEditor(todo, linkedStep)}
-                      className="shrink-0 rounded-md border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted hover:border-brand/40 hover:text-ink"
+                      className="shrink-0 rounded-md border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted hover:border-[#24368f]/40 hover:text-ink"
                       title="选择对应的计划执行细项">
                       关联细项
                     </button>
@@ -2368,14 +2363,14 @@ function PlanPanel({
                   </button>
                 </div>
                 {isExpandedTodo && (
-                  <div className="space-y-3 border-t border-surface-border/40 px-3 pb-2 pt-2">
+                  <div className="space-y-3 border-t border-warmBorder/40 px-3 pb-2 pt-2">
                     {linkingTodoId === todo.id && linkedStep && chkForStep.length > 0 ? (
-                      <div className="rounded-md border border-brand/25 bg-surfaceSoft p-2.5 space-y-2 dark:bg-night-soft">
+                      <div className="rounded-md border border-[#24368f]/25 bg-[rgba(255,250,246,0.30)] p-2.5 space-y-2 dark:bg-night-soft">
                         <p className="text-[11px] font-medium text-ink dark:text-onDark">选择此 To-Do 对应的计划执行细项</p>
                         <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
                           {chkForStep.map((c) => (
                             <label key={c.id} className="flex cursor-pointer items-start gap-2 text-xs">
-                              <input type="checkbox" className="mt-0.5 rounded border-surface-border"
+                              <input type="checkbox" className="mt-0.5 rounded border-warmBorder"
                                 checked={draftLinkIds.has(c.id)}
                                 onChange={() => setDraftLinkIds((prev: Set<string>) => {
                                   const n = new Set(prev);
@@ -2388,16 +2383,16 @@ function PlanPanel({
                             </label>
                           ))}
                         </div>
-                        <div className="flex flex-wrap gap-2 border-t border-brand/10 pt-2">
-                          <button type="button" className="rounded border border-surface-border bg-white px-2 py-0.5 text-[11px] dark:bg-night-soft"
+                        <div className="flex flex-wrap gap-2 border-t border-[#24368f]/10 pt-2">
+                          <button type="button" className="rounded border border-warmBorder bg-[rgba(255,251,246,0.76)] px-2 py-0.5 text-[11px] dark:bg-night-soft"
                             onClick={() => setDraftLinkIds(new Set(chkForStep.map((x) => x.id)))}>
                             全选
                           </button>
-                          <button type="button" className="rounded border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted"
+                          <button type="button" className="rounded border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted"
                             onClick={() => setDraftLinkIds(new Set())}>
                             清除
                           </button>
-                          <button type="button" className="rounded bg-brand px-2.5 py-0.5 text-[11px] font-medium text-white"
+                          <button type="button" className="rounded bg-[#2436bd] px-2.5 py-0.5 text-[11px] font-medium text-white"
                             onClick={() => void saveTodoLinks(todo)}>
                             保存关联
                           </button>
@@ -2441,15 +2436,15 @@ function PlanPanel({
                               onChange={(e) => setNewSubText(e.target.value)}
                               onKeyDown={(e) => { if (e.key === "Enter") void handleAddSubItem(todo); if (e.key === "Escape") { setAddingSubFor(null); setNewSubText(""); } }}
                               placeholder="子项描述…"
-                              className="flex-1 rounded border border-surface-border bg-surface-card px-2 py-1 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand" />
+                              className="flex-1 rounded border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                             <button type="button" onClick={() => void handleAddSubItem(todo)}
-                              className="rounded bg-brand px-2 py-1 text-xs text-white">添加</button>
+                              className="rounded bg-[#2436bd] px-2 py-1 text-xs text-white">添加</button>
                             <button type="button" onClick={() => { setAddingSubFor(null); setNewSubText(""); }}
-                              className="rounded border border-surface-border px-2 py-1 text-xs text-ink-muted">取消</button>
+                              className="rounded border border-warmBorder px-2 py-1 text-xs text-ink-muted">取消</button>
                           </div>
                         ) : (
                           <button type="button" onClick={() => setAddingSubFor(todo.id)}
-                            className="pt-0.5 text-xs text-brand hover:underline">
+                            className="pt-0.5 text-xs text-[#24368f] hover:underline">
                             + 添加笔记子项
                           </button>
                         )}
@@ -2481,7 +2476,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
   return (
     <div className="space-y-4">
       {ledger.runs.length === 0 ? (
-        <div className="rounded-lg border border-surface-border bg-white p-6 text-sm text-ink-muted panel-night">
+        <div className="rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] p-6 text-sm text-ink-muted panel-night">
           暂无运行记录。在对话里向助手提问或执行任务后，会在这里看到进度摘要。
         </div>
       ) : (
@@ -2505,7 +2500,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
           const { taskName, taskGoal } = runCardTaskContext(ledger.workspace, runInputText);
 
           return (
-            <section key={runId} className="rounded-xl border border-surface-border bg-white p-4 shadow-sm panel-night">
+            <section key={runId} className="rounded-xl border border-warmBorder bg-[rgba(255,251,246,0.76)] p-4 shadow-sm panel-night">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
                   <div>
@@ -2515,7 +2510,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
                     </p>
                   </div>
                   {(taskName || taskGoal) && (
-                    <div className="rounded-lg border border-surface-border/80 bg-surface-card px-3 py-2 text-xs dark:bg-night-soft">
+                    <div className="rounded-lg border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] px-3 py-2 text-xs dark:bg-night-soft">
                       {taskName ? (
                         <p className="text-ink dark:text-onDark">
                           <span className="text-ink-muted">所属任务</span>{" "}
@@ -2524,7 +2519,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
                       ) : null}
                       {taskGoal ? (
                         <p
-                          className={`line-clamp-3 text-ink-muted ${taskName ? "mt-1 border-t border-surface-border/60 pt-1.5" : ""}`}
+                          className={`line-clamp-3 text-ink-muted ${taskName ? "mt-1 border-t border-warmBorder/60 pt-1.5" : ""}`}
                           title={taskGoal}>
                           <span className="text-ink/70 dark:text-onDark/70">整体目标</span> {taskGoal}
                         </p>
@@ -2539,7 +2534,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
               </div>
 
               {(tools.length > 0 || skills.length > 0) && (
-                <div className="mt-4 space-y-2 border-t border-surface-border/80 pt-3">
+                <div className="mt-4 space-y-2 border-t border-warmBorder/80 pt-3">
                   {tools.length > 0 ? (
                     <div>
                       <p className="text-[11px] font-medium text-ink-muted">会用到的能力</p>
@@ -2548,7 +2543,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
                           <span
                             key={tool}
                             title={tool}
-                            className="rounded-full border border-surface-border bg-surface-card px-2.5 py-0.5 text-xs text-ink dark:bg-night-soft dark:text-onDark">
+                            className="rounded-full border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2.5 py-0.5 text-xs text-ink dark:bg-night-soft dark:text-onDark">
                             {friendlyToolLabel(tool)}
                           </span>
                         ))}
@@ -2571,10 +2566,10 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
               )}
 
               {traceWithRoots.length > 0 && (
-                <div className="mt-4 border-t border-surface-border pt-3">
+                <div className="mt-4 border-t border-warmBorder pt-3">
                   <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">执行进度</p>
                   <div className="max-h-72 overflow-y-auto pr-1">
-                    <ol className="relative mt-3 space-y-0 border-l border-surface-border pl-4">
+                    <ol className="relative mt-3 space-y-0 border-l border-warmBorder pl-4">
                       {traceWithRoots.map((event, i) => {
                         const rawData = event.data ?? event.details;
                         const title = friendlyTraceTitle(event.type);
@@ -2586,7 +2581,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
                             ? "text-danger"
                             : t === "run_succeeded"
                               ? "text-success"
-                              : "text-brand";
+                              : "text-[#24368f]";
 
                         return (
                           <li key={event.id || `${event.type}-${event.timestamp}-${i}`} className="relative pb-4 last:pb-0">
@@ -2691,14 +2686,14 @@ function FilesPanel({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-2 rounded-lg border border-brand/20 bg-surface-card px-4 py-3 dark:bg-night-soft sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 rounded-lg border border-[#24368f]/20 bg-[rgba(255,250,246,0.26)] px-4 py-3 dark:bg-night-soft sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-ink-muted">
           当前目录：
           <code className="ml-1 break-all text-ink dark:text-onDark">{relPath || "/"}</code>
         </p>
         <button
           type="button"
-          className="rounded-lg border border-brand/30 px-2.5 py-1 text-xs font-semibold text-brand disabled:opacity-40"
+          className="rounded-lg border border-[#24368f]/30 px-2.5 py-1 text-xs font-semibold text-[#24368f] disabled:opacity-40"
           disabled={busyPath === (relPath || "__root__")}
           onClick={() => void addEntryToContext(relPath)}
           title="将当前浏览目录作为上下文引用"
@@ -2728,7 +2723,7 @@ function FilesPanel({
         renderEntryActions={(entry, entryRelPath) => (
           <button
             type="button"
-            className="rounded-lg border border-brand/30 px-2.5 py-1 text-xs font-semibold text-brand disabled:opacity-40"
+            className="rounded-lg border border-[#24368f]/30 px-2.5 py-1 text-xs font-semibold text-[#24368f] disabled:opacity-40"
             disabled={busyPath === entryRelPath}
             onClick={() => void addEntryToContext(entryRelPath)}
             title={entry.type === "dir" ? "将该文件夹作为上下文引用" : "将该文件作为上下文引用"}
@@ -3140,12 +3135,13 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
   return (
     <>
-      <div className="mx-auto flex max-w-7xl flex-col gap-4">
+      <div className="typeless-page-wide flex flex-col gap-4">
       <div className={`${WS_PAGE_SHELL} flex flex-col gap-4 p-4 md:p-6`}>
       <header className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-ink dark:text-onDark">工作台</h1>
-          <p className="mt-1 text-sm text-ink-muted">复杂任务的控制台——资料根目录是本任务在磁盘上的上下文锚点，文件浏览与相对路径均以此为基准</p>
+          <p className="typeless-kicker">Flow</p>
+          <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">工作台</h1>
+          <p className="typeless-muted mt-2 max-w-3xl text-sm leading-6">复杂任务的控制台——资料根目录是本任务在磁盘上的上下文锚点，文件浏览与相对路径均以此为基准</p>
         </div>
         <div className="flex flex-wrap gap-2">
 
@@ -3174,7 +3170,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           <aside className={WS_ASIDE}>
             <div className="mb-3 flex items-center justify-between gap-2 px-1">
               <h2 className="text-sm font-semibold text-ink dark:text-onDark">任务</h2>
-              <button type="button" className="text-xs font-semibold text-brand hover:underline" onClick={() => void refreshWorkspaces()}>
+              <button type="button" className="text-xs font-semibold text-[#24368f] hover:underline" onClick={() => void refreshWorkspaces()}>
                 刷新
               </button>
             </div>
@@ -3225,13 +3221,13 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                               }
                             }}
                             onBlur={saveTitle}
-                            className="text-xl font-bold text-ink dark:text-onDark bg-transparent border-b-2 border-brand/50 focus:outline-none focus:ring-0 px-1"
+                            className="text-xl font-bold text-ink dark:text-onDark bg-transparent border-b-2 border-[#24368f]/50 focus:outline-none focus:ring-0 px-1"
                             disabled={savingTitle}
                           />
                         ) : (
                           <div className="flex items-center gap-1.5 group/title">
                             <h2
-                              className="text-xl font-bold text-ink dark:text-onDark cursor-pointer hover:underline decoration-brand/50"
+                              className="text-xl font-bold text-ink dark:text-onDark cursor-pointer hover:underline decoration-[#24368f]/50"
                               onClick={startEditTitle}
                               title="点击编辑任务名称"
                             >
@@ -3240,7 +3236,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             <button
                               type="button"
                               onClick={startEditTitle}
-                              className="opacity-0 group-hover/title:opacity-100 p-0.5 rounded hover:bg-surface-border/50 transition-opacity"
+                              className="opacity-0 group-hover/title:opacity-100 p-0.5 rounded hover:bg-warmBorder/50 transition-opacity"
                               title="编辑任务名称"
                             >
                               <svg className="w-3.5 h-3.5 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -3252,7 +3248,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                         {!editingTitle ? (
                           <button
                             type="button"
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-surfaceSoft text-[15px] leading-none transition hover:border-brand/40 hover:bg-surfaceCard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-45 dark:border-night-border dark:bg-night-soft dark:hover:bg-night-highlight"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-[rgba(255,250,246,0.30)] text-[15px] leading-none transition hover:border-[#24368f]/40 hover:bg-[rgba(255,250,246,0.26)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#24368f]/30 disabled:cursor-not-allowed disabled:opacity-45 dark:border-night-border dark:bg-night-soft dark:hover:bg-night-highlight"
                             title={
                               summarizeTitleModel
                                 ? "根据当前任务目标、计划与待办自动总结名称"
@@ -3277,10 +3273,10 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                           type="button"
                           onClick={() => setCurrentTab(item.id)}
                           className={[
-                            "rounded-lg px-3 py-2 text-sm font-semibold transition whitespace-nowrap",
+                            "whitespace-nowrap px-3 py-2 text-sm font-semibold",
                             currentTab === item.id
-                              ? "bg-brand text-white"
-                              : "border border-warmBorder/80 bg-transparent text-ink-muted hover:border-brand/45 hover:text-ink dark:border-warmBorder/32 dark:text-onDark/65 dark:hover:bg-white/[0.04] dark:hover:text-onDark",
+                              ? "typeless-tab-active"
+                              : "typeless-tab",
                           ].join(" ")}
                         >
                           {item.label}
@@ -3295,12 +3291,12 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             else void openUndoMenu();
                           }}
                           title="选择要回退到哪一步之前（该步之后的本地改动会一并撤销）；最多保留约 25 条记录"
-                          className="rounded-lg border border-warmBorder/80 bg-transparent px-3 py-2 text-sm font-semibold text-ink-muted transition hover:border-brand/45 hover:text-ink disabled:opacity-40 dark:border-warmBorder/32 dark:text-onDark/70 dark:hover:bg-white/[0.04]"
+                          className="rounded-lg border border-warmBorder/80 bg-transparent px-3 py-2 text-sm font-semibold text-ink-muted transition hover:border-[#24368f]/45 hover:text-ink disabled:opacity-40 dark:border-warmBorder/32 dark:text-onDark/70 dark:hover:bg-white/[0.04]"
                         >
                           {undoBusy ? "撤销中…" : `撤销${undoDepth > 0 ? ` (${undoDepth})` : ""}`}
                         </button>
                         {undoMenuOpen && (
-                          <div className="absolute right-0 z-30 mt-1 w-[min(92vw,22rem)] rounded-card border border-warmBorder/80 bg-white/95 p-2 shadow-xl backdrop-blur-md dark:border-warmBorder/25 dark:bg-[rgba(36,34,30,0.94)]">
+                          <div className="absolute right-0 z-30 mt-1 w-[min(92vw,22rem)] rounded-card border border-warmBorder/80 bg-[rgba(255,250,246,0.34)] p-2 shadow-xl backdrop-blur-md dark:border-warmBorder/25 dark:bg-[rgba(36,34,30,0.94)]">
                             <p className="mb-2 px-1 text-xs leading-relaxed text-ink-muted">
                               点选一条记录，将工作区恢复到<strong>该操作发生之前</strong>的状态（其后的改动会一并撤销）。
                             </p>
@@ -3316,7 +3312,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                                       type="button"
                                       disabled={undoBusy}
                                       onClick={() => void handleUndoSteps(item.steps_back, item.label)}
-                                      className="mb-1 flex w-full flex-col items-start rounded-md px-2 py-2 text-left text-sm hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                                      className="mb-1 flex w-full flex-col items-start rounded-md px-2 py-2 text-left text-sm hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                                     >
                                       <span className="font-medium text-ink dark:text-onDark">{item.label}</span>
                                       <span className="text-xs text-ink-muted">{formatUndoAt(item.at)}</span>
@@ -3327,7 +3323,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             )}
                             <button
                               type="button"
-                              className="mt-1 w-full rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                              className="mt-1 w-full rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                               onClick={() => setUndoMenuOpen(false)}
                             >
                               关闭
@@ -3412,7 +3408,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       className={`fixed right-4 bottom-4 z-[60] flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-all ${
         chatOpen
           ? "scale-0 opacity-0 pointer-events-none"
-          : "bg-brand text-white hover:scale-105 hover:shadow-xl active:scale-95"
+          : "bg-[#2436bd] text-white hover:scale-105 hover:shadow-xl active:scale-95"
       }`}
       onClick={() => setChatOpen(true)}
       title="打开工作区助手"
@@ -3422,4 +3418,3 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     </>
   );
 }
-

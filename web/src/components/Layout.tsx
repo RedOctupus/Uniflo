@@ -1,31 +1,19 @@
 import { Outlet, useLocation } from "react-router-dom";
 import { BottomNav } from "./BottomNav";
 import { Sidebar } from "./Sidebar";
-import BlinkingAsciiDots from "./BlinkingAsciiDots";
-import { useAppState } from "@/context/AppState";
 import { AIHome } from "@/pages/AIHome";
 
-/** Light: grey canvas + peach/coral wash + buttercream corner + sage whisper. Dark: near-flat black with whisper lift. */
+/** Workspace v3: atmospheric glass canvas, warm afternoon by default and deep space violet at night. */
 const AI_HOME_CANVAS =
-  "bg-cream bg-[radial-gradient(ellipse_95%_65%_at_50%_-18%,rgba(142,114,104,0.12),transparent_55%),radial-gradient(ellipse_72%_52%_at_96%_12%,rgba(125,143,122,0.07),transparent_50%),radial-gradient(ellipse_55%_40%_at_18%_92%,rgba(249,240,209,0.42),transparent_60%),linear-gradient(180deg,#f2f2f2_0%,#ebe8e5_100%)] dark:bg-night dark:bg-[radial-gradient(ellipse_110%_70%_at_50%_-25%,rgba(255,255,255,0.04),transparent_45%),linear-gradient(180deg,#000000_0%,#050505_100%)]";
+  "bg-[#f8eee7] bg-[radial-gradient(ellipse_82%_64%_at_0%_0%,rgba(255,239,218,0.84),transparent_58%),radial-gradient(ellipse_74%_58%_at_78%_2%,rgba(244,207,205,0.62),transparent_62%),radial-gradient(ellipse_68%_58%_at_102%_74%,rgba(230,221,214,0.52),transparent_58%),linear-gradient(135deg,#fbf1e6_0%,#f6e1df_47%,#f3e8e1_100%)] dark:bg-[#060818] dark:[background-image:radial-gradient(ellipse_70%_52%_at_8%_0%,rgba(48,28,110,0.50),transparent_54%),radial-gradient(ellipse_60%_45%_at_90%_8%,rgba(90,24,80,0.30),transparent_56%),radial-gradient(ellipse_50%_38%_at_55%_90%,rgba(20,16,72,0.40),transparent_60%),linear-gradient(165deg,#080b1e_0%,#060818_40%,#04060e_100%)]";
 
 export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "err" | "info") => void }) {
   const { pathname } = useLocation();
-  const { resolvedDark } = useAppState();
-  const isAiHome = pathname === "/";
-
-  /** BlinkingAsciiDots: warm dots in light; very low-contrast grey on black so texture stays quiet. */
-  const particleRgb = resolvedDark ? "160, 155, 148" : "133, 120, 108";
+  const isAiHome = pathname === "/" || pathname === "/chat";
+  const isConversation = pathname === "/chat";
 
   return (
-    <div className={`relative flex h-full min-h-0 ${AI_HOME_CANVAS}`}>
-      <BlinkingAsciiDots
-        backgroundColor="transparent"
-        textColor={particleRgb}
-        density={0.85}
-        animationSpeed={0.55}
-        removeWaveLine={true}
-      />
+    <div className={`relative flex h-full min-h-[100dvh] ${AI_HOME_CANVAS}`}>
       <Sidebar onNotify={onNotify} />
       <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col pb-16 md:pb-0">
         {/* 常驻挂载聊天页：避免因 `<Outlet>` 卸载导致 SSE fetch 断开（dev 代理上会触发上游 chunked 不完整） */}
@@ -37,7 +25,7 @@ export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
           }
           aria-hidden={isAiHome ? undefined : true}
         >
-          <AIHome toast={onNotify} />
+          <AIHome toast={onNotify} forceConversation={isConversation} />
         </main>
         <main
           className={

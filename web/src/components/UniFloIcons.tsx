@@ -1,6 +1,6 @@
 import { useId } from "react";
 
-/** 橄榄苔藓 / 古铜琥珀：高光→黄铜→橄榄→暗影（SVG 渐变） */
+/** 暖粉象牙 / 深靛紫：高光→香槟→玫瑰灰→深靛紫（SVG 渐变） */
 export function UniFloMetalDefs({
   ids,
 }: {
@@ -9,25 +9,25 @@ export function UniFloMetalDefs({
   return (
     <defs>
       <linearGradient id={ids.body} x1="14%" y1="8%" x2="88%" y2="92%">
-        <stop offset="0%" stopColor="#f7efd8" />
-        <stop offset="18%" stopColor="#e8d49c" />
-        <stop offset="42%" stopColor="#c4a85c" />
-        <stop offset="68%" stopColor="#786b3e" />
-        <stop offset="100%" stopColor="#3f3926" />
+        <stop offset="0%" stopColor="#fff8f3" />
+        <stop offset="22%" stopColor="#ead5cc" />
+        <stop offset="48%" stopColor="#d9c28a" />
+        <stop offset="72%" stopColor="#9a8178" />
+        <stop offset="100%" stopColor="#14134c" />
       </linearGradient>
       <linearGradient id={ids.moss} x1="78%" y1="12%" x2="22%" y2="88%">
-        <stop offset="0%" stopColor="#627a62" />
-        <stop offset="100%" stopColor="#3d4634" />
+        <stop offset="0%" stopColor="#8d67d9" />
+        <stop offset="100%" stopColor="#24368f" />
       </linearGradient>
       <radialGradient id={ids.gold} cx="32%" cy="28%" r="72%">
-        <stop offset="0%" stopColor="#fffaf0" stopOpacity={0.95} />
-        <stop offset="35%" stopColor="#f0d990" stopOpacity={0.85} />
-        <stop offset="70%" stopColor="#b89648" stopOpacity={0.55} />
-        <stop offset="100%" stopColor="#524826" stopOpacity={0} />
+        <stop offset="0%" stopColor="#fffaf7" stopOpacity={0.95} />
+        <stop offset="38%" stopColor="#ead7ad" stopOpacity={0.85} />
+        <stop offset="72%" stopColor="#c8a98f" stopOpacity={0.55} />
+        <stop offset="100%" stopColor="#6e5b55" stopOpacity={0} />
       </radialGradient>
       <linearGradient id={ids.ink} x1="50%" y1="0%" x2="50%" y2="100%">
-        <stop offset="0%" stopColor="#2a3340" />
-        <stop offset="100%" stopColor="#141821" />
+        <stop offset="0%" stopColor="#24368f" />
+        <stop offset="100%" stopColor="#14134c" />
       </linearGradient>
     </defs>
   );
@@ -108,7 +108,7 @@ export function UniFloIconSettings({ className }: { className?: string }) {
       <path fill={`url(#${ids.ink})`} d="M12 3.25a8.75 8.75 0 0 0 0 17.5V3.25Z" opacity={0.88} />
       <path fill={`url(#${ids.body})`} d="M12 3.25v17.5a8.75 8.75 0 0 0 0-17.5Z" />
       <ellipse cx="15.5" cy="10" rx="3.5" ry="2.2" fill={`url(#${ids.gold})`} opacity={0.5} />
-      <circle cx="12" cy="12" r="8.75" fill="none" stroke="#524826" strokeOpacity={0.35} strokeWidth={0.65} />
+      <circle cx="12" cy="12" r="8.75" fill="none" stroke="#6e5b55" strokeOpacity={0.35} strokeWidth={0.65} />
     </svg>
   );
 }
@@ -145,7 +145,7 @@ export function UniFloIconTheme({ className }: { className?: string }) {
       <path fill={`url(#${ids.body})`} d="M12 3v18a9 9 0 0 0 0-18Z" />
       <circle cx="15.6" cy="9.8" r="1.65" fill={`url(#${ids.gold})`} opacity={0.55} />
       <circle cx="17.8" cy="13.8" r="0.95" fill={`url(#${ids.gold})`} opacity={0.35} />
-      <circle cx="12" cy="12" r="9" fill="none" stroke="#524826" strokeOpacity={0.4} strokeWidth={0.55} />
+      <circle cx="12" cy="12" r="9" fill="none" stroke="#6e5b55" strokeOpacity={0.4} strokeWidth={0.55} />
     </svg>
   );
 }
