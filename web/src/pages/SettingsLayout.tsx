@@ -2,7 +2,7 @@ import { NavLink, Outlet } from "react-router-dom";
 
 const SUB = [
   { to: "/settings", end: true, label: "常规" },
-  { to: "/library", end: false, label: "资料库" },
+  { to: "/settings/library", end: false, label: "资料库" },
   { to: "/settings/account", end: false, label: "账号安全" },
   { to: "/settings/devices", end: false, label: "存储设备" },
   { to: "/settings/sessions", end: false, label: "会话历史" },
@@ -15,11 +15,14 @@ const SUB = [
 
 export function SettingsLayout({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-2xl font-bold text-ink dark:text-white">设置</h1>
+    <div className="typeless-page space-y-5">
+      <header className="typeless-shell px-5 py-5 md:px-7">
+        <p className="typeless-kicker">Settings</p>
+        <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">设置</h1>
+      </header>
 
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <nav className="flex shrink-0 flex-row flex-wrap gap-2 lg:w-44 lg:flex-col lg:gap-1">
+      <div className="typeless-shell flex flex-col gap-5 p-4 md:p-5">
+        <nav className="flex flex-row flex-wrap gap-x-5 gap-y-2">
           {SUB.map((item) => (
             <NavLink
               key={item.to + String(item.end)}
@@ -27,10 +30,10 @@ export function SettingsLayout({ toast }: { toast: (m: string, t?: "ok" | "err" 
               end={item.end}
               className={({ isActive }) =>
                 [
-                  "rounded-xl px-3 py-2 text-sm font-medium transition",
+                  "px-1 py-2 text-sm font-semibold",
                   isActive
-                    ? "bg-brand/15 text-brand"
-                    : "text-ink-muted hover:bg-surface-card hover:text-ink dark:hover:text-slate-200",
+                    ? "typeless-tab-active"
+                    : "typeless-tab",
                 ].join(" ")
               }
             >

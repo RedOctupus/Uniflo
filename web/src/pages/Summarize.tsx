@@ -34,16 +34,17 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="typeless-page space-y-5">
+      <header className="typeless-shell flex flex-wrap items-end justify-between gap-3 px-5 py-5 md:px-7">
         <div>
-          <h1 className="text-2xl font-bold text-ink dark:text-white">音视频摘要</h1>
-          <p className="mt-1 text-sm text-ink-muted">
+          <p className="typeless-kicker">Insights</p>
+          <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">音视频摘要</h1>
+          <p className="typeless-muted mt-2 max-w-2xl text-sm leading-6">
             通过 <code className="text-ink">POST /v1/chat/completions</code>（multipart）上传文件，由后端 Agent
             处理。
           </p>
         </div>
-      </div>
+      </header>
 
       {modelOk === false && (
         <p className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-2 text-sm text-danger">
@@ -51,7 +52,7 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         </p>
       )}
 
-      <label className="flex min-h-[200px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-surface-border bg-surface-card/60 px-6 py-12 text-center hover:border-brand/50">
+      <label className="typeless-shell flex min-h-[240px] cursor-pointer flex-col items-center justify-center border-dashed px-6 py-12 text-center transition hover:border-[#24368f]/50">
         <input
           type="file"
           accept="audio/*,video/*,.mp3,.wav,.mp4,.mov,.m4a"
@@ -60,14 +61,14 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           disabled={busy}
           onChange={(e) => void onFiles(e.target.files)}
         />
-        <span className="text-4xl text-brand">▶</span>
-        <p className="mt-3 font-semibold text-ink dark:text-white">拖放音视频到此处，或点击上传</p>
-        <p className="mt-1 text-xs text-ink-muted">支持 MP3、WAV、MP4、MOV、M4A</p>
+        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#2436bd] text-2xl text-white shadow-[0_14px_30px_rgba(36,54,143,0.18)]">▶</span>
+        <p className="mt-4 text-base font-semibold text-ink dark:text-onDark">拖放音视频到此处，或点击上传</p>
+        <p className="typeless-muted mt-1 text-xs">支持 MP3、WAV、MP4、MOV、M4A</p>
       </label>
 
-      <section>
-        <h2 className="mb-2 text-sm font-semibold text-ink dark:text-white">期望输出格式</h2>
-        <div className="flex flex-wrap gap-2">
+      <section className="typeless-panel p-5 md:p-6">
+        <h2 className="typeless-heading text-[28px]">期望输出格式</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
           {FORMATS.map((f) => (
             <button
               key={f}
@@ -75,8 +76,8 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
               onClick={() => setFmt(f)}
               className={
                 fmt === f
-                  ? "rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white"
-                  : "rounded-full border border-surface-border bg-white px-4 py-2 text-xs font-medium text-ink-muted hover:border-brand/40 dark:bg-ink"
+                  ? "typeless-tab-active px-4 py-2 text-xs font-semibold"
+                  : "typeless-tab px-4 py-2 text-xs font-medium"
               }
             >
               {f}
@@ -85,14 +86,14 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         </div>
       </section>
 
-      <section>
-        <h2 className="mb-3 text-lg font-semibold text-ink dark:text-white">最近一次摘要</h2>
+      <section className="typeless-panel p-5 md:p-6">
+        <h2 className="typeless-heading text-[28px]">最近一次摘要</h2>
         {lastSummary ? (
-          <div className="max-h-[360px] overflow-y-auto rounded-xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
+          <div className="typeless-panel-soft mt-3 max-h-[360px] overflow-y-auto p-4 text-left text-sm text-ink dark:text-onDark">
             <div className="whitespace-pre-wrap">{lastSummary}</div>
           </div>
         ) : (
-          <p className="rounded-xl border border-dashed border-surface-border bg-surface-card/40 px-4 py-8 text-center text-sm text-ink-muted">
+          <p className="typeless-panel-soft typeless-muted mt-3 border-dashed px-4 py-8 text-center text-sm">
             上传并成功调用后端后，摘要将显示在此处。
           </p>
         )}

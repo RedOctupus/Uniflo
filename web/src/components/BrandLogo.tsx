@@ -2,55 +2,55 @@ import { CSSProperties, useId } from "react";
 import { useAppState } from "@/context/AppState";
 
 const COLORS = {
-  /** 主环线：古铜高光 ↔ 苔藓暗影 */
-  bronzeHi: "#dcc878",
-  mossLo: "#4d583e",
-  /** 核心：介于二者之间的铸造感 */
-  castCore: "#857438",
+  /** 主环线：粉象牙高光 ↔ 暖灰玫瑰阴影 */
+  ivoryHi: "#fff8f3",
+  roseShadow: "#9a8178",
+  /** 核心：香槟金箔 */
+  champagneCore: "#d9c28a",
 } as const;
 
 /** 可见弧长占圆周比例（与动态一致）；缺口约 18% */
 export const BRAND_RING_ARC_RATIO = 0.82;
 
-/** 深色画布：提亮古铜高光与雾苔藓 */
+/** 深色画布：提亮粉象牙与香槟金高光 */
 function logoPalette(resolvedDark: boolean) {
   if (resolvedDark) {
     return {
-      ring0: "#ece4c8",
-      ring1: "#a89452",
-      dot: "#d4c896",
+      ring0: "#fff7ef",
+      ring1: "#d7bfa4",
+      dot: "#ead7ad",
       ringStrokeBoost: 1.42 as number,
-      animRing0Hi: "#f7efd8",
-      animRing0Lo: "#cfc096",
-      animRing1Hi: "#c4ae62",
-      animRing1Lo: "#756838",
+      animRing0Hi: "#fffdf8",
+      animRing0Lo: "#ead5cc",
+      animRing1Hi: "#e7cfa4",
+      animRing1Lo: "#8b746b",
     };
   }
   return {
-    ring0: COLORS.bronzeHi,
-    ring1: COLORS.mossLo,
-    dot: COLORS.castCore,
+    ring0: COLORS.ivoryHi,
+    ring1: COLORS.roseShadow,
+    dot: COLORS.champagneCore,
     ringStrokeBoost: 1.08,
-    animRing0Hi: "#e8d9a0",
-    animRing0Lo: "#a89050",
-    animRing1Hi: "#556541",
-    animRing1Lo: "#323824",
+    animRing0Hi: "#fffaf7",
+    animRing0Lo: "#f0d7cf",
+    animRing1Hi: "#b79a8e",
+    animRing1Lo: "#6e5b55",
   };
 }
 
 type LogoPaletteShape = ReturnType<typeof logoPalette>;
 
-/** 橄榄古铜品牌底（`bg-brand`）：象牙与淡黄铜锁边 */
+/** 深靛紫品牌底：偏暖象牙与浅粉高光锁边 */
 function logoPaletteOnBrand(): LogoPaletteShape {
   return {
-    ring0: "#fffefb",
-    ring1: "#ebe4cc",
-    dot: "#f2ebd8",
+    ring0: "#fffaf7",
+    ring1: "#efe6dc",
+    dot: "#f7efe8",
     ringStrokeBoost: 1.14,
     animRing0Hi: "#ffffff",
-    animRing0Lo: "#efe6cf",
-    animRing1Hi: "#dccca8",
-    animRing1Lo: "#faf8f3",
+    animRing0Lo: "#f5ebe6",
+    animRing1Hi: "#e8d8cc",
+    animRing1Lo: "#faf6f3",
   };
 }
 
@@ -64,22 +64,23 @@ interface BrandLogoProps {
   size?: number;
   className?: string;
   style?: CSSProperties;
-  /** 浅色描边与高光，用于橄榄古铜品牌底按钮（如 FAB、聆听中语音键） */
+  /** 浅色描边与高光，用于深靛紫品牌底按钮（如 FAB、聆听中语音键） */
   tone?: "default" | "onBrand";
 }
 
-const SPIKE_LIGHT_BG = "#141413";
-const SPIKE_DARK_BG = "#f8f8f8";
+/** 浅色底上的海胆刺：暖褐近黑，与标题字色同系 */
+const SPIKE_LIGHT_BG = "#3f3936";
+const SPIKE_DARK_BG = "#f8f6f2";
 
-/** 轨道「海胆」：放射刺 + 基部断裂细环，液态位移（浅色底墨刺 / 深色底近白刺） */
+/** 轨道「海胆」：放射刺 + 基部断裂细环，可选液态位移 */
 function SeaUrchinOrbitMark({
   spikeStroke,
   svgSize,
-  mercuryUrchinFilterId,
+  filterId,
 }: {
   spikeStroke: string;
   svgSize: number;
-  mercuryUrchinFilterId: string;
+  filterId?: string;
 }) {
   const n = 16;
   const innerR = svgSize * 0.026;
@@ -109,7 +110,7 @@ function SeaUrchinOrbitMark({
   });
 
   return (
-    <g filter={`url(#${mercuryUrchinFilterId})`}>
+    <g filter={filterId ? `url(#${filterId})` : undefined}>
       <circle
         cx={0}
         cy={0}
@@ -158,6 +159,8 @@ export function BrandLogoStatic({
   const palette = resolveLogoPalette(resolvedDark, tone);
   const spikeStroke =
     tone === "onBrand" ? SPIKE_DARK_BG : resolvedDark ? SPIKE_DARK_BG : SPIKE_LIGHT_BG;
+
+  const mSoft = !resolvedDark && tone === "default" ? { ring: 0.38, dot: 0.45, urchin: 0.55 } : { ring: 1, dot: 1, urchin: 1 };
 
   const svgSize = size;
   const { center, ringR, dotR, strokeW } = logoGeometry(svgSize);
@@ -212,13 +215,11 @@ export function BrandLogoStatic({
         </linearGradient>
 
         <filter id={mercuryFilterId} x="-80%" y="-80%" width="260%" height="260%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.055" numOctaves="2" seed={4} result="noise">
-            <animate attributeName="baseFrequency" values="0.048;0.085;0.048" dur="6.5s" repeatCount="indefinite" />
-          </feTurbulence>
+          <feTurbulence type="fractalNoise" baseFrequency="0.055" numOctaves="2" seed={4} result="noise" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="noise"
-            scale={svgSize * 0.054}
+            scale={svgSize * 0.054 * mSoft.ring}
             xChannelSelector="R"
             yChannelSelector="G"
           />
@@ -245,26 +246,22 @@ export function BrandLogoStatic({
         </radialGradient>
 
         <filter id={mercuryDotFilterId} x="-120%" y="-120%" width="340%" height="340%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.08" numOctaves="2" seed={17} result="dotNoise">
-            <animate attributeName="baseFrequency" values="0.055;0.12;0.055" dur="5.2s" repeatCount="indefinite" />
-          </feTurbulence>
+          <feTurbulence type="fractalNoise" baseFrequency="0.08" numOctaves="2" seed={17} result="dotNoise" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="dotNoise"
-            scale={Math.max(svgSize * 0.056, dotR * 2.2)}
+            scale={Math.max(svgSize * 0.056, dotR * 2.2) * mSoft.dot}
             xChannelSelector="R"
             yChannelSelector="G"
           />
         </filter>
 
         <filter id={mercuryUrchinFilterId} x="-160%" y="-160%" width="420%" height="420%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.11" numOctaves="2" seed={31} result="uchN">
-            <animate attributeName="baseFrequency" values="0.085;0.15;0.085" dur="4.5s" repeatCount="indefinite" />
-          </feTurbulence>
+          <feTurbulence type="fractalNoise" baseFrequency="0.11" numOctaves="2" seed={31} result="uchN" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="uchN"
-            scale={Math.min(Math.max(svgSize * 0.022, 0.55), svgSize * 0.045)}
+            scale={Math.min(Math.max(svgSize * 0.022, 0.55), svgSize * 0.045) * mSoft.urchin}
             xChannelSelector="R"
             yChannelSelector="G"
           />
@@ -307,7 +304,7 @@ export function BrandLogoStatic({
         <SeaUrchinOrbitMark
           spikeStroke={spikeStroke}
           svgSize={svgSize}
-          mercuryUrchinFilterId={mercuryUrchinFilterId}
+          filterId={mercuryUrchinFilterId}
         />
       </g>
     </svg>
@@ -324,6 +321,8 @@ export function BrandLogoAnimated({
   const palette = resolveLogoPalette(resolvedDark, tone);
   const spikeStroke =
     tone === "onBrand" ? SPIKE_DARK_BG : resolvedDark ? SPIKE_DARK_BG : SPIKE_LIGHT_BG;
+
+  const mSoft = !resolvedDark && tone === "default" ? { ring: 0.38, dot: 0.45, urchin: 0.55 } : { ring: 1, dot: 1, urchin: 1 };
 
   const svgSize = size;
   const { center, ringR, dotR, strokeW } = logoGeometry(svgSize);
@@ -356,7 +355,7 @@ export function BrandLogoAnimated({
         <path id={orbitPathId} d={orbitPathD} />
 
         <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor={palette.ring0}>
+          <stop offset="0%" stopColor={palette.animRing0Hi}>
             <animate
               attributeName="stop-color"
               values={`${palette.animRing0Hi};${palette.animRing0Lo};${palette.animRing0Hi}`}
@@ -364,7 +363,7 @@ export function BrandLogoAnimated({
               repeatCount="indefinite"
             />
           </stop>
-          <stop offset="100%" stopColor={palette.ring1}>
+          <stop offset="100%" stopColor={palette.animRing1Hi}>
             <animate
               attributeName="stop-color"
               values={`${palette.animRing1Hi};${palette.animRing1Lo};${palette.animRing1Hi}`}
@@ -375,19 +374,11 @@ export function BrandLogoAnimated({
         </linearGradient>
 
         <filter id={mercuryFilterId} x="-80%" y="-80%" width="260%" height="260%">
-          <feTurbulence
-            type="fractalNoise"
-            baseFrequency="0.055"
-            numOctaves="2"
-            seed={4}
-            result="noise"
-          >
-            <animate attributeName="baseFrequency" values="0.045;0.09;0.045" dur="4.8s" repeatCount="indefinite" />
-          </feTurbulence>
+          <feTurbulence type="fractalNoise" baseFrequency="0.055" numOctaves="2" seed={4} result="noise" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="noise"
-            scale={svgSize * 0.058}
+            scale={svgSize * 0.058 * mSoft.ring}
             xChannelSelector="R"
             yChannelSelector="G"
           />
@@ -414,26 +405,22 @@ export function BrandLogoAnimated({
         </radialGradient>
 
         <filter id={mercuryDotFilterId} x="-120%" y="-120%" width="340%" height="340%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.085" numOctaves="2" seed={23} result="dotNoise">
-            <animate attributeName="baseFrequency" values="0.05;0.14;0.05" dur="3.9s" repeatCount="indefinite" />
-          </feTurbulence>
+          <feTurbulence type="fractalNoise" baseFrequency="0.085" numOctaves="2" seed={23} result="dotNoise" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="dotNoise"
-            scale={Math.max(svgSize * 0.058, dotR * 2.35)}
+            scale={Math.max(svgSize * 0.058, dotR * 2.35) * mSoft.dot}
             xChannelSelector="R"
             yChannelSelector="G"
           />
         </filter>
 
         <filter id={mercuryUrchinFilterId} x="-160%" y="-160%" width="420%" height="420%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.11" numOctaves="2" seed={41} result="uchNa">
-            <animate attributeName="baseFrequency" values="0.088;0.155;0.088" dur="3.8s" repeatCount="indefinite" />
-          </feTurbulence>
+          <feTurbulence type="fractalNoise" baseFrequency="0.11" numOctaves="2" seed={41} result="uchNa" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="uchNa"
-            scale={Math.min(Math.max(svgSize * 0.022, 0.55), svgSize * 0.045)}
+            scale={Math.min(Math.max(svgSize * 0.022, 0.55), svgSize * 0.045) * mSoft.urchin}
             xChannelSelector="R"
             yChannelSelector="G"
           />
@@ -501,7 +488,7 @@ export function BrandLogoAnimated({
               <SeaUrchinOrbitMark
                 spikeStroke={spikeStroke}
                 svgSize={svgSize}
-                mercuryUrchinFilterId={mercuryUrchinFilterId}
+                filterId={mercuryUrchinFilterId}
               />
             </g>
           </g>

@@ -1,11 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { BrandLogoAnimated, BrandLogoStatic } from "@/components/BrandLogo";
 import {
   UniFloIconEdit,
-  UniFloIconPaperclip,
 } from "@/components/UniFloIcons";
-import { ChatWorkspaceLedgerMirror } from "@/components/ChatWorkspaceLedgerMirror";
+import {
+  ProtoIconArrowRight,
+  ProtoIconBell,
+  ProtoIconCalendar,
+  ProtoIconClock,
+  ProtoIconFocus,
+  ProtoIconInsights,
+  ProtoIconMemory,
+  ProtoIconPaperclip,
+  ProtoIconSearch,
+  ProtoIconSliders,
+  ProtoIconStar,
+  ProtoIconSun,
+} from "@/components/PrototypeIcons";
 import {
   cancelChatSession,
   chatCompletionNonStream,
@@ -45,16 +57,74 @@ import {
   type SpeechRecognitionEventLike,
 } from "@/lib/speechRecognition";
 
-const HERO_SLIDES = [
-  { key: "克制", headline: "一个入口，所有工作归轨",   subline: "文件、提问、文档——丢进来就归位，自动编排，一直在跑" },
-  { key: "温语", headline: "你只管丢进来，剩下的我来", subline: "上传文件、直接提问、或把文档拖进来——它们会自然就位，按同一套节奏持续流动" },
-  { key: "节律", headline: "入轨 · 编排 · 运转",       subline: "文件、提问、文档——进来就跑，不用你管" },
-  { key: "意象", headline: "你是核心，工作自然围绕",   subline: "文件和问题进入轨道后，由统一中枢承载流转——不散开，不碰撞" },
-  { key: "宣言", headline: "统一核心，持续流转",        subline: "把文件、问题或文档丢进来——它们会自动入轨，由统一运行时编排推进" },
+const DASHBOARD_PRIORITIES = [
+  { title: "确认 workspace-v3 视觉", time: "09:00" },
+  { title: "整理任务上下文", time: "11:30" },
+  { title: "验证对话入口", time: "14:00" },
 ] as const;
 
-const SLIDE_INTERVAL_MS = 7000;
-const SLIDE_FADE_MS = 300;
+const DASHBOARD_SCHEDULE = [
+  { title: "Team sync", time: "13:00 - 13:45" },
+  { title: "Client call", time: "15:30 - 16:15" },
+  { title: "Design review", time: "16:30 - 17:15" },
+] as const;
+
+const DASHBOARD_MEMORIES = [
+  { title: "项目脑暴", time: "Today 10:32" },
+  { title: "客户反馈笔记", time: "Today 11:15" },
+  { title: "设计灵感", time: "May 11, 11:08" },
+] as const;
+
+const DASHBOARD_TIMELINE = [
+  { time: "13:00", title: "Team sync" },
+  { time: "14:00", title: "Deep work block" },
+  { time: "15:30", title: "Client call" },
+  { time: "16:30", title: "Design review" },
+  { time: "17:30", title: "Wrap up" },
+] as const;
+
+/** Daily-rotating product taglines for the workspace hero (zh / en). */
+const HOME_THEME_TAGLINES = [
+  {
+    zh: "Agent 运行时在此落地：Skill、记忆与集成，各归其位。",
+    en: "Your agent runtime, grounded—skills, memory, and integrations in one place.",
+  },
+  {
+    zh: "一次编排，处处复用；把经验写成可执行的流。",
+    en: "Orchestrate once, reuse everywhere—turn craft into runnable flow.",
+  },
+  {
+    zh: "对话不是终点，可观测的流水线才是。",
+    en: "Chat is a start; observable pipelines are the point.",
+  },
+  {
+    zh: "把上下文交给 Workspace，把确定性交给运行时。",
+    en: "Give context to the workspace; give determinism to the runtime.",
+  },
+  {
+    zh: "开源、可扩展、贴近你已有的工具栈与习惯。",
+    en: "Open, extensible, and close to the tools you already use.",
+  },
+  {
+    zh: "从「试一下」到「跑在产线」，只差沉淀与绑定。",
+    en: "From “try it” to “runs in prod”—bind it, then ship it.",
+  },
+] as const;
+
+const HOME_THEME_EVENING_TAGLINES = [
+  {
+    zh: "今日若有留白，就把下一步写进明天第一站。",
+    en: "If today had slack, anchor tomorrow’s first move while it’s fresh.",
+  },
+  {
+    zh: "慢收束也是流动：整理清单，给流水线一个好收尾。",
+    en: "A gentle close is still flow—tidy the list, land the runs cleanly.",
+  },
+  {
+    zh: "回顾今天的会话，哪一条值得沉淀成 Skill？",
+    en: "Which conversation from today deserves to become a skill?",
+  },
+] as const;
 
 function ChatSessionTitleBanner({
   title,
@@ -223,9 +293,463 @@ function buildTitleTranscript(msgs: { role: "user" | "assistant"; content: strin
     .slice(0, 8000);
 }
 
-export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
+type UniFloIconComponent = (props: { className?: string }) => JSX.Element;
+
+const GlassCard = memo(function GlassCard({
+  className = "",
+  children,
+}: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      className={[
+        "rounded-[18px] border border-white/54 bg-white/28 shadow-[0_18px_48px_rgba(80,62,104,0.10),inset_0_1px_0_rgba(255,255,255,0.68)] backdrop-blur-2xl",
+        "dark:border-white/[0.08] dark:bg-[rgba(18,20,42,0.68)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.44),inset_0_1px_0_rgba(255,255,255,0.05)] dark:backdrop-blur-2xl",
+        className,
+      ].join(" ")}
+    >
+      {children}
+    </section>
+  );
+});
+
+const DashboardGlyph = memo(function DashboardGlyph({ Icon, tone = "blue" }: { Icon: UniFloIconComponent; tone?: "blue" | "amber" | "violet" }) {
+  const toneClass =
+    tone === "amber"
+      ? "bg-[#fff0d6]/58 shadow-[0_10px_24px_rgba(204,141,68,0.16)] dark:bg-[rgba(120,78,20,0.32)] dark:shadow-[0_10px_22px_rgba(180,120,30,0.22)]"
+      : tone === "violet"
+        ? "bg-[#eee5ff]/60 shadow-[0_10px_24px_rgba(112,79,178,0.16)] dark:bg-[rgba(88,52,172,0.36)] dark:shadow-[0_10px_22px_rgba(120,80,220,0.26)]"
+        : "bg-[#eef4ff]/62 shadow-[0_10px_24px_rgba(69,94,150,0.13)] dark:bg-[rgba(30,52,140,0.36)] dark:shadow-[0_10px_22px_rgba(60,90,200,0.22)]";
+  return (
+    <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] ${toneClass}`}>
+      <Icon className="h-7 w-7 dark:text-onDark" />
+    </span>
+  );
+});
+
+const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
+  model,
+  currentWorkspaceName,
+  onDraft,
+  onSendPrompt,
+  onBindTask,
+}: {
+  model: string | null;
+  currentWorkspaceName: string;
+  onDraft: (value: string) => void;
+  onSendPrompt: (value: string) => void;
+  onBindTask: () => void;
+}) {
+  const navItems = ["Home", "Flow", "Memories", "Insights"];
+  const workspaceLabel = currentWorkspaceName.trim() || "Workspace";
+
+  const now = new Date();
+  const hour = now.getHours();
+  const timeOfDay =
+    hour < 5 ? "夜深了" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : hour < 22 ? "晚上好" : "夜深了";
+  const timeOfDayEn =
+    hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : hour < 22 ? "Good evening" : "Good night";
+  const isEvening = hour >= 18 || hour < 5;
+  const daySeed = now.getMonth() * 31 + now.getDate();
+  const themeLines = isEvening ? HOME_THEME_EVENING_TAGLINES : HOME_THEME_TAGLINES;
+  const themePick = themeLines[daySeed % themeLines.length]!;
+  const timeSubtitle = themePick.zh;
+  const timeSubtitleEn = themePick.en;
+  const weatherLabel = isEvening ? (model ? "Winding down" : "Standby") : (model ? "Focused" : "Standby");
+  const weatherSub = isEvening ? "Evening mode" : (model ? "Energized" : "API pending");
+
+  return (
+    <div className="flex w-full flex-1 flex-col">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <button
+          type="button"
+          onClick={() => onDraft("搜索：")}
+          className="flex h-12 w-full max-w-[420px] items-center gap-3 rounded-[15px] border border-white/50 bg-white/22 px-4 text-left text-sm text-caption shadow-[inset_0_1px_0_rgba(255,255,255,0.58)] backdrop-blur-xl transition hover:bg-white/30 dark:border-white/10 dark:bg-white/[0.045] dark:text-onDark/80 dark:hover:bg-white/[0.07]"
+        >
+          <ProtoIconSearch className="h-5 w-5" />
+          <span className="flex-1">Search anything...</span>
+          <span className="text-xs text-charcoal/60 dark:text-onDark/68">⌘ K</span>
+        </button>
+
+        <nav className="flex items-center justify-center gap-8 text-[15px] font-medium text-charcoal/74 dark:text-onDark/72">
+          {navItems.map((item) => (
+            <span
+              key={item}
+              className={[
+                "relative pb-3",
+                item === "Home" ? "text-charcoal dark:text-onDark after:absolute after:bottom-0 after:left-0 after:h-[2px] after:w-full after:rounded-full after:bg-brand dark:after:bg-goldNight-bright" : "",
+              ].join(" ")}
+            >
+              {item}
+            </span>
+          ))}
+        </nav>
+
+        <div className="flex items-center justify-end gap-3 text-charcoal dark:text-onDark">
+          <button
+            type="button"
+            title="通知"
+            className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/24 transition hover:bg-white/34 dark:bg-white/[0.06] dark:hover:bg-white/[0.10]"
+          >
+            <ProtoIconBell className="h-5 w-5" />
+            <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-brand dark:bg-goldNight-bright" />
+          </button>
+          <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/50 bg-white/36 text-sm font-semibold text-[#20337f] shadow-[inset_0_1px_0_rgba(255,255,255,0.66)] dark:border-white/10 dark:bg-white/[0.08] dark:text-onDark">
+            M
+          </span>
+          <span className="text-sm font-semibold">Mira</span>
+        </div>
+      </header>
+
+      <div className="mt-9 grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <main className="min-w-0">
+          <GlassCard className="mb-6 flex items-center gap-4 p-4 sm:p-5">
+            <BrandLogoStatic size={52} className="h-[52px] w-[52px] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-lg font-semibold text-[#14134c] dark:text-onDark">UniFlo</p>
+              <p className="mt-0.5 text-sm leading-snug text-[#14134c]/65 dark:text-onDark/80">
+                Agent 运行时 · Skill、记忆与集成
+              </p>
+            </div>
+          </GlassCard>
+          <div className="max-w-[760px]">
+            <h1 className="font-serif text-[42px] font-semibold leading-[1.05] text-[#12124a] md:text-[52px] dark:text-onDark">
+              {timeOfDay}，Mira
+            </h1>
+            <p className="mt-3 text-[16px] leading-relaxed text-[#17184b]/82 dark:text-onDark/70">
+              {timeSubtitle}
+            </p>
+            <div className="mt-6 grid max-w-[560px] grid-cols-3 overflow-hidden rounded-[15px] border border-white/50 bg-white/26 shadow-[inset_0_1px_0_rgba(255,255,255,0.58)] backdrop-blur-xl dark:border-white/[0.08] dark:bg-[rgba(18,20,42,0.55)]">
+              {[
+                { label: "21°C", sub: "Clear", Icon: ProtoIconSun },
+                { label: new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }), sub: "Local time", Icon: ProtoIconClock },
+                { label: weatherLabel, sub: weatherSub, Icon: ProtoIconFocus },
+              ].map((item, index) => (
+                <div
+                  key={item.label}
+                  className={`flex items-center gap-3 px-4 py-4 ${index > 0 ? "border-l border-white/42 dark:border-white/[0.08]" : ""}`}
+                >
+                  <item.Icon className="h-7 w-7 dark:text-onDark/80" />
+                  <div>
+                    <p className="text-sm font-semibold text-[#14134c] dark:text-onDark">{item.label}</p>
+                    <p className="mt-0.5 text-xs text-[#14134c]/64 dark:text-onDark/76">{item.sub}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-5 grid gap-4 lg:grid-cols-3">
+            <GlassCard className="p-4 lg:col-span-1">
+              <div className="flex items-start gap-4">
+                <DashboardGlyph Icon={ProtoIconStar} tone="violet" />
+                <div>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
+                    {isEvening ? "今夜优先级" : "今日优先级"}
+                  </h2>
+                  <p className="mt-1 text-xs text-[#14134c]/60 dark:text-onDark/72">
+                    {isEvening ? "Focus on what matters now." : "Focus on what matters most."}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 divide-y divide-[#14134c]/10 dark:divide-white/[0.07]">
+                {DASHBOARD_PRIORITIES.map((item) => (
+                  <button
+                    key={item.title}
+                    type="button"
+                    onClick={() => onDraft(item.title)}
+                    className="flex w-full items-center gap-3 py-3 text-left text-sm text-[#14134c] dark:text-onDark"
+                  >
+                    <span className="h-4 w-4 shrink-0 rounded-full border-2 border-brand/60 dark:border-[rgba(130,100,255,0.55)]" />
+                    <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                    <span className="shrink-0 text-xs text-[#14134c]/55 dark:text-onDark/66">{item.time}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onDraft("新增优先级：")}
+                className="mt-3 flex items-center gap-1.5 text-sm font-medium text-brand dark:text-[rgba(150,128,255,0.88)]"
+              >
+                <span>+ Add a priority</span>
+              </button>
+            </GlassCard>
+
+            <GlassCard className="p-4 lg:col-span-1">
+              <div className="flex items-start gap-4">
+                <DashboardGlyph Icon={ProtoIconSun} tone="amber" />
+                <div>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
+                    {isEvening ? "晚间简报" : "午间简报"}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#14134c]/60 dark:text-onDark/72">
+                    {isEvening ? "A gentle look at your day." : "天气、事件和专注展望。"}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 grid grid-cols-2 gap-3">
+                <div className="rounded-[12px] border border-white/40 bg-white/18 p-3 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.04)]">
+                  <p className="text-xs text-[#14134c]/55 dark:text-onDark/68">已完成</p>
+                  <p className="mt-1 text-xl font-semibold text-[#14134c] dark:text-onDark">6 tasks</p>
+                  <p className="mt-0.5 text-[11px] text-[#14134c]/45 dark:text-onDark/62">Completed</p>
+                </div>
+                <div className="rounded-[12px] border border-white/40 bg-white/18 p-3 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.04)]">
+                  <p className="text-xs text-[#14134c]/55 dark:text-onDark/68">深度专注</p>
+                  <p className="mt-1 text-xl font-semibold text-[#14134c] dark:text-onDark">6h 45m</p>
+                  <p className="mt-0.5 text-[11px] text-[#14134c]/45 dark:text-onDark/62">Deep work</p>
+                </div>
+              </div>
+              <p className="mt-4 text-sm leading-relaxed text-[#14134c]/62 dark:text-onDark/72">
+                小步推进，保持流动。
+              </p>
+              <button
+                type="button"
+                onClick={() => onSendPrompt(isEvening ? "请生成今日晚间回顾简报。" : "请根据当前工作上下文生成一份午间简报。")}
+                className="mt-4 flex w-full items-center justify-between rounded-[12px] border border-white/40 bg-white/16 px-4 py-3 text-left text-sm text-[#14134c] transition hover:bg-white/24 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.04)] dark:text-onDark dark:hover:bg-[rgba(255,255,255,0.07)]"
+              >
+                <span>查看完整简报</span>
+                <ProtoIconArrowRight className="h-4 w-4" />
+              </button>
+            </GlassCard>
+
+            <GlassCard className="p-4 lg:col-span-1">
+              <div className="flex items-start gap-4">
+                <DashboardGlyph Icon={ProtoIconFocus} tone="violet" />
+                <div>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
+                    {isEvening ? "今夜专注" : "专注时间"}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#14134c]/60 dark:text-onDark/72">
+                    {isEvening ? "Set your intention for a restful night." : "Protect your focus, achieve more."}
+                  </p>
+                </div>
+              </div>
+              <p className="mt-6 text-[34px] font-semibold leading-none text-[#14134c] dark:text-onDark">30m</p>
+              <p className="mt-1 text-sm text-[#14134c]/55 dark:text-onDark/70">
+                {isEvening ? "Digital wind-down" : "Focus block remaining"}
+              </p>
+              <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-[#14134c]/10 dark:bg-white/[0.08]">
+                <div className="h-full w-[50%] rounded-full bg-gradient-to-r from-[#3728b8] to-[#9752d9] dark:from-[#5540d0] dark:to-[#b06cf5]" />
+              </div>
+              <p className="mt-2 text-xs text-[#14134c]/48 dark:text-onDark/64">15m remaining</p>
+              <button
+                type="button"
+                onClick={() => onSendPrompt(isEvening ? "帮我制定一个 30 分钟放松收尾计划。" : "帮我开启一个 25 分钟专注 session，并给出开始前的 3 个步骤。")}
+                className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-gradient-to-r from-[#1d2ca7] to-[#8d67d9] text-sm font-medium text-white shadow-[0_12px_26px_rgba(56,53,170,0.22)] transition hover:brightness-110 active:scale-[0.99] dark:from-[#4832c4] dark:to-[#9c52df] dark:shadow-[0_12px_26px_rgba(88,58,200,0.42)]"
+              >
+                <span className="h-0 w-0 border-y-[5px] border-l-[8px] border-y-transparent border-l-current" />
+                Start focus session
+              </button>
+            </GlassCard>
+
+            <GlassCard className="p-4">
+              <div className="flex items-start gap-4">
+                <DashboardGlyph Icon={ProtoIconCalendar} tone="blue" />
+                <div>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">日程 / 跟进</h2>
+                  <p className="mt-1 text-xs text-[#14134c]/60 dark:text-onDark/70">{isEvening ? "What's left for today." : "What is next on your plate."}</p>
+                </div>
+              </div>
+              <div className="mt-5 divide-y divide-[#14134c]/10 dark:divide-white/[0.07]">
+                {DASHBOARD_SCHEDULE.map((item) => (
+                  <div key={item.title} className="flex items-center gap-3 py-3 text-sm">
+                    <ProtoIconCalendar className="h-3.5 w-3.5 shrink-0 text-[#14134c]/34 dark:text-onDark/78" />
+                    <span className="min-w-0 flex-1 truncate text-[#14134c] dark:text-onDark">{item.title}</span>
+                    <span className="shrink-0 text-xs text-[#14134c]/52 dark:text-onDark/64">{item.time}</span>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onSendPrompt("请整理今天剩余的日程和跟进事项。")}
+                className="mt-4 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
+              >
+                <span>View full schedule</span>
+                <ProtoIconArrowRight className="h-4 w-4" />
+              </button>
+            </GlassCard>
+
+            <GlassCard className="p-4">
+              <div className="flex items-start gap-4">
+                <DashboardGlyph Icon={ProtoIconInsights} tone="blue" />
+                <div>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">每日回顾</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#14134c]/60 dark:text-onDark/70">
+                    {isEvening ? "See how your day unfolded." : "See how yesterday unfolded."}
+                  </p>
+                </div>
+              </div>
+              <dl className="mt-5 divide-y divide-[#14134c]/10 text-sm dark:divide-white/[0.07]">
+                {[
+                  { label: "Completed", value: "6 tasks", vc: "dark:text-[rgba(80,210,150,0.82)]" },
+                  { label: "Focus time", value: "6h 45m", vc: "dark:text-onDark/76" },
+                  { label: "Top win", value: "Design system update", vc: "dark:text-[rgba(252,192,60,0.82)]" },
+                ].map(({ label, value, vc }) => (
+                  <div key={label} className="flex items-center justify-between gap-3 py-3 text-[#14134c] dark:text-onDark">
+                    <dt>{label}</dt>
+                    <dd className={`text-right text-xs text-[#14134c]/65 ${vc}`}>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <button
+                type="button"
+                onClick={() => onSendPrompt("请生成今日完整回顾报告。")}
+                className="mt-4 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
+              >
+                <span>View full recap</span>
+                <ProtoIconArrowRight className="h-4 w-4" />
+              </button>
+            </GlassCard>
+
+            <GlassCard className="p-4">
+              <div className="flex items-start gap-4">
+                <DashboardGlyph Icon={ProtoIconMemory} tone="amber" />
+                <div>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">最近记忆</h2>
+                  <p className="mt-1 text-xs text-[#14134c]/60 dark:text-onDark/70">Your captured moments.</p>
+                </div>
+              </div>
+              <div className="mt-5 space-y-2">
+                {DASHBOARD_MEMORIES.map((item, index) => (
+                  <button
+                    key={item.title}
+                    type="button"
+                    onClick={() => onDraft(`回顾记忆：${item.title}`)}
+                    className="flex w-full items-center gap-3 rounded-[11px] px-1 py-1.5 text-left transition hover:bg-[#14134c]/[0.04] dark:hover:bg-white/[0.04]"
+                  >
+                    <span
+                      className={[
+                        "h-10 w-10 shrink-0 rounded-[10px]",
+                        index === 0 ? "bg-gradient-to-br from-[#7090c8] to-[#d49068]" : "",
+                        index === 1 ? "bg-gradient-to-br from-[#c07868] to-[#7080c8]" : "",
+                        index === 2 ? "bg-gradient-to-br from-[#6898c0] to-[#c09868]" : "",
+                      ].join(" ")}
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium text-[#14134c] dark:text-onDark">{item.title}</span>
+                      <span className="block text-xs text-[#14134c]/50 dark:text-onDark/64">{item.time}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onSendPrompt("请展示所有最近记忆。")}
+                className="mt-4 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
+              >
+                <span>View all memories</span>
+                <ProtoIconArrowRight className="h-4 w-4" />
+              </button>
+            </GlassCard>
+          </div>
+
+          <GlassCard className="mt-4 flex items-center justify-between gap-4 px-5 py-4 text-sm text-[#14134c]/82 dark:text-onDark/66">
+            <div className="flex items-center gap-3">
+              <span className="text-3xl leading-none text-brand/70 dark:text-goldNight-bright/70">“</span>
+              <span>小步推进，也是在保持流动。</span>
+            </div>
+            <div className="hidden items-center gap-2 md:flex">
+              <span>{workspaceLabel}</span>
+              <ProtoIconSliders className="h-6 w-6" />
+            </div>
+          </GlassCard>
+        </main>
+
+        <aside className="grid gap-4 xl:block xl:space-y-4">
+          {/* Hero greeting card with aurora glow */}
+          <GlassCard className="relative min-h-[200px] overflow-hidden p-7">
+            <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[18px]">
+              <div className="absolute -bottom-8 -right-8 h-48 w-48 rounded-full bg-[radial-gradient(circle,rgba(80,105,210,0.34),transparent_66%)] blur-2xl dark:bg-[radial-gradient(circle,rgba(106,52,220,0.52),transparent_66%)]" />
+              <div className="absolute bottom-2 right-10 h-32 w-52 rounded-full bg-[radial-gradient(circle,rgba(195,115,148,0.22),transparent_66%)] blur-2xl dark:bg-[radial-gradient(circle,rgba(210,65,115,0.36),transparent_66%)]" />
+            </div>
+            <div className="relative">
+              <h2 className="font-serif text-2xl font-semibold leading-tight text-[#14134c] dark:text-onDark">
+                {timeOfDayEn}, Mira
+              </h2>
+              <p className="mt-4 max-w-[200px] text-sm leading-relaxed text-[#14134c]/64 dark:text-onDark/78">
+                {timeSubtitleEn}
+              </p>
+            </div>
+          </GlassCard>
+
+          {/* Quick actions */}
+          <GlassCard className="p-5">
+            <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">快捷操作</h2>
+            <div className="mt-4 overflow-hidden rounded-[14px] border border-white/40 bg-white/14 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.03)]">
+              {[
+                ["记录一个想法", "帮我记录一个想法："],
+                ["添加任务", "帮我添加一个任务："],
+                ["写入记忆", "请把这件事整理成一条可复用记忆："],
+                ["绑定任务", ""],
+              ].map(([label, prompt], index) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => (label === "绑定任务" ? onBindTask() : onDraft(prompt))}
+                  className={[
+                    "flex w-full items-center justify-between px-4 py-3 text-left text-sm text-[#14134c] transition hover:bg-white/20 dark:text-onDark dark:hover:bg-white/[0.05]",
+                    index > 0 ? "border-t border-[#14134c]/[0.07] dark:border-white/[0.07]" : "",
+                  ].join(" ")}
+                >
+                  <span>{label}</span>
+                  <span className="text-lg leading-none text-brand dark:text-[rgba(140,118,255,0.85)]">+</span>
+                </button>
+              ))}
+            </div>
+          </GlassCard>
+
+          {/* Tomorrow preview / afternoon timeline */}
+          <GlassCard className="p-5">
+            <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
+              {isEvening ? "明日预览" : "下午计划"}
+            </h2>
+            <div className="mt-5 space-y-0">
+              {DASHBOARD_TIMELINE.map((item, index) => (
+                <div key={`${item.time}-${item.title}`} className="grid grid-cols-[20px_68px_minmax(0,1fr)] text-sm">
+                  <div className="relative flex justify-center">
+                    <span
+                      className={[
+                        "relative z-10 mt-1.5 h-2.5 w-2.5 rounded-full border",
+                        index === 0
+                          ? "border-brand bg-brand dark:border-[rgba(128,100,255,0.9)] dark:bg-[rgba(128,100,255,0.9)]"
+                          : "border-brand/55 bg-transparent dark:border-[rgba(128,100,255,0.38)]",
+                      ].join(" ")}
+                    />
+                    {index < DASHBOARD_TIMELINE.length - 1 ? (
+                      <span className="absolute top-4 h-full w-px bg-brand/22 dark:bg-[rgba(128,100,255,0.17)]" />
+                    ) : null}
+                  </div>
+                  <span className="pb-5 text-xs text-[#14134c]/58 dark:text-onDark/64">{item.time}</span>
+                  <span className="min-w-0 truncate pb-5 text-xs text-[#14134c] dark:text-onDark/74">{item.title}</span>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => onSendPrompt(isEvening ? "请把明日计划整理成可执行时间线。" : "请把下午计划整理成可执行时间线。")}
+              className="mt-1 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
+            >
+              <span>View full timeline</span>
+              <ProtoIconArrowRight className="h-5 w-5" />
+            </button>
+          </GlassCard>
+        </aside>
+      </div>
+    </div>
+  );
+});
+
+export function AIHome({
+  toast,
+  forceConversation = false,
+}: {
+  toast: (m: string, t?: "ok" | "err" | "info") => void;
+  forceConversation?: boolean;
+}) {
   const { pathname } = useLocation();
-  const { sessionId, sessions, touchSession, renameSession, applyAutoGeneratedTitle } = useChatSession();
+  const { sessionId, sessions, newConversation, touchSession, renameSession, applyAutoGeneratedTitle } = useChatSession();
   const sessionTitle = useMemo(
     () => sessions.find((s) => s.id === sessionId)?.title ?? "新对话",
     [sessions, sessionId],
@@ -295,7 +819,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
     titleHint?: string;
   } | null>(null);
   /** 每轮对话结束后递增，驱动「与工作台一致」卡片重新拉 ledger */
-  const [workspaceMirrorNonce, setWorkspaceMirrorNonce] = useState(0);
+  const [, setWorkspaceMirrorNonce] = useState(0);
   const bumpWorkspaceMirror = useCallback(() => setWorkspaceMirrorNonce((n) => n + 1), []);
   const [busy, setBusy] = useState(false);
   /** 正在跑流式的会话（可与当前列表选中项一致；用于占位符与光标，不因切换历史误判） */
@@ -324,11 +848,9 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
   const titleGenBusyRef = useRef(false);
   /** 中止当前轮对话请求（流式 / multipart / 非流式回退） */
   const sendAbortRef = useRef<AbortController | null>(null);
-  const [slideIndex, setSlideIndex] = useState(0);
-  const [slideVisible, setSlideVisible] = useState(true);
   /** 仅占位/光标：仅在「本条会话正在流式输出且当前选中该会话」时显示 */
   const streamUiHere = busy && streamOwnerScopeId !== null && streamOwnerScopeId === historyScope;
-  const showHero = !messages.some((m) => m.role === "user");
+  const showHero = !forceConversation && !messages.some((m) => m.role === "user");
 
   useEffect(() => {
     fetchModelId()
@@ -339,20 +861,6 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
   useEffect(() => {
     void ensureVoiceCorrectionsLoaded();
   }, []);
-
-  useEffect(() => {
-    if (!showHero) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (input.trim()) return;
-    const timer = setInterval(() => {
-      setSlideVisible(false);
-      setTimeout(() => {
-        setSlideIndex((i) => (i + 1) % HERO_SLIDES.length);
-        setSlideVisible(true);
-      }, SLIDE_FADE_MS);
-    }, SLIDE_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [showHero, input]);
 
   useEffect(() => {
     setCurrentWorkspaceId(getTaskWorkspaceBinding(sessionId));
@@ -1008,12 +1516,13 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
     }
   };
 
-  const panelShell =
-    "relative flex min-h-[min(72vh,calc(100vh-9rem))] min-w-0 flex-1 flex-col overflow-visible rounded-panel border border-warmBorder bg-[rgba(250,249,245,0.75)] backdrop-blur-md dark:border-night-border dark:bg-[rgba(30,28,26,0.60)] dark:backdrop-blur-md";
+  const panelShell = showHero
+    ? "relative flex min-h-[calc(100dvh-2rem)] min-w-0 flex-1 flex-col overflow-visible rounded-[24px] border border-white/36 bg-white/[0.12] p-4 shadow-[0_28px_90px_rgba(72,58,104,0.12),inset_0_1px_0_rgba(255,255,255,0.46)] backdrop-blur-xl md:p-7 dark:border-white/10 dark:bg-white/[0.035] dark:shadow-[0_28px_90px_rgba(0,0,0,0.30),inset_0_1px_0_rgba(255,255,255,0.06)]"
+    : "relative flex min-h-[min(72vh,calc(100vh-9rem))] min-w-0 flex-1 flex-col overflow-visible rounded-panel border border-white/44 bg-[rgba(250,249,245,0.72)] p-4 shadow-[0_18px_56px_rgba(80,62,104,0.10),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-xl md:p-6 dark:border-white/10 dark:bg-white/[0.055] dark:shadow-[0_18px_56px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.06)]";
   return (
-    <div ref={rootRef} className="mx-auto flex w-full max-w-[1400px] flex-col">
+    <div ref={rootRef} className={showHero ? "mx-auto flex w-full max-w-[1560px] flex-col" : "mx-auto flex w-full max-w-[1400px] flex-col"}>
       <div
-        className={`relative flex min-h-[min(72vh,calc(100vh-9rem))] min-w-0 flex-1 flex-col overflow-visible ${panelShell} p-4 md:p-6`}
+        className={panelShell}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
@@ -1030,22 +1539,15 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           </div>
         )}
 
-        <div className="relative z-10 mx-auto flex w-full max-w-2xl flex-1 flex-col md:max-w-[44rem]">
+        <div className={showHero ? "relative z-10 flex w-full flex-1 flex-col" : "relative z-10 mx-auto flex w-full max-w-2xl flex-1 flex-col md:max-w-[44rem]"}>
         {showHero ? (
-          <div className="mb-8 flex flex-col items-center px-2 pt-2 text-center">
-            <div className="mx-auto flex h-44 w-44 items-center justify-center md:h-52 md:w-52">
-              <BrandLogoAnimated size={208} className="h-full w-full motion-reduce:hidden [&_svg]:block" />
-              <BrandLogoStatic size={208} className="hidden h-full w-full motion-reduce:block [&_svg]:block" />
-            </div>
-            <div style={{ opacity: slideVisible ? 1 : 0, transition: `opacity ${SLIDE_FADE_MS}ms ease` }}>
-              <h1 className="font-display mt-8 text-balance text-4xl font-normal tracking-display text-charcoal dark:text-onDark md:text-6xl md:tracking-hero">
-                {HERO_SLIDES[slideIndex].headline}
-              </h1>
-              <p className="mx-auto mt-4 max-w-lg text-center text-pretty text-lg font-normal leading-relaxed text-caption dark:text-onDark/75">
-                {HERO_SLIDES[slideIndex].subline}
-              </p>
-            </div>
-          </div>
+          <WorkspaceV3Dashboard
+            model={model}
+            currentWorkspaceName={currentWorkspaceName}
+            onDraft={(value) => setInput(value)}
+            onSendPrompt={(value) => void sendText(value)}
+            onBindTask={() => openBindTaskModal(false)}
+          />
         ) : (
           <div className="mb-6 flex min-w-0 items-center gap-3 rounded-card border border-warmBorder bg-cream px-4 py-3 dark:border-night-border dark:bg-night">
             <BrandLogoStatic size={48} className="h-12 w-12 shrink-0" />
@@ -1060,11 +1562,22 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                   disabled={titleGenBusy || !messages.some((m) => m.role === "user")}
                   onClick={() => void runAutoTitle()}
                 >
-                  {titleGenBusy ? "…" : "✨"}
+                  {titleGenBusy ? "…" : "AI"}
+                </button>
+                <button
+                  type="button"
+                  className="shrink-0 rounded-lg border border-warmBorder bg-surfaceSoft px-3 py-2 text-xs font-medium text-caption transition hover:border-brand/40 hover:bg-surfaceCard hover:text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 dark:border-night-border dark:bg-night-soft dark:text-onDark/70 dark:hover:bg-night-highlight dark:hover:text-onDark"
+                  title="开启一条新对话"
+                  onClick={() => {
+                    newConversation();
+                    setInput("");
+                  }}
+                >
+                  新对话
                 </button>
               </div>
-              <p className="text-[11px] font-normal leading-snug text-caption dark:text-onDark/55">
-                模型可用时，每轮助手回复后会自动概括标题；也可点 ✨ 立即总结。若手动改过标题，点 ✨ 将覆盖并恢复随后自动更新。
+              <p className="text-[11px] font-normal leading-snug text-caption dark:text-onDark/78">
+                模型可用时，每轮助手回复后会自动概括标题；也可点 AI 立即总结。若手动改过标题，点 AI 将覆盖并恢复随后自动更新。
               </p>
             </div>
           </div>
@@ -1105,6 +1618,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           </div>
         ) : null}
 
+      {!showHero ? (
       <div className="flex min-h-0 flex-1 flex-col gap-4 pb-2">
         <div className="flex flex-col gap-3">
           {messages.map((msg, i) => (
@@ -1188,7 +1702,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                         <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-normal text-caption hover:text-charcoal dark:text-onDark/65 dark:hover:text-onDark">
                           调用记录（SSE <code className="text-[10px]">data:</code> 帧）
                         </summary>
-                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/55">
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/78">
                           {msg.streamRawText}
                         </pre>
                       </details>
@@ -1231,10 +1745,6 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           <div ref={bottomRef} />
         </div>
 
-        {currentWorkspaceId.trim().length > 0 ? (
-          <ChatWorkspaceLedgerMirror workspaceId={currentWorkspaceId} refreshKey={workspaceMirrorNonce} />
-        ) : null}
-
         {proactiveSuggestions && (
           <div className="flex flex-wrap gap-2">
             <span className="w-full text-xs font-normal text-caption dark:text-onDark/65">试试这些</span>
@@ -1251,6 +1761,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           </div>
         )}
       </div>
+      ) : null}
 
       <input
         ref={fileInputRef}
@@ -1261,7 +1772,13 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
         aria-hidden
       />
 
-      <div className="relative sticky bottom-0 z-20 mt-2 border-t border-warmBorder/70 bg-[rgba(250,249,245,0.82)] pb-2 pt-4 backdrop-blur-md dark:border-night-border dark:bg-[rgba(26,24,22,0.75)] dark:backdrop-blur-md">
+      <div
+        className={
+          showHero
+            ? "relative z-20 mt-5 rounded-[18px] border border-white/46 bg-white/24 p-3 shadow-[0_18px_48px_rgba(80,62,104,0.11),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.05] dark:shadow-[0_18px_48px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.06)]"
+            : "relative sticky bottom-0 z-20 mt-2 border-t border-warmBorder/70 bg-[rgba(250,249,245,0.82)] pb-2 pt-4 backdrop-blur-md dark:border-night-border dark:bg-[rgba(26,24,22,0.75)] dark:backdrop-blur-md"
+        }
+      >
         <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
           <span className="text-xs font-normal text-caption dark:text-onDark/65">本对话</span>
           <button
@@ -1326,7 +1843,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
           ) : null}
           {currentWorkspaceId ? (
             <>
-              <span className="mx-1 hidden text-caption sm:inline dark:text-onDark/45">|</span>
+              <span className="mx-1 hidden text-caption sm:inline dark:text-onDark/70">|</span>
               <span className="text-[11px] font-normal text-caption dark:text-onDark/65">
                 本对话引用
                 <span className="mx-1 max-w-[160px] truncate align-middle font-medium text-charcoal dark:text-onDark" title={currentWorkspaceId}>
@@ -1360,7 +1877,9 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
         </div>
         <div
           className={[
-            "flex items-end gap-1 rounded-btn border border-warmBorder bg-[rgba(250,249,245,0.90)] px-2 py-2 transition dark:border-night-border dark:bg-[rgba(46,44,40,0.90)]",
+            showHero
+              ? "flex items-end gap-1 rounded-[14px] border border-white/42 bg-white/28 px-2 py-2 transition dark:border-white/10 dark:bg-white/[0.045]"
+              : "flex items-end gap-1 rounded-btn border border-warmBorder bg-[rgba(250,249,245,0.90)] px-2 py-2 transition dark:border-night-border dark:bg-[rgba(46,44,40,0.90)]",
             dragOver ? "border-brand/40 ring-2 ring-brand/20 dark:border-brand/35 dark:ring-brand/25" : "",
           ].join(" ")}
         >
@@ -1372,7 +1891,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
             title="上传文件"
             aria-label="上传文件"
           >
-            <UniFloIconPaperclip className="h-5 w-5" />
+            <ProtoIconPaperclip className="h-5 w-5" />
           </button>
           <input
             type="text"
@@ -1498,7 +2017,7 @@ export function AIHome({ toast }: { toast: (m: string, t?: "ok" | "err" | "info"
                   })}
               </select>
               {workspacePickerList.length === 0 ? (
-                <p className="text-xs text-caption dark:text-onDark/55">
+                <p className="text-xs text-caption dark:text-onDark/78">
                   尚未拉取到任务列表，请确认已运行 uniflo serve；或先到工作台创建任务后再试。
                 </p>
               ) : null}

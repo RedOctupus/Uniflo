@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ChatSessionProvider, useChatSession } from "@/context/ChatSessionContext";
 import { ChatStreamProvider } from "@/context/ChatStreamContext";
 import { AppStateProvider, useAppState } from "@/context/AppState";
@@ -42,6 +42,13 @@ import { CustomCursor } from "@/components/CustomCursor";
 /** Index route：`AIHome` 由 `Layout` 常驻挂载；此处仅占位以使 `<Outlet />` 合法。 */
 function ChatOutletAnchor() {
   return null;
+}
+
+/** 旧版 `/library/*` 入口重定向到设置内的资料库子路由。 */
+function LegacyLibraryRedirect() {
+  const { pathname, search, hash } = useLocation();
+  const tail = pathname === "/library" ? "" : pathname.slice("/library".length);
+  return <Navigate to={`/settings/library${tail}${search}${hash}`} replace />;
 }
 
 function Shell() {
@@ -114,7 +121,8 @@ function Shell() {
           <Route path="/register" element={<Register />} />
           <Route element={layoutEl}>
             <Route index element={<ChatOutletAnchor />} />
-            <Route path="/library/*" element={libraryEl} />
+            <Route path="/chat" element={<ChatOutletAnchor />} />
+            <Route path="/library/*" element={<LegacyLibraryRedirect />} />
             <Route path="/workspace" element={<Workspace toast={push} />} />
             <Route path="/storage" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
@@ -140,6 +148,7 @@ function Shell() {
               <Route path="organize" element={organizeEl} />
               <Route path="memory" element={<Memory />} />
               <Route path="integrations" element={<Integrations />} />
+              <Route path="library/*" element={libraryEl} />
               <Route
                 path="devices"
                 element={

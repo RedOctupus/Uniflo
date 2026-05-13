@@ -8,19 +8,264 @@ body,
   height: 100%;
 }
 
+body {
+  background: #f8eee7;
+}
+
+html.dark body {
+  background:
+    radial-gradient(ellipse 80% 50% at 15% 0%, rgba(48, 28, 110, 0.45), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 88% 8%, rgba(90, 24, 80, 0.28), transparent 58%),
+    linear-gradient(165deg, #070b1e 0%, #060818 35%, #05070f 100%);
+  background-attachment: fixed;
+}
+
+@layer components {
+  .typeless-page {
+    width: 100%;
+    max-width: 72rem;
+    margin-left: auto;
+    margin-right: auto;
+    color: #14134c;
+  }
+
+  .typeless-page-wide {
+    width: 100%;
+    max-width: 80rem;
+    margin-left: auto;
+    margin-right: auto;
+    color: #14134c;
+  }
+
+  .typeless-shell {
+    position: relative;
+    overflow: hidden;
+    color: #14134c;
+    border: 1px solid rgba(217, 222, 232, 0.88);
+    border-radius: 22px;
+    background:
+      radial-gradient(ellipse 76% 56% at 0% 0%, rgba(255, 243, 226, 0.68), transparent 58%),
+      radial-gradient(ellipse 62% 50% at 92% 10%, rgba(246, 219, 217, 0.58), transparent 62%),
+      linear-gradient(135deg, rgba(255, 250, 246, 0.54), rgba(247, 232, 225, 0.42));
+    box-shadow: 0 18px 48px rgba(80, 62, 104, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.68);
+    backdrop-filter: blur(24px);
+    will-change: transform;
+    contain: layout style paint;
+  }
+
+  .typeless-panel {
+    color: #14134c;
+    border: 1px solid rgba(217, 222, 232, 0.92);
+    border-radius: 22px;
+    background: rgba(255, 250, 246, 0.34);
+    box-shadow: 0 18px 48px rgba(80, 62, 104, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.62);
+    backdrop-filter: blur(22px);
+    will-change: transform;
+    contain: layout style paint;
+  }
+
+  .typeless-panel-soft {
+    color: #14134c;
+    border: 1px solid rgba(217, 222, 232, 0.82);
+    border-radius: 16px;
+    background: rgba(255, 250, 246, 0.22);
+  }
+
+  .typeless-kicker {
+    color: #8a6f66;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .typeless-heading {
+    font-family: "Cormorant Garamond", "Times New Roman", ui-serif, Georgia, serif;
+    color: #14134c;
+    font-weight: 500;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  .typeless-muted {
+    color: rgba(20, 19, 76, 0.66);
+  }
+
+  .typeless-row {
+    border: 1px solid rgba(217, 222, 232, 0.86);
+    border-radius: 16px;
+    background: rgba(255, 250, 246, 0.26);
+    transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+  }
+
+  .typeless-row:hover {
+    border-color: rgba(173, 180, 203, 0.92);
+    background: rgba(255, 250, 246, 0.42);
+    transform: translateY(-1px);
+  }
+
+  .typeless-tab {
+    position: relative;
+    border: 1px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: #14134c;
+    transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
+  }
+
+  .typeless-tab:hover {
+    color: #14134c;
+  }
+
+  .typeless-tab-active {
+    position: relative;
+    border-color: transparent;
+    background: transparent;
+    color: #14134c;
+    box-shadow: none;
+  }
+
+  .typeless-tab-active::after {
+    position: absolute;
+    right: 0;
+    bottom: -0.12rem;
+    left: 0;
+    height: 3px;
+    border-radius: 9999px;
+    background: #8a6f66;
+    content: "";
+  }
+
+  .typeless-input {
+    border: 1px solid rgba(217, 222, 232, 0.92);
+    background: rgba(255, 250, 246, 0.36);
+  }
+
+  .typeless-input:focus {
+    border-color: rgba(120, 107, 62, 0.62);
+    box-shadow: 0 0 0 3px rgba(120, 107, 62, 0.14);
+  }
+
+  .typeless-danger {
+    border: 1px solid rgba(198, 69, 69, 0.34);
+    background: rgba(198, 69, 69, 0.06);
+  }
+
+  .typeless-primary {
+    border-radius: 14px;
+    background-image: linear-gradient(90deg, #2833bf 0%, #8d67d9 100%);
+    color: #fff;
+    box-shadow: 0 14px 30px rgba(56, 53, 170, 0.22);
+  }
+
+  html.dark .typeless-page,
+  html.dark .typeless-page-wide,
+  html.dark .typeless-heading {
+    color: #faf9f5;
+  }
+
+  html.dark .typeless-shell {
+    color: #faf9f5;
+    border-color: rgba(228, 221, 214, 0.16);
+    background:
+      radial-gradient(ellipse 70% 52% at 12% 0%, rgba(120, 91, 63, 0.25), transparent 58%),
+      radial-gradient(ellipse 58% 48% at 92% 8%, rgba(163, 100, 91, 0.18), transparent 62%),
+      linear-gradient(135deg, rgba(35, 31, 27, 0.86), rgba(22, 20, 18, 0.82));
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  html.dark .typeless-panel {
+    color: #faf9f5;
+    border-color: rgba(228, 221, 214, 0.18);
+    background: rgba(32, 29, 26, 0.74);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  html.dark .typeless-panel-soft,
+  html.dark .typeless-row {
+    color: #faf9f5;
+    border-color: rgba(228, 221, 214, 0.14);
+    background: rgba(43, 39, 35, 0.58);
+  }
+
+  html.dark .typeless-muted {
+    color: rgba(250, 249, 245, 0.64);
+  }
+
+  html.dark .typeless-tab {
+    border-color: rgba(228, 221, 214, 0.16);
+    background: rgba(250, 249, 245, 0.04);
+    color: rgba(250, 249, 245, 0.66);
+  }
+
+  html.dark .typeless-tab:hover,
+  html.dark .typeless-tab-active {
+    border-color: rgba(196, 168, 92, 0.34);
+    background: rgba(250, 249, 245, 0.1);
+    color: #faf9f5;
+  }
+
+  html.dark .typeless-input {
+    border-color: rgba(228, 221, 214, 0.16);
+    background: rgba(24, 22, 20, 0.72);
+  }
+}
+
+/* GPU 层提升：让 backdrop-blur 元素在独立合成层中渲染，避免主线程重绘 */
+@layer base {
+  [class*="backdrop-blur"] {
+    will-change: transform;
+    contain: layout style paint;
+  }
+}
+
 /* 手册：按钮 hover 轻微上移 + 阴影 */
 @layer utilities {
   .btn-brand {
-    @apply rounded-xl bg-brand px-5 py-2.5 font-semibold text-white shadow-md transition-all duration-200;
+    @apply rounded-xl px-5 py-2.5 font-semibold text-white shadow-md transition-all duration-200;
+    background-image: linear-gradient(90deg, #2833bf 0%, #8d67d9 100%);
+    box-shadow: 0 14px 30px rgba(56, 53, 170, 0.22);
   }
   .btn-brand:hover:not(:disabled) {
-    @apply -translate-y-0.5 shadow-lift bg-brand-hover;
+    @apply -translate-y-0.5 shadow-lift;
+    filter: brightness(1.04);
   }
   .btn-brand:active:not(:disabled) {
     @apply translate-y-0 shadow-md;
   }
   .btn-brand:disabled {
-    @apply cursor-not-allowed bg-surface-border text-ink-muted;
+    @apply cursor-not-allowed text-ink-muted;
+    background-image: none;
+    background-color: #d9dee8;
+  }
+  .font-display {
+    font-family: "Cormorant Garamond", "Times New Roman", ui-serif, Georgia, serif;
+  }
+  .tracking-display {
+    letter-spacing: -0.018em;
+  }
+  .tracking-hero {
+    letter-spacing: -0.035em;
+  }
+  .text-uniflo-metal {
+    background:
+      linear-gradient(180deg, rgba(255, 252, 250, 0.92), rgba(255, 255, 255, 0) 36%),
+      linear-gradient(135deg, #e8d2c8 0%, #9a7f72 36%, #5a4e42 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 6px 12px rgba(107, 88, 78, 0.2));
+  }
+  html.dark .text-uniflo-metal {
+    background:
+      linear-gradient(180deg, rgba(255, 250, 246, 0.88), rgba(255, 255, 255, 0) 40%),
+      linear-gradient(135deg, #f0e0d4 0%, #c9a882 44%, #7d6a52 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
   }
   .particle-readable-surface {
     @apply bg-cream shadow-sm dark:bg-night;

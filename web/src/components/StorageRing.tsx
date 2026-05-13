@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Link } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 
-/** 侧边栏底部存储示意，点击跳转磁盘健康页 — 进度弧为主题橙 + 水银流动质感 */
+/** 侧边栏底部存储示意，点击跳转磁盘健康页 — 进度弧为深靛紫 + 香槟粉水银流动质感 */
 export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boolean }) {
   const { resolvedDark } = useAppState();
   const uid = useId().replace(/:/g, "");
@@ -20,11 +20,9 @@ export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boole
   const cy = collapsed ? 18 : 44;
   const sw = collapsed ? 3 : 8;
 
-  /** 位移强度：随控件尺度缩放 */
   const mercScale = collapsed ? 2.6 : 6.2;
 
-  /** 轨道：橙色半透明，深浅主题略有区分（不用灰/白描边） */
-  const trackStroke = resolvedDark ? "rgba(212,200,166,0.18)" : "rgba(120,107,62,0.22)";
+  const trackStroke = resolvedDark ? "rgba(234,215,173,0.18)" : "rgba(36,54,143,0.16)";
 
   const drift = c * 0.035;
   const animDash = `${offset};${offset - drift};${offset + drift * 0.6};${offset}`;
@@ -43,17 +41,15 @@ export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boole
         <svg viewBox={viewBox} className="h-full w-full -rotate-90">
           <defs>
             <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#c9ae58">
-                <animate attributeName="stop-color" values="#efe8cf;#786b3e;#c9ae58" dur="5s" repeatCount="indefinite" />
+              <stop offset="0%" stopColor="#ead7ad">
+                <animate attributeName="stop-color" values="#fff8f3;#8d67d9;#ead7ad" dur="5s" repeatCount="indefinite" />
               </stop>
-              <stop offset="100%" stopColor="#5e522f">
-                <animate attributeName="stop-color" values="#786b3e;#5e522f;#786b3e" dur="5s" repeatCount="indefinite" />
+              <stop offset="100%" stopColor="#24368f">
+                <animate attributeName="stop-color" values="#24368f;#14134c;#8d67d9" dur="5s" repeatCount="indefinite" />
               </stop>
             </linearGradient>
             <filter id={filtId} x="-65%" y="-65%" width="230%" height="230%">
-              <feTurbulence type="fractalNoise" baseFrequency="0.088" numOctaves="2" seed={7} result="n">
-                <animate attributeName="baseFrequency" values="0.065;0.13;0.065" dur="4s" repeatCount="indefinite" />
-              </feTurbulence>
+              <feTurbulence type="fractalNoise" baseFrequency="0.088" numOctaves="2" seed={7} result="n" />
               <feDisplacementMap in="SourceGraphic" in2="n" scale={mercScale} xChannelSelector="R" yChannelSelector="G" />
             </filter>
           </defs>

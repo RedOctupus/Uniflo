@@ -41,6 +41,11 @@ export default defineConfig(({ mode }) => {
                 res.setHeader("Cache-Control", "no-cache, no-transform");
               }
             });
+            proxy.on("error", (err, _req, res) => {
+              if ((err as NodeJS.ErrnoException).code === "ECONNREFUSED") return;
+              if ("writeHead" in res) (res as import("http").ServerResponse).writeHead(502);
+              res.end();
+            });
           },
         },
         "/api": {
@@ -57,9 +62,26 @@ export default defineConfig(({ mode }) => {
                 res.setHeader("Cache-Control", "no-cache, no-transform");
               }
             });
+            // Backend may not be ready yet when Vite starts; suppress noisy
+            // ECONNREFUSED logs during the brief startup window.
+            proxy.on("error", (err, _req, res) => {
+              if ((err as NodeJS.ErrnoException).code === "ECONNREFUSED") return;
+              if ("writeHead" in res) (res as import("http").ServerResponse).writeHead(502);
+              res.end();
+            });
           },
         },
-        "/health": { target, changeOrigin: true, timeout: 30_000, proxyTimeout: 30_000 },
+        "/health": {
+          target,
+          changeOrigin: true,
+          timeout: 30_000,
+          proxyTimeout: 30_000,
+          configure: (proxy) => {
+            proxy.on("error", (err) => {
+              if ((err as NodeJS.ErrnoException).code === "ECONNREFUSED") return;
+            });
+          },
+        },
       },
     },
   };

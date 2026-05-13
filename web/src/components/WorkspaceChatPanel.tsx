@@ -55,8 +55,8 @@ const MD_STYLES = `
 .ws-md code {
   font-family: ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
   font-size: 0.8em;
-  background: rgba(120,107,62,0.08);
-  color: #5e522f;
+  background: rgba(36,54,143,0.08);
+  color: #24368f;
   padding: 0.15em 0.35em;
   border-radius: 4px;
 }
@@ -79,8 +79,8 @@ const MD_STYLES = `
 .ws-md blockquote {
   margin: 0.5em 0;
   padding: 0.4em 0.9em;
-  border-left: 3px solid #786b3e;
-  background: rgba(120,107,62,0.04);
+  border-left: 3px solid #24368f;
+  background: rgba(36,54,143,0.04);
   border-radius: 0 6px 6px 0;
   color: #555;
 }
@@ -89,11 +89,11 @@ const MD_STYLES = `
 .ws-md th,.ws-md td { border:1px solid rgba(0,0,0,0.09); padding:4px 8px; text-align:left; }
 .ws-md th { background:rgba(0,0,0,0.03); font-weight:600; }
 .ws-md hr { border:none; border-top:1px solid rgba(0,0,0,0.08); margin:0.7em 0; }
-.ws-md a { color:#786b3e; text-decoration:none; }
+.ws-md a { color:#24368f; text-decoration:none; }
 .ws-md a:hover { text-decoration:underline; }
-.dark .ws-md code { background:rgba(120,107,62,0.14); color:#d8ca98; }
+.dark .ws-md code { background:rgba(141,103,217,0.14); color:#ead7ad; }
 .dark .ws-md pre { background:#1a1918; }
-.dark .ws-md blockquote { background:rgba(120,107,62,0.06); color:#bbb; border-left-color:#786b3e; }
+.dark .ws-md blockquote { background:rgba(141,103,217,0.08); color:#bbb; border-left-color:#8d67d9; }
 .dark .ws-md th,.dark .ws-md td { border-color:rgba(255,255,255,0.08); }
 .dark .ws-md th { background:rgba(255,255,255,0.04); }
 .dark .ws-md h2 { border-bottom-color:rgba(255,255,255,0.1); }
@@ -499,7 +499,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               placeholder={busy ? "处理中…" : listening ? "正在聆听…" : "输入指令…"}
               disabled={busy} rows={1}
               className="min-h-[34px] max-h-20 min-w-0 flex-1 resize-none bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted/60 dark:text-onDark dark:placeholder:text-onDark/35"
-              style={{ caretColor: "#786b3e" }}
+              style={{ caretColor: "#24368f" }}
             />
             <button type="button"
               className={`shrink-0 rounded-xl p-1.5 transition ${

@@ -32,6 +32,9 @@ type CollectionGroup = { dayKey: string; label: string; items: LibraryRecord[] }
 const SOURCE_ROOT_KEY = "uniflo.librarySourceRootId";
 const SOURCE_SEARCH_ROOT_KEY = "uniflo.librarySourceSearchRootId";
 
+/** 资料库挂在「设置」布局下，与侧栏设置页签同一套导航。 */
+const LIBRARY_BASE = "/settings/library";
+
 function formatBytes(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return "-";
   if (n < 1024) return `${n} B`;
@@ -62,8 +65,8 @@ function collectionDayLabel(dayKey: string): string {
 }
 
 function pathToView(pathname: string): LibraryView {
-  if (pathname.startsWith("/library/source-search")) return "source-search";
-  if (pathname.startsWith("/library/sources")) return "sources";
+  if (pathname.startsWith(`${LIBRARY_BASE}/source-search`)) return "source-search";
+  if (pathname.startsWith(`${LIBRARY_BASE}/sources`)) return "sources";
   return "collection";
 }
 
@@ -285,9 +288,9 @@ export function Library({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   }, [loadSourceList, view]);
 
   const openView = (next: LibraryView) => {
-    if (next === "collection") navigate("/library");
-    if (next === "sources") navigate("/library/sources");
-    if (next === "source-search") navigate("/library/source-search");
+    if (next === "collection") navigate(LIBRARY_BASE);
+    if (next === "sources") navigate(`${LIBRARY_BASE}/sources`);
+    if (next === "source-search") navigate(`${LIBRARY_BASE}/source-search`);
   };
 
   const uploadSelectedFiles = async (files: File[]) => {

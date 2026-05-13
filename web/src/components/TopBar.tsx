@@ -1,8 +1,7 @@
-import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { useAppState } from "@/context/AppState";
-import { fetchHealth } from "@/lib/api";
+import { BrandMark } from "@/components/BrandMark";
 
 export function TopBar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "err" | "info") => void }) {
   const navigate = useNavigate();
@@ -14,23 +13,16 @@ export function TopBar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
     setSidebarCollapsed,
     rightSidebarCollapsed,
     setRightSidebarCollapsed,
-    setApiConnected,
   } = useAppState();
 
-  useEffect(() => {
-    let alive = true;
-    const ping = async () => {
-      const h = await fetchHealth();
-      if (!alive) return;
-      setApiConnected(h?.status === "ok" ? true : false);
-    };
-    void ping();
-    const id = window.setInterval(() => void ping(), 30_000);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [setApiConnected]);
+  // Health polling is handled by Sidebar — no duplicate interval here.
+
+  const accountInitial = (() => {
+    const name = user?.username?.trim();
+    if (!name) return null;
+    const ch = name.charAt(0);
+    return ch ? ch.toUpperCase() : null;
+  })();
 
   const cycleTheme = () => {
     const order: Array<"system" | "light" | "dark"> = ["system", "light", "dark"];
@@ -102,12 +94,16 @@ export function TopBar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
         ) : null}
         <button
           type="button"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent bg-brand/15 text-sm font-semibold text-brand transition hover:border-brand/40 hover:bg-brand/25"
+          className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-transparent bg-brand/15 text-sm font-semibold text-brand transition hover:border-brand/40 hover:bg-brand/25"
           title={isAuthenticated ? `账号（${user?.username ?? ""}）` : "登录、注册与账号安全"}
           aria-label={isAuthenticated ? "打开账号与安全" : "打开登录与账号安全"}
           onClick={() => navigate("/settings/account")}
         >
-          {(user?.username?.trim().charAt(0) || "U").toUpperCase()}
+          {accountInitial ? (
+            accountInitial
+          ) : (
+            <BrandMark className="h-6 w-6 shrink-0" />
+          )}
         </button>
       </div>
     </header>
