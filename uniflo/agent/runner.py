@@ -982,6 +982,13 @@ class AgentRunner:
         if tool is not None and tool_call.name == "file_manage" and getattr(spec, "session_key", None):
             params = dict(params)
             params["_runtime_session_key"] = spec.session_key
+        if tool is not None and getattr(spec, "session_key", None) and tool_call.name in (
+            "write_file",
+            "edit_file",
+            "workflow",
+        ):
+            params = dict(params)
+            params["_runtime_session_key"] = spec.session_key
         try:
             if tool is not None:
                 result = await tool.execute(**params)

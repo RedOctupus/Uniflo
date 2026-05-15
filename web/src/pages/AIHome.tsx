@@ -1358,6 +1358,7 @@ export function AIHome({
 
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     dragDepthRef.current = 0;
     setDragOver(false);
     const files = [...e.dataTransfer.files];
@@ -1391,6 +1392,7 @@ export function AIHome({
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     e.dataTransfer.dropEffect = "copy";
   };
 

@@ -48,6 +48,23 @@ async def login_handler(request: web.Request) -> web.Response:
     ip = client_ip(request)
     ua = request.headers.get("User-Agent")
 
+    limiter = request.app.get("dbms_login_limiter")
+    if limiter is not None and cfg.login_rate_limit_per_minute > 0:
+        lim_key = f"{ip or 'unknown'}|{username.lower()}"
+        if not limiter.allow(lim_key):
+            try:
+                await write_login_log(
+                    pl,
+                    username=username,
+                    login_status="failed",
+                    ip=ip,
+                    fail_reason="rate_limited",
+                    user_agent=ua,
+                )
+            except Exception:
+                pass
+            return json_error("RATE_LIMITED", "Too many login attempts, try again later.", status=429)
+
     async with pl.acquire() as conn:
         row = await fetch_user_for_login(conn, username)
         if not row:

@@ -31,7 +31,7 @@ from uniflo.library.service import LibraryService
 from uniflo.agent.tools.filesystem import ListDirTool, ReadFileTool
 from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.agent.tools.search import GlobTool, GrepTool
-from uniflo.runs.second_level_skills import SecondLevelSkillService
+from uniflo.runs.second_level_skills import SecondLevelSkillService, _MISSING
 from uniflo.runs.service import RunService, RunStore
 from uniflo.trace.store import TraceStore
 from uniflo.utils.helpers import safe_filename
@@ -1089,6 +1089,16 @@ async def handle_render_markdown(request: web.Request) -> web.Response:
         text = body.get("text", "")
     if not isinstance(text, str):
         return _error_json(400, "markdown must be a string")
+    rt = request.app.get("runtime_config")
+    max_chars = 500_000
+    if rt is not None and getattr(rt, "api", None) is not None:
+        max_chars = int(rt.api.markdown_render_max_chars)
+    if len(text) > max_chars:
+        return _error_json(
+            413,
+            f"markdown exceeds maximum length ({max_chars} characters)",
+            err_type="payload_too_large",
+        )
     try:
         from uniflo.utils.fancy_markdown import markdown_to_fancy_html
 
@@ -1445,6 +1455,42 @@ def _chat_tools_for_workspace_root(
     return tools, root
 
 
+def _runtime_transcription_flags(rt: Config | None) -> dict[str, Any]:
+    """Non-secret booleans for Web UI (e.g. 提炼页) — aligns with AgentLoop._transcribe_av_media_for_prompt."""
+    env_override = (os.environ.get("UNIFLO_TRANSCRIPTION_PROVIDER") or "").strip().lower()
+    cfg_provider = "openai"
+    if rt is not None:
+        ch = getattr(rt, "channels", None)
+        if ch is not None:
+            raw = getattr(ch, "transcription_provider", None)
+            if isinstance(raw, str) and raw.strip():
+                cfg_provider = raw.strip().lower()
+    effective = env_override or cfg_provider
+    openai = bool((os.environ.get("OPENAI_API_KEY") or "").strip())
+    groq = bool((os.environ.get("GROQ_API_KEY") or "").strip())
+    legacy_volc = (
+        effective.startswith("volcengine")
+        or effective
+        in frozenset({"byte", "bytedance", "volcengine-flash", "volcengine_auc", "volcengine", "volcengine_standard"})
+    )
+    if legacy_volc:
+        any_backend = openai or groq
+    elif effective == "groq":
+        any_backend = groq
+    elif effective == "openai":
+        any_backend = openai
+    else:
+        any_backend = openai or groq
+    return {
+        "env_override": env_override or None,
+        "config_provider": cfg_provider,
+        "effective_provider": effective,
+        "openai_api_key_set": openai,
+        "groq_api_key_set": groq,
+        "any_backend_configured": any_backend,
+    }
+
+
 async def handle_runtime_status(request: web.Request) -> web.Response:
     """GET /api/runtime/status — MCP and config facts for the Web UI (no secrets)."""
     loop = request.app["agent_loop"]
@@ -1465,6 +1511,7 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
         "allow_public_registration": False,
         "chat_run_store": "json",
         "workspace_write_requires_admin": False,
+        "login_rate_limit_per_minute": 0,
     }
     rt = request.app.get("runtime_config")
     if rt is not None and getattr(rt, "dbms", None) is not None:
@@ -1476,7 +1523,14 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
             "allow_public_registration": bool(getattr(d, "allow_public_registration", False)),
             "chat_run_store": str(getattr(d, "chat_run_store", "json")),
             "workspace_write_requires_admin": bool(getattr(d, "workspace_write_requires_admin", False)),
+            "login_rate_limit_per_minute": int(getattr(d, "login_rate_limit_per_minute", 0)),
         }
+    cors_mode = "wildcard"
+    if rt is not None and getattr(rt, "api", None) is not None:
+        o = list(getattr(rt.api, "cors_allow_origins", []) or [])
+        if o and o != ["*"]:
+            cors_mode = "allowlist"
+    guard_sl = bool(getattr(getattr(loop, "_tools_config", None), "guard_second_level_writes", False))
     return web.json_response(
         {
             "model": request.app.get("model_name"),
@@ -1488,6 +1542,9 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
             "extra_storage_roots_configured": len(_parse_uniflo_web_extra_roots()),
             "extra_storage_roots_active": len(_get_extra_roots_resolved()),
             "dbms": dbms_payload,
+            "cors_mode": cors_mode,
+            "guard_second_level_writes": guard_sl,
+            "transcription": _runtime_transcription_flags(rt),
         }
     )
 
@@ -2443,6 +2500,83 @@ async def handle_get_second_level_skill(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+async def handle_create_second_level_skill(request: web.Request) -> web.Response:
+    """POST /api/second-level-skills — 手动新建二级技能（不依赖 Run）。"""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return _error_json(400, "Field 'name' must be a non-empty string")
+    description = body.get("description")
+    content = body.get("content")
+    if description is not None and not isinstance(description, str):
+        return _error_json(400, "Field 'description' must be a string when provided")
+    if content is not None and not isinstance(content, str):
+        return _error_json(400, "Field 'content' must be a string when provided")
+    try:
+        metadata = _second_level_service(request).create_manual(
+            name=name.strip(),
+            description=description.strip() if isinstance(description, str) else None,
+            content=content if isinstance(content, str) else None,
+        )
+    except OSError as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(metadata, status=201)
+
+
+async def handle_patch_second_level_skill(request: web.Request) -> web.Response:
+    """PATCH /api/second-level-skills/{skill_id} — 更新名称、描述或整份 SKILL.md。"""
+    skill_id = request.match_info["skill_id"]
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    kw: dict[str, Any] = {"name": _MISSING, "description": _MISSING, "content": _MISSING}
+    if "name" in body:
+        v = body.get("name")
+        if not isinstance(v, str):
+            return _error_json(400, "Field 'name' must be a string when provided")
+        kw["name"] = v
+    if "description" in body:
+        v = body.get("description")
+        if v is not None and not isinstance(v, str):
+            return _error_json(400, "Field 'description' must be a string or null when provided")
+        kw["description"] = v
+    if "content" in body:
+        v = body.get("content")
+        if not isinstance(v, str):
+            return _error_json(400, "Field 'content' must be a string when provided")
+        kw["content"] = v
+    if kw["name"] is _MISSING and kw["description"] is _MISSING and kw["content"] is _MISSING:
+        return _error_json(400, "Provide at least one of: name, description, content")
+    try:
+        meta = _second_level_service(request).update(
+            skill_id,
+            name=kw["name"],
+            description=kw["description"],
+            content=kw["content"],
+        )
+    except TypeError as exc:
+        return _error_json(400, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except KeyError:
+        return _error_json(404, f"Second-level Skill not found: {skill_id}")
+    return web.json_response(meta)
+
+
+async def handle_delete_second_level_skill(request: web.Request) -> web.Response:
+    """DELETE /api/second-level-skills/{skill_id}."""
+    skill_id = request.match_info["skill_id"]
+    try:
+        _second_level_service(request).delete(skill_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except KeyError:
+        return _error_json(404, f"Second-level Skill not found: {skill_id}")
+    return web.json_response({"ok": True})
+
+
 async def handle_list_assets(request: web.Request) -> web.Response:
     """GET /api/assets."""
     return web.json_response(
@@ -2457,6 +2591,381 @@ async def handle_get_asset(request: web.Request) -> web.Response:
     if record is None:
         return _error_json(404, f"Asset not found: {asset_id}")
     return web.json_response(record.to_dict())
+
+
+_ALLOWED_CATALOG_KINDS = frozenset(
+    {
+        "asset_application",
+        "asset_file",
+        "skill",
+        "workflow_app",
+        "second_level_run_skill",
+        "mcp_server",
+    }
+)
+
+
+async def handle_catalog_schema(_request: web.Request) -> web.Response:
+    """GET /api/catalog/schema — static AppItem field contract (no secrets)."""
+    from uniflo.catalog.builder import catalog_schema
+
+    return web.json_response({"ok": True, "data": catalog_schema()})
+
+
+async def handle_catalog_items(request: web.Request) -> web.Response:
+    """GET /api/catalog/items — unified AppItem list for management / store UIs.
+
+    Query:
+        kinds — comma-separated subset of AppItem.kind (optional)
+        limit — max rows (default 500, cap 2000)
+    """
+    from uniflo.catalog.builder import build_catalog
+
+    q = request.rel_url.query
+    kinds_param = (q.get("kinds") or "").strip()
+    kinds_filter: set[str] | None = None
+    if kinds_param:
+        kinds_filter = {x.strip() for x in kinds_param.split(",") if x.strip()}
+        kinds_filter = {k for k in kinds_filter if k in _ALLOWED_CATALOG_KINDS}
+        if not kinds_filter:
+            kinds_filter = None
+    try:
+        limit = int(q.get("limit", "500"))
+    except ValueError:
+        limit = 500
+    limit = max(1, min(limit, 2000))
+    workspace = Path(request.app["workspace_root"])
+    asset_store: AssetStore = request.app["asset_store"]
+    rt = request.app.get("runtime_config")
+    rows = build_catalog(
+        workspace=workspace,
+        asset_store=asset_store,
+        runtime_config=rt,
+        kinds=kinds_filter,
+        limit=limit,
+    )
+    return web.json_response({"ok": True, "data": rows, "count": len(rows)})
+
+
+async def handle_market_meta(_request: web.Request) -> web.Response:
+    """GET /api/market/meta — 各来源 data_mode（live / mock）与持久化边界说明。"""
+    from uniflo.market.service import get_market_meta
+
+    return web.json_response({"ok": True, "data": get_market_meta()})
+
+
+async def handle_market_items(request: web.Request) -> web.Response:
+    """GET /api/market/items — 聚合市场行；q 搜索；source=uniflo|clawhub|skillmp 筛选。"""
+    from uniflo.config.env_bootstrap import load_uniflo_dotenv
+    from uniflo.market.clawhub_client import clawhub_live_enabled, fetch_clawhub_market_rows
+    from uniflo.market.installed_store import InstalledStore
+    from uniflo.market.service import list_market_items
+    from uniflo.market.skillmp_client import (
+        _skillmp_meta_from_payload,
+        fetch_skillmp_market_rows,
+        resolve_skillmp_api_key,
+    )
+
+    load_uniflo_dotenv()
+    q = request.rel_url.query.get("q")
+    source = request.rel_url.query.get("source")
+    skillmp_search = (request.rel_url.query.get("skillmp_search") or "keyword").strip().lower()
+    if skillmp_search not in ("keyword", "ai"):
+        skillmp_search = "keyword"
+    skillmp_sort = (request.rel_url.query.get("skillmp_sort") or request.rel_url.query.get("sort") or "").strip()
+    skillmp_append_only = (request.rel_url.query.get("skillmp_append_only") or "").strip() == "1"
+    raw_page = request.rel_url.query.get("skillmp_page") or "1"
+    try:
+        skillmp_page = max(1, min(int(str(raw_page).strip()), 100_000))
+    except ValueError:
+        skillmp_page = 1
+    clawhub_cursor_raw = request.rel_url.query.get("clawhub_cursor")
+    clawhub_cursor = (clawhub_cursor_raw or "").strip() or None
+    clawhub_search = (request.rel_url.query.get("clawhub_search") or "keyword").strip().lower()
+    if clawhub_search not in ("keyword", "ai"):
+        clawhub_search = "keyword"
+    clawhub_sort = (request.rel_url.query.get("clawhub_sort") or "stars").strip()
+    workspace = Path(request.app["workspace_root"])
+    asset_store: AssetStore = request.app["asset_store"]
+    rt = request.app.get("runtime_config")
+    store = InstalledStore(workspace / "market" / "installed.json")
+
+    src_l = (source or "").strip().lower()
+    skill_key = resolve_skillmp_api_key()
+    skillmp_live: list[dict] | None = None
+    skillmp_use_live = False
+    skillmp_meta_out: dict[str, Any] = {}
+    clawhub_live: list[dict] | None = None
+    clawhub_use_live = False
+    clawhub_meta_out: dict[str, Any] = {}
+    warnings: list[str] = []
+
+    if skillmp_append_only:
+        if src_l != "skillmp":
+            return _error_json(400, "skillmp_append_only 仅可与 source=skillmp 连用")
+        if not skill_key:
+            return _error_json(400, "需要 UNIFLO_SKILLMP_API_KEY 才能加载更多 SkillsMP 结果")
+        rows_live, err, skillmp_notes, skillmp_meta_out = await fetch_skillmp_market_rows(
+            skill_key,
+            q if isinstance(q, str) else None,
+            mode=skillmp_search,
+            installed=store,
+            limit=40,
+            keyword_sort_by=skillmp_sort if skillmp_search == "keyword" else None,
+            page=skillmp_page,
+        )
+        if err:
+            warnings.append(err)
+        for note in skillmp_notes:
+            if note:
+                warnings.append(note)
+        payload: dict[str, Any] = {
+            "ok": True,
+            "data": rows_live or [],
+            "count": len(rows_live or []),
+            "skillmp_meta": skillmp_meta_out,
+            "append_only": True,
+        }
+        if warnings:
+            payload["warnings"] = warnings
+        return web.json_response(payload)
+
+    want_clawhub = clawhub_live_enabled() and (not src_l or src_l == "clawhub" or src_l == "")
+    want_skillmp = skill_key and (not src_l or src_l == "skillmp" or src_l == "")
+
+    if want_clawhub and want_skillmp:
+        ch_coro = fetch_clawhub_market_rows(
+            q if isinstance(q, str) else None,
+            store,
+            limit=48,
+            cursor=clawhub_cursor,
+            browse_sort=clawhub_sort,
+            search_mode=clawhub_search,
+        )
+        sm_coro = fetch_skillmp_market_rows(
+            skill_key,
+            q if isinstance(q, str) else None,
+            mode=skillmp_search,
+            installed=store,
+            limit=40,
+            keyword_sort_by=skillmp_sort if skillmp_search == "keyword" else None,
+            page=skillmp_page,
+        )
+        ch_out, sm_out = await asyncio.gather(ch_coro, sm_coro)
+        ch_rows, ch_err, ch_warn, ch_meta = ch_out
+        clawhub_meta_out = ch_meta
+        if ch_err:
+            warnings.append(ch_err)
+        else:
+            clawhub_live = ch_rows
+            clawhub_use_live = True
+            for w in ch_warn:
+                if w:
+                    warnings.append(w)
+        rows_live, err, skillmp_notes, skillmp_meta_out = sm_out
+        if err:
+            warnings.append(err)
+        else:
+            skillmp_live = rows_live
+            skillmp_use_live = True
+            for note in skillmp_notes:
+                if note:
+                    warnings.append(note)
+    elif want_clawhub:
+        ch_rows, ch_err, ch_warn, ch_meta = await fetch_clawhub_market_rows(
+            q if isinstance(q, str) else None,
+            store,
+            limit=48,
+            cursor=clawhub_cursor,
+            browse_sort=clawhub_sort,
+            search_mode=clawhub_search,
+        )
+        clawhub_meta_out = ch_meta
+        if ch_err:
+            warnings.append(ch_err)
+        else:
+            clawhub_live = ch_rows
+            clawhub_use_live = True
+            for w in ch_warn:
+                if w:
+                    warnings.append(w)
+    elif want_skillmp:
+        rows_live, err, skillmp_notes, skillmp_meta_out = await fetch_skillmp_market_rows(
+            skill_key,
+            q if isinstance(q, str) else None,
+            mode=skillmp_search,
+            installed=store,
+            limit=40,
+            keyword_sort_by=skillmp_sort if skillmp_search == "keyword" else None,
+            page=skillmp_page,
+        )
+        if err:
+            warnings.append(err)
+        else:
+            skillmp_live = rows_live
+            skillmp_use_live = True
+            for note in skillmp_notes:
+                if note:
+                    warnings.append(note)
+
+    rows = list_market_items(
+        workspace,
+        asset_store,
+        rt,
+        q=q if isinstance(q, str) else None,
+        source=source,
+        skillmp_live_rows=skillmp_live,
+        skillmp_use_live=skillmp_use_live,
+        clawhub_live_rows=clawhub_live,
+        clawhub_use_live=clawhub_use_live,
+    )
+    payload = {"ok": True, "data": rows, "count": len(rows)}
+    if want_skillmp and skillmp_search == "keyword" and not skillmp_meta_out:
+        skillmp_meta_out = _skillmp_meta_from_payload(
+            None,
+            mode_eff="keyword",
+            page_n=skillmp_page,
+            lim=40,
+            skills_count=0,
+        )
+    if skillmp_meta_out:
+        payload["skillmp_meta"] = skillmp_meta_out
+    if want_clawhub and clawhub_meta_out:
+        payload["clawhub_meta"] = clawhub_meta_out
+    if warnings:
+        payload["warnings"] = warnings
+    return web.json_response(payload)
+
+
+async def handle_market_install(request: web.Request) -> web.Response:
+    """POST /api/market/install — clawhub 支持 mock / 自定义 / 实时 slug；skillmp 规则见代码。"""
+    from uniflo.market.service import market_install
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    item_id = body.get("item_id")
+    if not isinstance(source, str) or not isinstance(item_id, str):
+        return _error_json(400, "Fields 'source' and 'item_id' must be strings")
+    workspace = Path(request.app["workspace_root"])
+    ok, err = market_install(workspace, source, item_id)
+    if not ok:
+        return _error_json(400, err or "install failed")
+    return web.json_response({"ok": True})
+
+
+async def handle_market_uninstall(request: web.Request) -> web.Response:
+    """POST /api/market/uninstall — 移除 mock 安装记录。"""
+    from uniflo.market.service import market_uninstall
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    item_id = body.get("item_id")
+    if not isinstance(source, str) or not isinstance(item_id, str):
+        return _error_json(400, "Fields 'source' and 'item_id' must be strings")
+    workspace = Path(request.app["workspace_root"])
+    ok, err = market_uninstall(workspace, source, item_id)
+    if not ok:
+        return _error_json(400, err or "uninstall failed")
+    return web.json_response({"ok": True})
+
+
+async def handle_market_user_items_create(request: web.Request) -> web.Response:
+    """POST /api/market/user-items — Clawhub / SkillMp 自定义条目（写入 market/user_market_items.json）。"""
+    from uniflo.market.user_items import create_user_item
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    if source not in ("clawhub", "skillmp"):
+        return _error_json(400, "Field 'source' must be 'clawhub' or 'skillmp'")
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return _error_json(400, "Field 'name' must be a non-empty string")
+    description = body.get("description")
+    if description is not None and not isinstance(description, str):
+        return _error_json(400, "Field 'description' must be a string when provided")
+    item_id = body.get("item_id")
+    if item_id is not None and not isinstance(item_id, str):
+        return _error_json(400, "Field 'item_id' must be a string when provided")
+    workspace = Path(request.app["workspace_root"])
+    entry, err = create_user_item(
+        workspace,
+        source,
+        name=name,
+        description=description if isinstance(description, str) else "",
+        item_id=item_id if isinstance(item_id, str) else None,
+    )
+    if entry is None:
+        return _error_json(400, err or "create failed")
+    return web.json_response({"ok": True, "data": entry}, status=201)
+
+
+async def handle_market_user_items_patch(request: web.Request) -> web.Response:
+    """PATCH /api/market/user-items — 更新自定义条目的名称或描述。"""
+    from uniflo.market.user_items import update_user_item
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    if source not in ("clawhub", "skillmp"):
+        return _error_json(400, "Field 'source' must be 'clawhub' or 'skillmp'")
+    item_id = body.get("item_id")
+    if not isinstance(item_id, str) or not item_id.strip():
+        return _error_json(400, "Field 'item_id' must be a non-empty string")
+    if "name" not in body and "description" not in body:
+        return _error_json(400, "Provide at least one of: name, description")
+    name: str | None = None
+    description: str | None = None
+    if "name" in body:
+        v = body.get("name")
+        if not isinstance(v, str):
+            return _error_json(400, "Field 'name' must be a string when provided")
+        name = v
+    if "description" in body:
+        v = body.get("description")
+        if v is not None and not isinstance(v, str):
+            return _error_json(400, "Field 'description' must be a string or null when provided")
+        description = v if isinstance(v, str) else ""
+    workspace = Path(request.app["workspace_root"])
+    entry, err = update_user_item(
+        workspace,
+        source,
+        item_id.strip(),
+        name=name,
+        description=description,
+    )
+    if entry is None:
+        return _error_json(400, err or "update failed")
+    return web.json_response({"ok": True, "data": entry})
+
+
+async def handle_market_user_items_delete(request: web.Request) -> web.Response:
+    """DELETE /api/market/user-items — 删除自定义条目并移除安装记录（若有）。"""
+    from uniflo.market.installed_store import InstalledStore
+    from uniflo.market.user_items import delete_user_item
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    if source not in ("clawhub", "skillmp"):
+        return _error_json(400, "Field 'source' must be 'clawhub' or 'skillmp'")
+    item_id = body.get("item_id")
+    if not isinstance(item_id, str) or not item_id.strip():
+        return _error_json(400, "Field 'item_id' must be a non-empty string")
+    workspace = Path(request.app["workspace_root"])
+    iid = item_id.strip()
+    ok_del, err = delete_user_item(workspace, source, iid)
+    if not ok_del:
+        return _error_json(400, err or "delete failed")
+    InstalledStore(workspace / "market" / "installed.json").remove(source, iid)
+    return web.json_response({"ok": True})
 
 
 async def handle_create_workspace(request: web.Request) -> web.Response:
@@ -3042,21 +3551,39 @@ async def handle_run_second_level_skill(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 
 
+def _cors_allow_origin_for_request(request: web.Request) -> str | None:
+    """Return ``Access-Control-Allow-Origin`` value, or None to omit (strict allowlist)."""
+    rt = request.app.get("runtime_config")
+    origins: list[str] = []
+    if rt is not None and getattr(rt, "api", None) is not None:
+        raw = getattr(rt.api, "cors_allow_origins", None) or []
+        if isinstance(raw, (list, tuple)):
+            origins = [str(x).strip() for x in raw if str(x).strip()]
+    if not origins or origins == ["*"]:
+        return "*"
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and origin in origins:
+        return origin
+    return None
+
+
 @web.middleware
 async def _cors_allow_browser_middleware(request: web.Request, handler):
-    """Allow SPA / static frontends to call this API cross-origin."""
+    """Allow SPA / static frontends to call this API cross-origin (configurable)."""
+    acao = _cors_allow_origin_for_request(request)
+    base_headers = {
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept",
+        "Access-Control-Max-Age": "86400",
+    }
     if request.method == "OPTIONS":
-        return web.Response(
-            status=204,
-            headers={
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept",
-                "Access-Control-Max-Age": "86400",
-            },
-        )
+        h = dict(base_headers)
+        if acao is not None:
+            h["Access-Control-Allow-Origin"] = acao
+        return web.Response(status=204, headers=h)
     resp = await handler(request)
-    resp.headers.setdefault("Access-Control-Allow-Origin", "*")
+    if acao is not None:
+        resp.headers.setdefault("Access-Control-Allow-Origin", acao)
     return resp
 
 
@@ -3124,6 +3651,22 @@ def _mount_web_ui(app: web.Application, root: Path) -> None:
     app.router.add_get("/", _web_index)
 
     async def _web_spa(request: web.Request) -> web.StreamResponse:
+        """非 API 路径回退到 ``index.html``。
+
+        若某条 ``/api/*`` 未注册（例如旧进程未含市场路由），不得返回 HTML，否则前端会误判为「非 JSON」。
+        """
+        path = request.path or ""
+        if path.startswith("/api/") or path.startswith("/v1/"):
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": {
+                        "code": "NOT_FOUND",
+                        "message": f"No handler for {request.method} {path}. Restart uniflo serve after upgrade.",
+                    },
+                },
+                status=404,
+            )
         raw = request.match_info.get("tail", "") or ""
         if ".." in raw or raw.startswith("/"):
             raise web.HTTPNotFound()
@@ -3160,9 +3703,13 @@ def create_app(
         model_name: Model name reported in responses.
         request_timeout: Non-stream and base cap (seconds). Streaming uses
         ``max(request_timeout, 480)`` unless ``UNIFLO_API_STREAM_TOTAL_TIMEOUT_S`` is set.
-        runtime_config: Full uniflo config (optional). When ``dbms.enabled``, registers
-            DBMS routes, pool lifecycle, and optional chat JWT gate.
+    runtime_config: Full uniflo config (optional). When ``dbms.enabled``, registers
+        DBMS routes, pool lifecycle, and optional chat JWT gate.
     """
+    from uniflo.config.env_bootstrap import load_uniflo_dotenv
+
+    load_uniflo_dotenv()
+
     middlewares: list[Any] = [_cors_allow_browser_middleware]
     if runtime_config is not None and runtime_config.dbms.enabled:
         from uniflo.dbms.audit_async import dbms_request_audit_middleware, workspace_write_admin_middleware
@@ -3178,7 +3725,8 @@ def create_app(
 
     app = web.Application(
         middlewares=middlewares,
-        client_max_size=20 * 1024 * 1024,  # 20MB for base64 images
+        # 须 ≥ 单文件 ``MAX_FILE_SIZE`` + multipart 边界与表单字段开销，否则 aiohttp 先 413。
+        client_max_size=MAX_FILE_SIZE + 32 * 1024 * 1024,
     )
     app["runtime_config"] = runtime_config
     app["agent_loop"] = agent_loop
@@ -3241,6 +3789,15 @@ def create_app(
     app.router.add_get("/api/runs/{run_id}", handle_get_run)
     app.router.add_get("/api/assets", handle_list_assets)
     app.router.add_get("/api/assets/{asset_id}", handle_get_asset)
+    app.router.add_get("/api/catalog/schema", handle_catalog_schema)
+    app.router.add_get("/api/catalog/items", handle_catalog_items)
+    app.router.add_get("/api/market/meta", handle_market_meta)
+    app.router.add_get("/api/market/items", handle_market_items)
+    app.router.add_post("/api/market/install", handle_market_install)
+    app.router.add_post("/api/market/uninstall", handle_market_uninstall)
+    app.router.add_post("/api/market/user-items", handle_market_user_items_create)
+    app.router.add_patch("/api/market/user-items", handle_market_user_items_patch)
+    app.router.add_delete("/api/market/user-items", handle_market_user_items_delete)
     app.router.add_post("/api/workspaces", handle_create_workspace)
     app.router.add_get("/api/workspaces", handle_list_workspaces)
     app.router.add_get("/api/workspaces/{workspace_id}", handle_get_workspace)
@@ -3280,10 +3837,19 @@ def create_app(
         "/api/second-level-skills/from-run",
         handle_create_second_level_skill_from_run,
     )
+    app.router.add_post("/api/second-level-skills", handle_create_second_level_skill)
     app.router.add_get("/api/second-level-skills", handle_list_second_level_skills)
     app.router.add_post(
         "/api/second-level-skills/{skill_id}/run",
         handle_run_second_level_skill,
+    )
+    app.router.add_patch(
+        "/api/second-level-skills/{skill_id}",
+        handle_patch_second_level_skill,
+    )
+    app.router.add_delete(
+        "/api/second-level-skills/{skill_id}",
+        handle_delete_second_level_skill,
     )
     app.router.add_get(
         "/api/second-level-skills/{skill_id}",
@@ -3298,6 +3864,9 @@ def create_app(
         async def _dbms_startup(app_: web.Application) -> None:
             await init_dbms_pool(app_, runtime_config.dbms.database_url)
             start_dbms_audit_worker(app_)
+            from uniflo.dbms.login_rate_limit import LoginRateLimiter
+
+            app_["dbms_login_limiter"] = LoginRateLimiter(runtime_config.dbms.login_rate_limit_per_minute)
 
         async def _dbms_cleanup(app_: web.Application) -> None:
             await stop_dbms_audit_worker(app_)

@@ -114,13 +114,48 @@ class _FsTool(Tool):
         workspace: Path | None = None,
         allowed_dir: Path | None = None,
         extra_allowed_dirs: list[Path] | None = None,
+        *,
+        sessions: Any = None,
+        guard_second_level_writes: bool = False,
     ):
         self._workspace = workspace
         self._allowed_dir = allowed_dir
         self._extra_allowed_dirs = extra_allowed_dirs
+        self._sessions = sessions
+        self._guard_sl_writes = bool(guard_second_level_writes)
 
     def _resolve(self, path: str) -> Path:
         return _resolve_path(path, self._workspace, self._allowed_dir, self._extra_allowed_dirs)
+
+    def _sl_precheck(self, fp: Path, session_key: str | None) -> str | None:
+        if not self._guard_sl_writes or self._workspace is None:
+            return None
+        from uniflo.agent.tools.second_level_guard import (
+            check_second_level_write_allowed,
+            is_second_level_workspace_path,
+        )
+
+        if not is_second_level_workspace_path(self._workspace, fp):
+            return None
+        sess = None
+        if self._sessions is not None and session_key:
+            sess = self._sessions.get_or_create(session_key)
+        return check_second_level_write_allowed(
+            guard=True, workspace=self._workspace, session=sess, resolved_fp=fp
+        )
+
+    def _sl_consume(self, fp: Path, session_key: str | None) -> None:
+        if not self._guard_sl_writes or self._workspace is None or self._sessions is None or not session_key:
+            return
+        from uniflo.agent.tools.second_level_guard import (
+            consume_second_level_write_permission,
+            is_second_level_workspace_path,
+        )
+
+        if not is_second_level_workspace_path(self._workspace, fp):
+            return
+        sess = self._sessions.get_or_create(session_key)
+        consume_second_level_write_permission(sess, self._workspace, fp)
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +446,23 @@ class ReadFileTool(_FsTool):
 class WriteFileTool(_FsTool):
     """Write content to a file."""
 
+    def __init__(
+        self,
+        workspace: Path | None = None,
+        allowed_dir: Path | None = None,
+        extra_allowed_dirs: list[Path] | None = None,
+        *,
+        sessions: Any = None,
+        guard_second_level_writes: bool = False,
+    ) -> None:
+        super().__init__(
+            workspace,
+            allowed_dir,
+            extra_allowed_dirs,
+            sessions=sessions,
+            guard_second_level_writes=guard_second_level_writes,
+        )
+
     @property
     def name(self) -> str:
         return "write_file"
@@ -424,15 +476,20 @@ class WriteFileTool(_FsTool):
         )
 
     async def execute(self, path: str | None = None, content: str | None = None, **kwargs: Any) -> str:
+        session_key = kwargs.pop("_runtime_session_key", None)
         try:
             if not path:
                 raise ValueError("Unknown path")
             if content is None:
                 raise ValueError("Unknown content")
             fp = self._resolve(path)
+            blocked = self._sl_precheck(fp, session_key)
+            if blocked:
+                return blocked
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(content, encoding="utf-8")
             file_state.record_write(fp)
+            self._sl_consume(fp, session_key)
             return f"Successfully wrote {len(content)} characters to {fp}"
         except PermissionError as e:
             return f"Error: {e}"
@@ -724,6 +781,23 @@ class EditFileTool(_FsTool):
     _MAX_EDIT_FILE_SIZE = 1024 * 1024 * 1024  # 1 GiB
     _MARKDOWN_EXTS = frozenset({".md", ".mdx", ".markdown"})
 
+    def __init__(
+        self,
+        workspace: Path | None = None,
+        allowed_dir: Path | None = None,
+        extra_allowed_dirs: list[Path] | None = None,
+        *,
+        sessions: Any = None,
+        guard_second_level_writes: bool = False,
+    ) -> None:
+        super().__init__(
+            workspace,
+            allowed_dir,
+            extra_allowed_dirs,
+            sessions=sessions,
+            guard_second_level_writes=guard_second_level_writes,
+        )
+
     @property
     def name(self) -> str:
         return "edit_file"
@@ -747,6 +821,7 @@ class EditFileTool(_FsTool):
         new_text: str | None = None,
         replace_all: bool = False, **kwargs: Any,
     ) -> str:
+        session_key = kwargs.pop("_runtime_session_key", None)
         try:
             if not path:
                 raise ValueError("Unknown path")
@@ -760,6 +835,9 @@ class EditFileTool(_FsTool):
                 return "Error: This is a Jupyter notebook. Use the notebook_edit tool instead of edit_file."
 
             fp = self._resolve(path)
+            blocked = self._sl_precheck(fp, session_key)
+            if blocked:
+                return blocked
 
             # Create-file semantics: old_text='' + file doesn't exist → create
             if not fp.exists():
@@ -767,6 +845,7 @@ class EditFileTool(_FsTool):
                     fp.parent.mkdir(parents=True, exist_ok=True)
                     fp.write_text(new_text, encoding="utf-8")
                     file_state.record_write(fp)
+                    self._sl_consume(fp, session_key)
                     return f"Successfully created {fp}"
                 return self._file_not_found_msg(path, fp)
 
@@ -786,6 +865,7 @@ class EditFileTool(_FsTool):
                     return f"Error: Cannot create file — {path} already exists and is not empty."
                 fp.write_text(new_text, encoding="utf-8")
                 file_state.record_write(fp)
+                self._sl_consume(fp, session_key)
                 return f"Successfully edited {fp}"
 
             # Read-before-edit check
@@ -835,6 +915,7 @@ class EditFileTool(_FsTool):
 
             fp.write_bytes(new_content.encode("utf-8"))
             file_state.record_write(fp)
+            self._sl_consume(fp, session_key)
             msg = f"Successfully edited {fp}"
             if warning:
                 msg = f"{warning}\n{msg}"

@@ -7,22 +7,35 @@ import { BrandMark } from "./BrandMark";
 import { BrandWordmark } from "./BrandWordmark";
 import { StorageRing } from "./StorageRing";
 import {
+  ProtoIconArrowRight,
   ProtoIconBell,
   ProtoIconChat,
+  ProtoIconClock,
   ProtoIconFlow,
+  ProtoIconFocus,
   ProtoIconHome,
   ProtoIconInsights,
   ProtoIconMemory,
+  ProtoIconPaperclip,
+  ProtoIconSearch,
   ProtoIconSettings,
   ProtoIconSliders,
+  ProtoIconStar,
 } from "./PrototypeIcons";
 
+/** develop 主导航 + workspace-v2-merge 的检索 / 市场 / 资料库 / 技能 / 存储 / 整理 */
 const NAV = [
   { to: "/", label: "首页", title: "Home", Icon: ProtoIconHome, end: true },
   { to: "/chat", label: "对话", title: "对话", Icon: ProtoIconChat, end: true },
   { to: "/workspace", label: "Flow", title: "任务工作台", Icon: ProtoIconFlow, end: true },
+  { to: "/search", label: "检索", title: "智能检索", Icon: ProtoIconSearch, end: true },
   { to: "/settings/memory", label: "Memories", title: "记忆", Icon: ProtoIconMemory, end: true },
   { to: "/summarize", label: "Insights", title: "洞察", Icon: ProtoIconInsights, end: true },
+  { to: "/market", label: "市场", title: "应用市场", Icon: ProtoIconStar, end: true },
+  { to: "/settings/library", label: "资料库", title: "资料库", Icon: ProtoIconPaperclip, end: false },
+  { to: "/settings/skills", label: "技能", title: "技能管理", Icon: ProtoIconFocus, end: false },
+  { to: "/storage", label: "存储", title: "存储", Icon: ProtoIconClock, end: true },
+  { to: "/settings/organize", label: "整理", title: "桌面整理", Icon: ProtoIconArrowRight, end: true },
   { to: "/settings", label: "Settings", title: "设置", Icon: ProtoIconSettings, end: true },
 ] as const;
 

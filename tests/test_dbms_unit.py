@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import warnings
 
 import pytest
@@ -39,7 +40,10 @@ def test_dbms_jwt_roundtrip() -> None:
     assert payload.get("plan_tier") == "pro"
 
 
-def test_config_has_dbms_defaults() -> None:
+def test_config_has_dbms_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in list(os.environ):
+        if key.startswith("UNIFLO_DBMS__"):
+            monkeypatch.delenv(key, raising=False)
     c = Config()
     assert c.dbms.enabled is False
     assert c.dbms.require_auth_for_chat is False

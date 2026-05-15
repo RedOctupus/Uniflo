@@ -123,6 +123,13 @@ def load_config(config_path: Path | None = None) -> Config:
             logger.warning(f"Failed to load config from {path}: {e}")
             logger.warning("Using default configuration.")
 
+    # ``UNIFLO_DBMS__*`` must apply even when ``config.json`` is missing (repo-root ``.env`` only).
+    try:
+        overlay = _merge_dbms_env_over_file(config.model_dump(mode="json"))
+        config = Config.model_validate(overlay)
+    except pydantic.ValidationError as e:
+        logger.warning("DBMS environment overlay invalid, keeping prior config: {}", e)
+
     _apply_ssrf_whitelist(config)
     return config
 

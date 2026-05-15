@@ -245,6 +245,10 @@ def extract_documents(
     returned list so that downstream layers only need to handle vision
     blocks.
 
+    **Audio / video** are not text-extracted here; if they reach this
+    function unchanged, they are dropped. :class:`~uniflo.agent.loop.AgentLoop`
+    transcribes them first and removes them from *media_paths*.
+
     Files larger than *max_file_size* bytes are skipped with a warning
     to avoid unbounded memory / CPU usage.
     """

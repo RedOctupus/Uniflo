@@ -37,6 +37,8 @@ import { StorageDevices } from "@/pages/StorageDevices";
 import { Login } from "@/pages/Login";
 import { LogoPreview } from "@/pages/LogoPreview";
 import { Welcome } from "@/pages/Welcome";
+import { AppMarket } from "@/pages/AppMarket";
+import { SkillsManage } from "@/pages/SkillsManage";
 import { CustomCursor } from "@/components/CustomCursor";
 
 /** Index route：`AIHome` 由 `Layout` 常驻挂载；此处仅占位以使 `<Outlet />` 合法。 */
@@ -128,6 +130,7 @@ function Shell() {
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
             <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />
             <Route path="/search" element={<SmartSearch />} />
+            <Route path="/market" element={<AppMarket toast={push} />} />
             <Route path="/summarize" element={<Summarize toast={push} />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>
               <Route index element={<SettingsIndex />} />
@@ -147,6 +150,7 @@ function Shell() {
               <Route path="health" element={<DriveHealth />} />
               <Route path="organize" element={organizeEl} />
               <Route path="memory" element={<Memory />} />
+              <Route path="skills" element={<SkillsManage />} />
               <Route path="integrations" element={<Integrations />} />
               <Route path="library/*" element={libraryEl} />
               <Route

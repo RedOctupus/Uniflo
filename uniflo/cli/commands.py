@@ -424,47 +424,13 @@ def _make_provider(config: Config):
 
 
 def _load_dotenv_for_cli() -> None:
-    """Load ``.env`` from cwd or repo root into ``os.environ`` (no override of existing keys).
+    """Load ``.env`` from cwd / monorepo 根 / 包旁路径 into ``os.environ`` (no override of existing keys).
 
     Avoids requiring ``set -a && source .env`` before ``uniflo serve``.
     """
-    candidates: list[Path] = [Path.cwd() / ".env"]
-    try:
-        here = Path(__file__).resolve()
-        # uniflo/cli/commands.py -> parents[2] is the installed package root; in dev it is the repo root.
-        pkg_root = here.parents[2]
-        candidates.append(pkg_root / ".env")
-    except (IndexError, OSError):
-        pass
-    seen: set[Path] = set()
-    for path in candidates:
-        try:
-            p = path.resolve()
-        except OSError:
-            continue
-        if p in seen or not p.is_file():
-            continue
-        seen.add(p)
-        try:
-            text = p.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for raw in text.splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("export "):
-                line = line[7:].strip()
-            if "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            key = key.strip()
-            if not key or key in os.environ:
-                continue
-            val = val.strip()
-            if len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
-                val = val[1:-1]
-            os.environ[key] = val
+    from uniflo.config.env_bootstrap import load_uniflo_dotenv
+
+    load_uniflo_dotenv()
 
 
 def _load_runtime_config(config: str | None = None, workspace: str | None = None) -> Config:
@@ -575,6 +541,9 @@ def serve(
         logger.disable("uniflo")
 
     runtime_config = _load_runtime_config(config, workspace)
+    from uniflo.config.security_warnings import warn_insecure_dbms_settings
+
+    warn_insecure_dbms_settings(runtime_config)
     api_cfg = runtime_config.api
     host = host if host is not None else api_cfg.host
     port = port if port is not None else api_cfg.port

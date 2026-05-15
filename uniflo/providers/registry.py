@@ -145,33 +145,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         default_api_base="https://api.siliconflow.cn/v1",
     ),
 
-    # VolcEngine (火山引擎): OpenAI-compatible gateway, pay-per-use models
-    ProviderSpec(
-        name="volcengine",
-        keywords=("volcengine", "volces", "ark"),
-        env_key="OPENAI_API_KEY",
-        display_name="VolcEngine",
-        backend="openai_compat",
-        is_gateway=True,
-        detect_by_base_keyword="volces",
-        default_api_base="https://ark.cn-beijing.volces.com/api/v3",
-        thinking_style="thinking_type",
-    ),
-
-    # VolcEngine Coding Plan (火山引擎 Coding Plan): same key as volcengine
-    ProviderSpec(
-        name="volcengine_coding_plan",
-        keywords=("volcengine-plan",),
-        env_key="OPENAI_API_KEY",
-        display_name="VolcEngine Coding Plan",
-        backend="openai_compat",
-        is_gateway=True,
-        default_api_base="https://ark.cn-beijing.volces.com/api/coding/v3",
-        strip_model_prefix=True,
-        thinking_style="thinking_type",
-    ),
-
-    # BytePlus: VolcEngine international, pay-per-use models
+    # BytePlus: international Ark-compatible gateway, pay-per-use models
     ProviderSpec(
         name="byteplus",
         keywords=("byteplus",),

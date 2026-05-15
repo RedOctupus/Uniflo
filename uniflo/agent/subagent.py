@@ -83,6 +83,7 @@ class SubagentManager:
         exec_config: "ExecToolConfig | None" = None,
         restrict_to_workspace: bool = False,
         disabled_skills: list[str] | None = None,
+        guard_second_level_writes: bool = False,
     ):
         self.provider = provider
         self.workspace = workspace
@@ -93,6 +94,7 @@ class SubagentManager:
         self.exec_config = exec_config or ExecToolConfig()
         self.restrict_to_workspace = restrict_to_workspace
         self.disabled_skills = set(disabled_skills or [])
+        self._guard_sl = bool(guard_second_level_writes)
         self.runner = AgentRunner(provider)
         self.library = LibraryService()
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
@@ -169,8 +171,22 @@ class SubagentManager:
             ) else None
             extra_read = [BUILTIN_SKILLS_DIR, self.library.root] if allowed_dir else None
             tools.register(ReadFileTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
-            tools.register(WriteFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
-            tools.register(EditFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
+            tools.register(
+                WriteFileTool(
+                    workspace=self.workspace,
+                    allowed_dir=allowed_dir,
+                    sessions=None,
+                    guard_second_level_writes=self._guard_sl,
+                )
+            )
+            tools.register(
+                EditFileTool(
+                    workspace=self.workspace,
+                    allowed_dir=allowed_dir,
+                    sessions=None,
+                    guard_second_level_writes=self._guard_sl,
+                )
+            )
             tools.register(
                 ListDirTool(
                     workspace=self.workspace,

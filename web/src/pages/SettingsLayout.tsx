@@ -10,6 +10,7 @@ const SUB = [
   { to: "/settings/health", end: false, label: "磁盘健康" },
   { to: "/settings/organize", end: false, label: "桌面整理" },
   { to: "/settings/memory", end: false, label: "记忆" },
+  { to: "/settings/skills", end: false, label: "二级技能" },
   { to: "/settings/integrations", end: false, label: "集成" },
 ] as const;
 

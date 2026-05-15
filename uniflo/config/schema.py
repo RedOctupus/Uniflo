@@ -28,7 +28,7 @@ class ChannelsConfig(Base):
     send_progress: bool = True  # stream agent's text progress to the channel
     send_tool_hints: bool = False  # stream tool-call hints (e.g. read_file("…"))
     send_max_retries: int = Field(default=3, ge=0, le=10)  # Max delivery attempts (initial send included)
-    transcription_provider: str = "groq"  # Voice transcription backend: "groq" or "openai"
+    transcription_provider: str = "openai"  # openai (Whisper) | groq
     transcription_language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")  # Optional ISO-639-1 hint for audio transcription
 
 
@@ -139,9 +139,7 @@ class ProvidersConfig(Base):
     xiaomi_mimo: ProviderConfig = Field(default_factory=ProviderConfig)  # Xiaomi MIMO (小米)
     aihubmix: ProviderConfig = Field(default_factory=ProviderConfig)  # AiHubMix API gateway
     siliconflow: ProviderConfig = Field(default_factory=ProviderConfig)  # SiliconFlow (硅基流动)
-    volcengine: ProviderConfig = Field(default_factory=ProviderConfig)  # VolcEngine (火山引擎)
-    volcengine_coding_plan: ProviderConfig = Field(default_factory=ProviderConfig)  # VolcEngine Coding Plan
-    byteplus: ProviderConfig = Field(default_factory=ProviderConfig)  # BytePlus (VolcEngine international)
+    byteplus: ProviderConfig = Field(default_factory=ProviderConfig)  # BytePlus (international Ark-compatible)
     byteplus_coding_plan: ProviderConfig = Field(default_factory=ProviderConfig)  # BytePlus Coding Plan
     openai_codex: ProviderConfig = Field(default_factory=ProviderConfig, exclude=True)  # OpenAI Codex (OAuth)
     github_copilot: ProviderConfig = Field(default_factory=ProviderConfig, exclude=True)  # Github Copilot (OAuth)
@@ -163,6 +161,10 @@ class ApiConfig(Base):
     port: int = 8900
     timeout: float = 480.0  # Per-request timeout in seconds (default 8 min).
     github_issue_watch: "GithubIssueWatchConfig" = Field(default_factory=lambda: GithubIssueWatchConfig())
+    # Browser CORS: ``["*"]`` mirrors legacy allow-all; set explicit origins for stricter local/LAN setups.
+    cors_allow_origins: list[str] = Field(default_factory=lambda: ["*"])
+    # POST /api/render/markdown — max Markdown string length (defense in depth vs huge bodies).
+    markdown_render_max_chars: int = Field(default=500_000, ge=4096, le=2_000_000)
 
 
 class GithubIssueWatchConfig(Base):
@@ -194,6 +196,8 @@ class DbmsConfig(Base):
     # Optional async audit of /api/dbms (queued in-process); use sample_rate < 1 to reduce volume
     audit_dbms_requests: bool = False
     audit_dbms_sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    # 0 = disabled. Sliding window per client IP + username (see login handler).
+    login_rate_limit_per_minute: int = Field(default=30, ge=0, le=500)
 
 
 class GatewayConfig(Base):
@@ -259,6 +263,8 @@ class ToolsConfig(Base):
     web: WebToolsConfig = Field(default_factory=WebToolsConfig)
     exec: ExecToolConfig = Field(default_factory=ExecToolConfig)
     my: MyToolConfig = Field(default_factory=MyToolConfig)
+    # When True, write_file/edit_file under skills/second_level/ require a prior workflow render grant in-session.
+    guard_second_level_writes: bool = False
     restrict_to_workspace: bool = False  # restrict all tool access to workspace directory
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
     ssrf_whitelist: list[str] = Field(default_factory=list)  # CIDR ranges to exempt from SSRF blocking (e.g. ["100.64.0.0/10"] for Tailscale)

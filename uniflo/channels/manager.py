@@ -30,6 +30,23 @@ def _default_webui_dist() -> Path | None:
 # Retry delays for message sending (exponential backoff: 1s, 2s, 4s)
 _SEND_RETRY_DELAYS = (1, 2, 4)
 
+_LEGACY_TRANSCRIPTION_PROVIDER = frozenset(
+    {
+        "volcengine_flash",
+        "volcengine-flash",
+        "volcengine_standard",
+        "volcengine_auc",
+        "volcengine",
+        "byte",
+        "bytedance",
+    },
+)
+
+
+def _normalize_transcription_provider(provider: str) -> str:
+    p = (provider or "").strip().lower()
+    return "openai" if p in _LEGACY_TRANSCRIPTION_PROVIDER else p
+
 
 class ChannelManager:
     """
@@ -98,22 +115,28 @@ class ChannelManager:
         self._validate_allow_from()
 
     def _resolve_transcription_key(self, provider: str) -> str:
-        """Pick the API key for the configured transcription provider."""
+        """Pick the API key for the configured transcription provider (from config or env via provider init)."""
+        p = _normalize_transcription_provider(provider)
         try:
-            if provider == "openai":
-                return self.config.providers.openai.api_key
-            return self.config.providers.groq.api_key
+            if p == "openai":
+                return self.config.providers.openai.api_key or ""
+            if p == "groq":
+                return self.config.providers.groq.api_key or ""
         except AttributeError:
             return ""
+        return ""
 
     def _resolve_transcription_base(self, provider: str) -> str:
         """Pick the API base URL for the configured transcription provider."""
+        p = _normalize_transcription_provider(provider)
         try:
-            if provider == "openai":
+            if p == "openai":
                 return self.config.providers.openai.api_base or ""
-            return self.config.providers.groq.api_base or ""
+            if p == "groq":
+                return self.config.providers.groq.api_base or ""
         except AttributeError:
             return ""
+        return ""
 
     def _validate_allow_from(self) -> None:
         for name, ch in self.channels.items():
