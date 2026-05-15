@@ -9,9 +9,13 @@ import mimetypes
 import os
 import re
 import time
+import weakref
 from contextlib import AsyncExitStack, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
+
+# Global registry to track active AgentLoop instances for hot-reload
+_active_loops: weakref.WeakSet[AgentLoop] = weakref.WeakSet()
 
 from loguru import logger
 
@@ -342,6 +346,100 @@ class AgentLoop:
         self._current_iteration: int = 0
         self.commands = CommandRouter()
         register_builtin_commands(self.commands)
+
+        # Register this instance in the global registry for hot-reload
+        _active_loops.add(self)
+
+    def reload_config(self, config: Any) -> list[str]:
+        """Reload configuration at runtime.
+
+        Applies changes to provider, model, and other agent settings
+        without requiring a restart.
+
+        Returns a list of reloaded field names.
+        """
+        from uniflo.config.schema import AgentDefaults
+        from uniflo.providers.factory import make_provider
+
+        reloaded: list[str] = []
+        defaults = AgentDefaults()
+
+        # Get new provider name and model from config
+        new_provider_name = config.agents.defaults.provider
+        new_model = config.agents.defaults.model
+
+        # Check if provider changed
+        current_provider_name = getattr(self.provider, 'name', None)
+        if new_provider_name != current_provider_name or new_model != self.model:
+            try:
+                # Create new provider instance
+                new_provider = make_provider(config)
+                old_model = self.model
+                old_provider = self.provider
+
+                # Update provider and model
+                self.provider = new_provider
+                self.model = new_model
+
+                # Update all components that use the provider
+                self.runner.provider = new_provider
+                self.subagents.set_provider(new_provider, new_model)
+                self.consolidator.set_provider(
+                    new_provider,
+                    new_model,
+                    config.agents.defaults.context_window_tokens,
+                )
+                self.dream.set_provider(new_provider, new_model)
+
+                # Update generation settings
+                new_provider.generation.temperature = config.agents.defaults.temperature
+                new_provider.generation.max_tokens = config.agents.defaults.max_tokens
+                new_provider.generation.reasoning_effort = config.agents.defaults.reasoning_effort
+
+                reloaded.append("agents.provider")
+                reloaded.append("agents.model")
+                logger.info(
+                    "Runtime provider switched: {} ({}) -> {} ({})",
+                    getattr(old_provider, 'name', 'unknown'),
+                    old_model,
+                    new_provider_name,
+                    new_model,
+                )
+            except Exception as e:
+                logger.error("Failed to switch provider at runtime: {}", e)
+
+        # Update context_window_tokens if changed
+        new_context_window = config.agents.defaults.context_window_tokens
+        if new_context_window != self.context_window_tokens:
+            self.context_window_tokens = new_context_window
+            self.consolidator.context_window_tokens = new_context_window
+            reloaded.append("agents.context_window_tokens")
+
+        # Update max_tool_result_chars if changed
+        new_max_tool_result = config.agents.defaults.max_tool_result_chars
+        if new_max_tool_result != self.max_tool_result_chars:
+            self.max_tool_result_chars = new_max_tool_result
+            reloaded.append("agents.max_tool_result_chars")
+
+        # Update max_iterations if changed
+        new_max_iterations = config.agents.defaults.max_tool_iterations
+        if new_max_iterations != self.max_iterations:
+            self.max_iterations = new_max_iterations
+            reloaded.append("agents.max_tool_iterations")
+
+        # Update provider_retry_mode if changed
+        new_retry_mode = config.agents.defaults.provider_retry_mode
+        if new_retry_mode != self.provider_retry_mode:
+            self.provider_retry_mode = new_retry_mode
+            reloaded.append("agents.provider_retry_mode")
+
+        # Update timezone if changed
+        new_timezone = config.agents.defaults.timezone
+        if new_timezone != self.context.timezone:
+            self.context.timezone = new_timezone
+            reloaded.append("agents.timezone")
+
+        return reloaded
 
     def _apply_provider_snapshot(self, snapshot: ProviderSnapshot) -> None:
         """Swap model/provider for future turns without disturbing an active one."""
@@ -1707,3 +1805,25 @@ class AgentLoop:
             task_workspace_id=workspace_id,
             on_api_task_workspace=on_api_task_workspace,
         )
+
+
+def reload_config_all(config: Any) -> dict[str, list[str]]:
+    """Reload configuration in all active AgentLoop instances.
+
+    Args:
+        config: The new configuration object.
+
+    Returns:
+        A dictionary mapping loop instance IDs to lists of reloaded fields.
+    """
+    results: dict[str, list[str]] = {}
+    for loop in _active_loops:
+        try:
+            reloaded = loop.reload_config(config)
+            if reloaded:
+                # Use id() as the key since AgentLoop doesn't have a unique name
+                loop_id = f"loop_{id(loop)}"
+                results[loop_id] = reloaded
+        except Exception as e:
+            logger.error("Failed to reload config for loop {}: {}", id(loop), e)
+    return results

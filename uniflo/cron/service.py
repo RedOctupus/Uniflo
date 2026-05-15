@@ -556,6 +556,6 @@ class CronService:
         store = self._load_store()
         return {
             "enabled": self._running,
-            "jobs": len(store.jobs),
+            "jobs_count": len(store.jobs),
             "next_wake_at_ms": self._get_next_wake_ms(),
         }

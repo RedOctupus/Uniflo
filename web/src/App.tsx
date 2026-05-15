@@ -26,6 +26,8 @@ import { DriveHealth } from "@/pages/DriveHealth";
 import { Memory } from "@/pages/Memory";
 import { SettingsLayout } from "@/pages/SettingsLayout";
 import { SettingsIndex } from "@/pages/SettingsIndex";
+import { SettingsRuntime } from "@/pages/SettingsRuntime";
+import { CronTasks } from "@/pages/CronTasks";
 import { Integrations } from "@/pages/Integrations";
 import { Register } from "@/pages/Register";
 import { SessionDetail } from "@/pages/SessionDetail";
@@ -37,6 +39,7 @@ import { LogoPreview } from "@/pages/LogoPreview";
 import { Welcome } from "@/pages/Welcome";
 import { AppMarket } from "@/pages/AppMarket";
 import { SkillsManage } from "@/pages/SkillsManage";
+import { MCPManage } from "@/pages/MCPManage";
 import { CustomCursor } from "@/components/CustomCursor";
 
 /** Index route：`AIHome` 由 `Layout` 常驻挂载；此处仅占位以使 `<Outlet />` 合法。 */
@@ -126,6 +129,8 @@ function Shell() {
             <Route path="/summarize" element={<Summarize toast={push} />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>
               <Route index element={<SettingsIndex />} />
+              <Route path="runtime" element={<SettingsRuntime />} />
+              <Route path="cron" element={<CronTasks />} />
               <Route
                 path="account"
                 element={
@@ -143,6 +148,7 @@ function Shell() {
               <Route path="organize" element={organizeEl} />
               <Route path="memory" element={<Memory />} />
               <Route path="skills" element={<SkillsManage />} />
+              <Route path="mcp" element={<MCPManage toast={push} />} />
               <Route path="integrations" element={<Integrations />} />
               <Route path="library/*" element={<LegacyLibraryRedirect />} />
               <Route
