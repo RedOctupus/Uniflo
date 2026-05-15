@@ -32,7 +32,7 @@ const NAV = [
   { to: "/settings/memory", label: "Memories", title: "记忆", Icon: ProtoIconMemory, end: true },
   { to: "/summarize", label: "Insights", title: "洞察", Icon: ProtoIconInsights, end: true },
   { to: "/market", label: "市场", title: "应用市场", Icon: ProtoIconStar, end: true },
-  { to: "/settings/library", label: "资料库", title: "资料库", Icon: ProtoIconPaperclip, end: false },
+  { to: "/storage/library", label: "资料库", title: "资料库", Icon: ProtoIconPaperclip, end: false },
   { to: "/settings/skills", label: "技能", title: "技能管理", Icon: ProtoIconFocus, end: false },
   { to: "/storage", label: "存储", title: "存储", Icon: ProtoIconClock, end: true },
   { to: "/settings/organize", label: "整理", title: "桌面整理", Icon: ProtoIconArrowRight, end: true },

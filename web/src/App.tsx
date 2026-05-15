@@ -17,7 +17,6 @@ import { fetchRuntimeStatus } from "@/lib/api";
 import { resolveDbmsUiAuthScope } from "@/lib/dbmsUiScope";
 import type { DbmsUiAuthScope } from "@/types/dbms";
 import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
-import { Library } from "@/pages/Library";
 import { Workspace } from "@/pages/Workspace";
 import { Storage } from "@/pages/Storage";
 import { SmartSearch } from "@/pages/SmartSearch";
@@ -46,11 +45,12 @@ function ChatOutletAnchor() {
   return null;
 }
 
-/** 旧版 `/library/*` 入口重定向到设置内的资料库子路由。 */
+/** 旧版资料库入口重定向到 Storage 内的馆藏子视图。 */
 function LegacyLibraryRedirect() {
   const { pathname, search, hash } = useLocation();
-  const tail = pathname === "/library" ? "" : pathname.slice("/library".length);
-  return <Navigate to={`/settings/library${tail}${search}${hash}`} replace />;
+  const prefix = pathname.startsWith("/settings/library") ? "/settings/library" : "/library";
+  const tail = pathname === prefix ? "" : pathname.slice(prefix.length);
+  return <Navigate to={`/storage/library${tail}${search}${hash}`} replace />;
 }
 
 function Shell() {
@@ -98,13 +98,6 @@ function Shell() {
 
   const layout = <Layout onNotify={push} />;
   const layoutEl = uiScope === "full" ? <ProtectedRoute>{layout}</ProtectedRoute> : layout;
-  const libraryEl = dbmsEnabled ? (
-    <ProtectedRoute>
-      <Library toast={push} />
-    </ProtectedRoute>
-  ) : (
-    <Library toast={push} />
-  );
   const organizeEl =
     uiScope === "settings" || dbmsEnabled ? (
       <ProtectedRoute>
@@ -126,7 +119,7 @@ function Shell() {
             <Route path="/chat" element={<ChatOutletAnchor />} />
             <Route path="/library/*" element={<LegacyLibraryRedirect />} />
             <Route path="/workspace" element={<Workspace toast={push} />} />
-            <Route path="/storage" element={<Storage toast={push} />} />
+            <Route path="/storage/*" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
             <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />
             <Route path="/search" element={<SmartSearch />} />
@@ -152,7 +145,7 @@ function Shell() {
               <Route path="memory" element={<Memory />} />
               <Route path="skills" element={<SkillsManage />} />
               <Route path="integrations" element={<Integrations />} />
-              <Route path="library/*" element={libraryEl} />
+              <Route path="library/*" element={<LegacyLibraryRedirect />} />
               <Route
                 path="devices"
                 element={

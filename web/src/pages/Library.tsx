@@ -32,9 +32,6 @@ type CollectionGroup = { dayKey: string; label: string; items: LibraryRecord[] }
 const SOURCE_ROOT_KEY = "uniflo.librarySourceRootId";
 const SOURCE_SEARCH_ROOT_KEY = "uniflo.librarySourceSearchRootId";
 
-/** 资料库挂在「设置」布局下，与侧栏设置页签同一套导航。 */
-const LIBRARY_BASE = "/settings/library";
-
 function formatBytes(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return "-";
   if (n < 1024) return `${n} B`;
@@ -64,9 +61,9 @@ function collectionDayLabel(dayKey: string): string {
   return dayKey === "unknown" ? "添加日期未知" : `${dayKey} 添加`;
 }
 
-function pathToView(pathname: string): LibraryView {
-  if (pathname.startsWith(`${LIBRARY_BASE}/source-search`)) return "source-search";
-  if (pathname.startsWith(`${LIBRARY_BASE}/sources`)) return "sources";
+function pathToView(pathname: string, basePath: string): LibraryView {
+  if (pathname.startsWith(`${basePath}/source-search`)) return "source-search";
+  if (pathname.startsWith(`${basePath}/sources`)) return "sources";
   return "collection";
 }
 
@@ -119,10 +116,18 @@ function TabButton({
   );
 }
 
-export function Library({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
+export function Library({
+  toast,
+  basePath = "/storage/library",
+  embedded = false,
+}: {
+  toast: (m: string, t?: "ok" | "err" | "info") => void;
+  basePath?: string;
+  embedded?: boolean;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
-  const view = pathToView(location.pathname);
+  const view = pathToView(location.pathname, basePath);
   const { roots, rootsLoad, refetchRoots } = useWorkspaceRoots();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -288,9 +293,9 @@ export function Library({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   }, [loadSourceList, view]);
 
   const openView = (next: LibraryView) => {
-    if (next === "collection") navigate(LIBRARY_BASE);
-    if (next === "sources") navigate(`${LIBRARY_BASE}/sources`);
-    if (next === "source-search") navigate(`${LIBRARY_BASE}/source-search`);
+    if (next === "collection") navigate(basePath);
+    if (next === "sources") navigate(`${basePath}/sources`);
+    if (next === "source-search") navigate(`${basePath}/source-search`);
   };
 
   const uploadSelectedFiles = async (files: File[]) => {
@@ -480,14 +485,21 @@ export function Library({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   const sourceCrumbs = sourcePath ? sourcePath.split("/").filter(Boolean) : [];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className={embedded ? "space-y-6" : "mx-auto max-w-6xl space-y-6"}>
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-ink dark:text-white">Library</h1>
-          <p className="mt-2 text-sm text-ink-muted">
-            资料库分成两层：馆藏是已正式入库的长期资料；导入来源是仍在本地目录中的候选文件。
-          </p>
-        </div>
+        {!embedded ? (
+          <div>
+            <h1 className="text-2xl font-bold text-ink dark:text-white">资料库</h1>
+            <p className="mt-2 text-sm text-ink-muted">
+              馆藏是已正式入库的长期资料；导入来源是仍在本地目录中的候选文件。
+            </p>
+          </div>
+        ) : (
+          <div>
+            <p className="text-sm font-semibold text-ink dark:text-white">资料管理</p>
+            <p className="mt-1 text-sm text-ink-muted">馆藏、导入来源、来源搜索与快照已合并到存储入口。</p>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2 rounded-2xl border border-surface-border bg-surface-card/70 p-2 dark:bg-ink">
           <TabButton active={view === "collection"} label="馆藏" onClick={() => openView("collection")} />
           <TabButton active={view === "sources"} label="导入来源" onClick={() => openView("sources")} />

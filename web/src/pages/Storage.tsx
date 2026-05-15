@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { Toggle } from "@/components/Toggle";
+import { Library } from "@/pages/Library";
 import {
   chatCompletionNonStream,
   fetchModelId,
@@ -17,7 +18,7 @@ const VIEW_KEY = "uniflo.storageView";
 const ROOT_ID_KEY = "uniflo.storageRootId";
 const CLOUD_ROOT_KEY = "uniflo.storageCloudRootId";
 
-type StorageView = "local" | "cloud";
+type StorageView = "local" | "cloud" | "library" | "library-sources" | "library-source-search" | "organize";
 
 function loadRootId(): string {
   try {
@@ -53,6 +54,15 @@ function loadView(): StorageView {
   } catch {
     return "local";
   }
+}
+
+function storageViewFromPath(pathname: string): StorageView {
+  if (pathname.startsWith("/storage/cloud")) return "cloud";
+  if (pathname.startsWith("/storage/library/source-search")) return "library-source-search";
+  if (pathname.startsWith("/storage/library/sources")) return "library-sources";
+  if (pathname.startsWith("/storage/library")) return "library";
+  if (pathname.startsWith("/storage/organize")) return "organize";
+  return loadView();
 }
 
 export function StorageFileBrowser({
@@ -243,16 +253,31 @@ export function StorageFileBrowser({
 export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
   const { organizeRules, setOrganizeRule } = useAppState();
   const sessionId = useSessionId();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
 
-  const [view, setView] = useState<StorageView>(loadView);
+  const [view, setView] = useState<StorageView>(() => storageViewFromPath(pathname));
   const setViewPersist = (v: StorageView) => {
     setView(v);
     try {
-      localStorage.setItem(VIEW_KEY, v);
+      if (v === "local" || v === "cloud") localStorage.setItem(VIEW_KEY, v);
     } catch {
       /* ignore */
     }
+    const pathByView: Record<StorageView, string> = {
+      local: "/storage",
+      cloud: "/storage/cloud",
+      library: "/storage/library",
+      "library-sources": "/storage/library/sources",
+      "library-source-search": "/storage/library/source-search",
+      organize: "/storage/organize",
+    };
+    navigate(pathByView[v]);
   };
+
+  useEffect(() => {
+    setView(storageViewFromPath(pathname));
+  }, [pathname]);
 
   const { roots, rootsLoad, refetchRoots } = useWorkspaceRoots();
   const [rootId, setRootId] = useState<string>(() => loadRootId());
@@ -451,31 +476,29 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <h1 className="text-2xl font-bold text-ink dark:text-white">存储</h1>
-        <div className="flex rounded-xl border border-surface-border bg-surface-card/60 p-1 dark:bg-ink">
-          <button
-            type="button"
-            onClick={() => setViewPersist("local")}
-            className={[
-              "rounded-lg px-4 py-2 text-sm font-semibold transition",
-              view === "local"
-                ? "bg-brand text-white shadow-sm"
-                : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
-            ].join(" ")}
-          >
-            本地存储
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewPersist("cloud")}
-            className={[
-              "rounded-lg px-4 py-2 text-sm font-semibold transition",
-              view === "cloud"
-                ? "bg-brand text-white shadow-sm"
-                : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
-            ].join(" ")}
-          >
-            挂载盘
-          </button>
+        <div className="flex flex-wrap gap-1 rounded-xl border border-surface-border bg-surface-card/60 p-1 dark:bg-ink">
+          {[
+            ["local", "文件浏览"],
+            ["cloud", "挂载盘"],
+            ["library", "馆藏"],
+            ["library-sources", "导入来源"],
+            ["library-source-search", "来源搜索"],
+            ["organize", "整理建议"],
+          ].map(([id, label]) => (
+            <button
+              type="button"
+              key={id}
+              onClick={() => setViewPersist(id as StorageView)}
+              className={[
+                "rounded-lg px-3 py-2 text-sm font-semibold transition active:translate-y-px",
+                view === id
+                  ? "bg-brand text-white shadow-sm"
+                  : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
+              ].join(" ")}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -523,6 +546,10 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
           onRefresh={loadList}
           selectLabel="挂载根目录"
         />
+      )}
+
+      {(view === "library" || view === "library-sources" || view === "library-source-search") && (
+        <Library toast={toast} basePath="/storage/library" embedded />
       )}
 
       {view === "local" && (
@@ -579,83 +606,84 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             onRefresh={loadList}
             selectLabel="浏览位置"
           />
-
-          <section className="border-t border-surface-border pt-8">
-            <h2 className="text-lg font-semibold text-ink dark:text-white">整理建议</h2>
-            <p className="mt-2 text-sm text-ink-muted">
-              整理建议<strong className="text-ink dark:text-white"> 始终针对 AI 默认工作区 </strong>
-              （与上方「浏览位置」无关）。根据下方规则生成提示词，经 <code className="text-ink">uniflo serve</code>{" "}
-              调用当前配置的 LLM（与 AI Home 相同）。
-              {model && (
-                <>
-                  {" "}
-                  当前模型：<span className="font-mono text-brand">{model}</span>
-                </>
-              )}
-            </p>
-
-            <button
-              type="button"
-              className="btn-brand mt-4 w-full max-w-md py-3 text-base shadow-lift"
-              disabled={organizeBusy}
-              onClick={() => void runOrganize()}
-            >
-              {organizeBusy ? "请求中…" : "生成整理建议"}
-            </button>
-            {organizeBusy && (
-              <p className="mt-2 text-xs text-ink-muted">
-                正在等待模型完整回复（非流式），最长约 2 分钟。
-              </p>
-            )}
-            {!model && (
-              <p className="mt-2 text-sm text-danger">未检测到模型，请先启动 uniflo serve 并配置 LLM。</p>
-            )}
-
-            {lastReply && (
-              <div className="mt-4 rounded-2xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
-                <p className="mb-2 text-xs font-semibold text-ink-muted">最近一次回复</p>
-                <div className="whitespace-pre-wrap">{lastReply}</div>
-              </div>
-            )}
-
-            <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-white">整理规则（写入提示词）</h3>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-                <div>
-                  <p className="font-medium text-ink dark:text-white">按内容主题</p>
-                  <p className="text-xs text-ink-muted">按类型或主题分文件夹</p>
-                </div>
-                <Toggle
-                  checked={organizeRules.byTopic}
-                  onChange={(v) => setOrganizeRule("byTopic", v)}
-                  ariaLabel="按主题"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-                <div>
-                  <p className="font-medium text-ink dark:text-white">按时间</p>
-                  <p className="text-xs text-ink-muted">按年/月归档</p>
-                </div>
-                <Toggle
-                  checked={organizeRules.byTime}
-                  onChange={(v) => setOrganizeRule("byTime", v)}
-                  ariaLabel="按时间"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-                <div>
-                  <p className="font-medium text-ink dark:text-white">自动标签</p>
-                  <p className="text-xs text-ink-muted">在提示中请求标签建议</p>
-                </div>
-                <Toggle
-                  checked={organizeRules.autoTag}
-                  onChange={(v) => setOrganizeRule("autoTag", v)}
-                  ariaLabel="自动标签"
-                />
-              </div>
-            </div>
-          </section>
         </>
+      )}
+
+      {view === "organize" && (
+        <section className="border-t border-surface-border pt-8">
+          <h2 className="text-lg font-semibold text-ink dark:text-white">整理建议</h2>
+          <p className="mt-2 text-sm text-ink-muted">
+            整理建议<strong className="text-ink dark:text-white"> 始终针对 AI 默认工作区 </strong>
+            。根据下方规则生成提示词，经 <code className="text-ink">uniflo serve</code> 调用当前配置的 LLM。
+            {model && (
+              <>
+                {" "}
+                当前模型：<span className="font-mono text-brand">{model}</span>
+              </>
+            )}
+          </p>
+
+          <button
+            type="button"
+            className="btn-brand mt-4 w-full max-w-md py-3 text-base shadow-lift"
+            disabled={organizeBusy}
+            onClick={() => void runOrganize()}
+          >
+            {organizeBusy ? "请求中…" : "生成整理建议"}
+          </button>
+          {organizeBusy && (
+            <p className="mt-2 text-xs text-ink-muted">
+              正在等待模型完整回复（非流式），最长约 2 分钟。
+            </p>
+          )}
+          {!model && (
+            <p className="mt-2 text-sm text-danger">未检测到模型，请先启动 uniflo serve 并配置 LLM。</p>
+          )}
+
+          {lastReply && (
+            <div className="mt-4 rounded-2xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
+              <p className="mb-2 text-xs font-semibold text-ink-muted">最近一次回复</p>
+              <div className="whitespace-pre-wrap">{lastReply}</div>
+            </div>
+          )}
+
+          <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-white">整理规则（写入提示词）</h3>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div>
+                <p className="font-medium text-ink dark:text-white">按内容主题</p>
+                <p className="text-xs text-ink-muted">按类型或主题分文件夹</p>
+              </div>
+              <Toggle
+                checked={organizeRules.byTopic}
+                onChange={(v) => setOrganizeRule("byTopic", v)}
+                ariaLabel="按主题"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div>
+                <p className="font-medium text-ink dark:text-white">按时间</p>
+                <p className="text-xs text-ink-muted">按年/月归档</p>
+              </div>
+              <Toggle
+                checked={organizeRules.byTime}
+                onChange={(v) => setOrganizeRule("byTime", v)}
+                ariaLabel="按时间"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div>
+                <p className="font-medium text-ink dark:text-white">自动标签</p>
+                <p className="text-xs text-ink-muted">在提示中请求标签建议</p>
+              </div>
+              <Toggle
+                checked={organizeRules.autoTag}
+                onChange={(v) => setOrganizeRule("autoTag", v)}
+                ariaLabel="自动标签"
+              />
+            </div>
+          </div>
+        </section>
       )}
     </div>
   );
