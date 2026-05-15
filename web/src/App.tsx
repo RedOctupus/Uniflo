@@ -19,7 +19,6 @@ import type { DbmsUiAuthScope } from "@/types/dbms";
 import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
 import { Workspace } from "@/pages/Workspace";
 import { Storage } from "@/pages/Storage";
-import { SmartSearch } from "@/pages/SmartSearch";
 import { Organize } from "@/pages/Organize";
 import { Summarize } from "@/pages/Summarize";
 import { SafeEdit } from "@/pages/SafeEdit";
@@ -115,14 +114,14 @@ function Shell() {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route element={layoutEl}>
-            <Route index element={<ChatOutletAnchor />} />
+            <Route index element={<Navigate to="/chat" replace />} />
             <Route path="/chat" element={<ChatOutletAnchor />} />
             <Route path="/library/*" element={<LegacyLibraryRedirect />} />
             <Route path="/workspace" element={<Workspace toast={push} />} />
             <Route path="/storage/*" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
             <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />
-            <Route path="/search" element={<SmartSearch />} />
+            <Route path="/search" element={<Navigate to="/storage/search" replace />} />
             <Route path="/market" element={<AppMarket toast={push} />} />
             <Route path="/summarize" element={<Summarize toast={push} />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>

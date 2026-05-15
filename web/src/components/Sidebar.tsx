@@ -7,35 +7,23 @@ import { BrandMark } from "./BrandMark";
 import { BrandWordmark } from "./BrandWordmark";
 import { StorageRing } from "./StorageRing";
 import {
-  ProtoIconArrowRight,
   ProtoIconBell,
   ProtoIconChat,
-  ProtoIconClock,
   ProtoIconFlow,
-  ProtoIconFocus,
-  ProtoIconHome,
   ProtoIconInsights,
-  ProtoIconMemory,
   ProtoIconPaperclip,
-  ProtoIconSearch,
   ProtoIconSettings,
   ProtoIconSliders,
   ProtoIconStar,
 } from "./PrototypeIcons";
 
-/** develop 主导航 + workspace-v2-merge 的检索 / 市场 / 资料库 / 技能 / 存储 / 整理 */
+/** 主导航：文件相关能力收敛到「文件管理」，记忆收敛到设置。 */
 const NAV = [
-  { to: "/", label: "首页", title: "Home", Icon: ProtoIconHome, end: true },
   { to: "/chat", label: "对话", title: "对话", Icon: ProtoIconChat, end: true },
   { to: "/workspace", label: "Flow", title: "任务工作台", Icon: ProtoIconFlow, end: true },
-  { to: "/search", label: "检索", title: "智能检索", Icon: ProtoIconSearch, end: true },
-  { to: "/settings/memory", label: "Memories", title: "记忆", Icon: ProtoIconMemory, end: true },
   { to: "/summarize", label: "Insights", title: "洞察", Icon: ProtoIconInsights, end: true },
   { to: "/market", label: "市场", title: "应用市场", Icon: ProtoIconStar, end: true },
-  { to: "/storage/library", label: "资料库", title: "资料库", Icon: ProtoIconPaperclip, end: false },
-  { to: "/settings/skills", label: "技能", title: "技能管理", Icon: ProtoIconFocus, end: false },
-  { to: "/storage", label: "存储", title: "存储", Icon: ProtoIconClock, end: true },
-  { to: "/settings/organize", label: "整理", title: "桌面整理", Icon: ProtoIconArrowRight, end: true },
+  { to: "/storage", label: "文件管理", title: "文件管理、检索、资料库与存储", Icon: ProtoIconPaperclip, end: false },
   { to: "/settings", label: "Settings", title: "设置", Icon: ProtoIconSettings, end: true },
 ] as const;
 
@@ -114,9 +102,9 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
   return (
     <aside className="z-20 hidden h-[calc(100%-1.5rem)] w-[232px] shrink-0 flex-col overflow-hidden border border-white/55 bg-white/30 px-4 py-5 shadow-[0_24px_70px_rgba(70,54,95,0.14),inset_0_1px_0_rgba(255,255,255,0.70)] backdrop-blur-2xl md:m-3 md:flex md:rounded-[24px] dark:border-white/[0.07] dark:bg-[rgba(10,12,28,0.78)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.44),inset_0_1px_0_rgba(255,255,255,0.06)] dark:backdrop-blur-2xl">
       <Link
-        to="/welcome"
-        title="欢迎页"
-        aria-label="UniFlo 欢迎页"
+        to="/chat"
+        title="打开对话"
+        aria-label="打开 UniFlo 对话"
         className="flex items-center gap-3 rounded-[18px] px-3 py-2.5 text-left transition hover:bg-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#24368f]/30 dark:hover:bg-white/[0.07]"
       >
         <BrandMark className="h-9 w-9 shrink-0" />

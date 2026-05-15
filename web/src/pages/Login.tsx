@@ -90,8 +90,8 @@ export function Login() {
             </Link>
           </p>
           <p className="text-center text-sm text-ink-muted">
-            <Link to="/" className="text-brand hover:underline">
-              返回首页
+            <Link to="/chat" className="text-brand hover:underline">
+              返回对话
             </Link>
           </p>
         </div>

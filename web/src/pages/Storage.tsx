@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { Toggle } from "@/components/Toggle";
 import { Library } from "@/pages/Library";
+import { SmartSearch } from "@/pages/SmartSearch";
 import {
   chatCompletionNonStream,
   fetchModelId,
@@ -18,7 +19,14 @@ const VIEW_KEY = "uniflo.storageView";
 const ROOT_ID_KEY = "uniflo.storageRootId";
 const CLOUD_ROOT_KEY = "uniflo.storageCloudRootId";
 
-type StorageView = "local" | "cloud" | "library" | "library-sources" | "library-source-search" | "organize";
+type StorageView =
+  | "local"
+  | "cloud"
+  | "search"
+  | "library"
+  | "library-sources"
+  | "library-source-search"
+  | "organize";
 
 function loadRootId(): string {
   try {
@@ -58,6 +66,7 @@ function loadView(): StorageView {
 
 function storageViewFromPath(pathname: string): StorageView {
   if (pathname.startsWith("/storage/cloud")) return "cloud";
+  if (pathname.startsWith("/storage/search")) return "search";
   if (pathname.startsWith("/storage/library/source-search")) return "library-source-search";
   if (pathname.startsWith("/storage/library/sources")) return "library-sources";
   if (pathname.startsWith("/storage/library")) return "library";
@@ -267,6 +276,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
     const pathByView: Record<StorageView, string> = {
       local: "/storage",
       cloud: "/storage/cloud",
+      search: "/storage/search",
       library: "/storage/library",
       "library-sources": "/storage/library/sources",
       "library-source-search": "/storage/library/source-search",
@@ -475,11 +485,12 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <h1 className="text-2xl font-bold text-ink dark:text-white">存储</h1>
+        <h1 className="text-2xl font-bold text-ink dark:text-white">文件管理</h1>
         <div className="flex flex-wrap gap-1 rounded-xl border border-surface-border bg-surface-card/60 p-1 dark:bg-ink">
           {[
             ["local", "文件浏览"],
             ["cloud", "挂载盘"],
+            ["search", "检索"],
             ["library", "馆藏"],
             ["library-sources", "导入来源"],
             ["library-source-search", "来源搜索"],
@@ -551,6 +562,8 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
       {(view === "library" || view === "library-sources" || view === "library-source-search") && (
         <Library toast={toast} basePath="/storage/library" embedded />
       )}
+
+      {view === "search" && <SmartSearch />}
 
       {view === "local" && (
         <>

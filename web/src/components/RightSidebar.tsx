@@ -27,11 +27,11 @@ export function RightSidebar() {
     [sessions],
   );
 
-  const onChatHome = pathname === "/";
+  const onChatHome = pathname === "/chat";
 
   const onNewChat = () => {
     newConversation();
-    if (!onChatHome) navigate("/");
+    if (!onChatHome) navigate("/chat");
   };
 
   if (rightSidebarCollapsed) {
@@ -57,7 +57,7 @@ export function RightSidebar() {
         </button>
         {!onChatHome && (
           <Link
-            to="/"
+            to="/chat"
             title="打开 AI 对话页"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-surface-border text-sm text-brand transition hover:bg-brand/5"
           >
@@ -93,7 +93,7 @@ export function RightSidebar() {
 
       {!onChatHome && (
         <Link
-          to="/"
+          to="/chat"
           className="mb-3 block rounded-lg border border-surface-border px-2 py-1.5 text-center text-xs font-medium text-brand hover:bg-brand/5"
         >
           打开 AI 对话页 →
@@ -123,7 +123,7 @@ export function RightSidebar() {
                       title={s.title}
                       onClick={() => {
                         switchSession(s.id);
-                        if (!onChatHome) navigate("/");
+                        if (!onChatHome) navigate("/chat");
                       }}
                       className="min-w-0 flex-1 text-left"
                     >

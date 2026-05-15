@@ -342,7 +342,6 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
   onSendPrompt: (value: string) => void;
   onBindTask: () => void;
 }) {
-  const navItems = ["Home", "Flow", "Memories", "Insights"];
   const workspaceLabel = currentWorkspaceName.trim() || "Workspace";
 
   const now = new Date();
@@ -372,20 +371,6 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
           <span className="flex-1">Search anything...</span>
           <span className="text-xs text-charcoal/60 dark:text-onDark/68">⌘ K</span>
         </button>
-
-        <nav className="flex items-center justify-center gap-8 text-[15px] font-medium text-charcoal/74 dark:text-onDark/72">
-          {navItems.map((item) => (
-            <span
-              key={item}
-              className={[
-                "relative pb-3",
-                item === "Home" ? "text-charcoal dark:text-onDark after:absolute after:bottom-0 after:left-0 after:h-[2px] after:w-full after:rounded-full after:bg-brand dark:after:bg-goldNight-bright" : "",
-              ].join(" ")}
-            >
-              {item}
-            </span>
-          ))}
-        </nav>
 
         <div className="flex items-center justify-end gap-3 text-charcoal dark:text-onDark">
           <button
@@ -876,9 +861,9 @@ export function AIHome({
     };
   }, [sessionId]);
 
-  /** Layout 常驻挂载 AIHome：从工作区页返回 `/` 或跨标签更新 localStorage 时重读本对话绑定。 */
+  /** Layout 常驻挂载 AIHome：从其它页返回 `/chat` 或跨标签更新 localStorage 时重读本对话绑定。 */
   useEffect(() => {
-    if (pathname !== "/") return;
+    if (pathname !== "/chat") return;
     setCurrentWorkspaceId(getTaskWorkspaceBinding(sessionId));
   }, [pathname, sessionId]);
 

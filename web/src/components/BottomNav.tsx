@@ -1,16 +1,16 @@
 import { NavLink } from "react-router-dom";
 import { BrandMark } from "./BrandMark";
 import {
-  UniFloIconSearch,
+  UniFloIconPaperclip,
   UniFloIconSettings,
   UniFloIconSummarize,
   UniFloIconWorkspace,
 } from "./UniFloIcons";
 
 const MOBILE = [
-  { to: "/", label: "AI", kind: "brand" as const },
+  { to: "/chat", label: "对话", kind: "brand" as const },
   { to: "/workspace", label: "工作台", kind: "route" as const, Icon: UniFloIconWorkspace },
-  { to: "/search", label: "检索", kind: "route" as const, Icon: UniFloIconSearch },
+  { to: "/storage", label: "文件", kind: "route" as const, Icon: UniFloIconPaperclip },
   { to: "/summarize", label: "提炼", kind: "route" as const, Icon: UniFloIconSummarize },
   { to: "/settings", label: "调校", kind: "route" as const, Icon: UniFloIconSettings },
 ] as const;
@@ -23,9 +23,11 @@ export function BottomNav() {
           key={item.to}
           to={item.to}
           end={
-            item.to === "/"
+            item.to === "/chat"
               ? true
               : item.to === "/settings"
+                ? false
+                : item.to === "/storage"
                 ? false
                 : true
           }

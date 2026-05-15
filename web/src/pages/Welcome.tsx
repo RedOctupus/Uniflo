@@ -29,7 +29,7 @@ export function Welcome() {
 
         <div className="mt-12 flex w-full max-w-sm flex-col gap-3 sm:flex-row sm:justify-center">
           <Link
-            to="/"
+            to="/chat"
             className="typeless-primary inline-flex items-center justify-center gap-2 px-8 py-3 text-sm font-medium no-underline transition hover:brightness-105 active:translate-y-px"
           >
             进入对话

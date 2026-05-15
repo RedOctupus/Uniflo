@@ -9,8 +9,7 @@ const AI_HOME_CANVAS =
 
 export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "err" | "info") => void }) {
   const { pathname } = useLocation();
-  const isAiHome = pathname === "/" || pathname === "/chat";
-  const isConversation = pathname === "/chat";
+  const isAiHome = pathname === "/chat";
 
   return (
     <div className={`relative flex h-full min-h-[100dvh] ${AI_HOME_CANVAS}`}>
@@ -25,7 +24,7 @@ export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
           }
           aria-hidden={isAiHome ? undefined : true}
         >
-          <AIHome toast={onNotify} forceConversation={isConversation} />
+          <AIHome toast={onNotify} />
         </main>
         <main
           className={

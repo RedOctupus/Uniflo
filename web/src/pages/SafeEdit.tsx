@@ -33,7 +33,7 @@ export function SafeEdit() {
         )}
       </p>
       <div className="rounded-2xl border border-dashed border-surface-border bg-white px-6 py-12 text-center text-sm text-ink-muted dark:bg-ink">
-        无独立「安全编辑」API。请在 <strong className="text-ink dark:text-white">AI Home</strong>{" "}
+        无独立「安全编辑」API。请在 <strong className="text-ink dark:text-white">对话</strong>{" "}
         用自然语言描述修改需求。
       </div>
     </div>

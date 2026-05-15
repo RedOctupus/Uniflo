@@ -72,7 +72,7 @@ export function Memory() {
       <section className="typeless-panel p-5 md:p-6">
         <h2 className="typeless-heading text-[28px]">已记住的习惯</h2>
         <p className="typeless-panel-soft typeless-muted mt-3 border-dashed px-4 py-8 text-center text-sm">
-          无服务端同步条目。请在 <strong className="text-ink dark:text-onDark">AI Home</strong>{" "}
+          无服务端同步条目。请在 <strong className="text-ink dark:text-onDark">对话</strong>{" "}
           通过对话让 Agent 使用记忆相关能力；此处仅保留开关状态。
         </p>
       </section>
