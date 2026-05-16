@@ -2,6 +2,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Link, useLocation } from "react-router-dom";
 import { BrandLogoAnimated, BrandLogoStatic } from "@/components/BrandLogo";
 import {
+  WorkspaceFolderScopePicker,
+  type WorkspaceFolderScope,
+} from "@/components/WorkspaceFolderScopePicker";
+import {
   UniFloIconEdit,
 } from "@/components/UniFloIcons";
 import {
@@ -225,6 +229,9 @@ const SUGGESTION_PILL =
 /** 首包未到前占位，避免在「处理进度」空白时长期只显示「等待服务器响应」 */
 const STREAM_CONNECT_PLACEHOLDER = "Connecting to server...";
 const STORAGE_ROOT_ID_KEY = "uniflo.storageRootId";
+const AI_WORKSPACE_SEARCH_ROOT_ID_KEY = "uniflo.aiWorkspaceSearchRootId";
+const AI_WORKSPACE_SEARCH_SUBPATH_KEY = "uniflo.aiWorkspaceSearchSubpath";
+const AI_WORKSPACE_SEARCH_SCOPE_KEY = "uniflo.aiWorkspaceSearchScope";
 
 /** Pixels from bottom of scroll container — if farther than this, new chunks won't auto-scroll. */
 const SCROLL_STICKY_BOTTOM_PX = 96;
@@ -245,6 +252,46 @@ function selectedStorageRootId(): string {
   } catch {
     return "workspace";
   }
+}
+
+function normalizeWorkspaceScopeSubpath(value: string | null | undefined): string {
+  return (value || "").replace(/\\/g, "/").split("/").filter(Boolean).join("/");
+}
+
+function loadDefaultWorkspaceSearchScope(): WorkspaceFolderScope {
+  try {
+    const rootId = window.localStorage.getItem(AI_WORKSPACE_SEARCH_ROOT_ID_KEY)?.trim();
+    const subpath = normalizeWorkspaceScopeSubpath(
+      window.localStorage.getItem(AI_WORKSPACE_SEARCH_SUBPATH_KEY),
+    );
+    const mode = window.localStorage.getItem(AI_WORKSPACE_SEARCH_SCOPE_KEY);
+    return {
+      rootId: rootId || selectedStorageRootId(),
+      subpath,
+      mode: mode === "default" ? "default" : "session",
+    };
+  } catch {
+    return { rootId: "workspace", subpath: "", mode: "session" };
+  }
+}
+
+function persistDefaultWorkspaceSearchScope(scope: WorkspaceFolderScope) {
+  try {
+    window.localStorage.setItem(AI_WORKSPACE_SEARCH_ROOT_ID_KEY, scope.rootId || "workspace");
+    window.localStorage.setItem(
+      AI_WORKSPACE_SEARCH_SUBPATH_KEY,
+      normalizeWorkspaceScopeSubpath(scope.subpath),
+    );
+    window.localStorage.setItem(AI_WORKSPACE_SEARCH_SCOPE_KEY, "default");
+  } catch {
+    // localStorage can be unavailable in hardened browser contexts.
+  }
+}
+
+function workspaceScopeDisplay(scope: WorkspaceFolderScope): string {
+  const root = scope.rootId || "workspace";
+  const subpath = normalizeWorkspaceScopeSubpath(scope.subpath);
+  return subpath ? `${root} / ${subpath}` : root;
 }
 
 function compactWorkspaceId(id: string): string {
@@ -754,6 +801,12 @@ export function AIHome({
     pendingChatDraft,
     setPendingChatDraft,
   } = useAppState();
+  const [workspaceSearchScope, setWorkspaceSearchScope] = useState<WorkspaceFolderScope>(
+    loadDefaultWorkspaceSearchScope,
+  );
+  const [turnWorkspaceSearchScope, setTurnWorkspaceSearchScope] =
+    useState<WorkspaceFolderScope | null>(null);
+  const [workspaceScopePickerOpen, setWorkspaceScopePickerOpen] = useState(false);
   const [input, setInput] = useState("");
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState(() =>
     getTaskWorkspaceBinding(sessionId),
@@ -846,11 +899,29 @@ export function AIHome({
   const daySeed = now.getMonth() * 31 + now.getDate();
   const welcomeThemeLines = isEvening ? HOME_THEME_EVENING_TAGLINES : HOME_THEME_TAGLINES;
   const welcomeTheme = welcomeThemeLines[daySeed % welcomeThemeLines.length] ?? HOME_THEME_TAGLINES[0];
+  const effectiveWorkspaceSearchScope = turnWorkspaceSearchScope ?? workspaceSearchScope;
 
   useEffect(() => {
     fetchModelId()
       .then(setModel)
       .catch(() => setModel(null));
+  }, []);
+
+  const applyWorkspaceFolderScope = useCallback((scope: WorkspaceFolderScope) => {
+    const next: WorkspaceFolderScope = {
+      rootId: scope.rootId || "workspace",
+      subpath: normalizeWorkspaceScopeSubpath(scope.subpath),
+      mode: scope.mode || "session",
+    };
+    if (next.mode === "turn") {
+      setTurnWorkspaceSearchScope(next);
+      return;
+    }
+    setTurnWorkspaceSearchScope(null);
+    setWorkspaceSearchScope(next);
+    if (next.mode === "default") {
+      persistDefaultWorkspaceSearchScope(next);
+    }
   }, []);
 
   useEffect(() => {
@@ -902,12 +973,17 @@ export function AIHome({
     return () => sc.removeEventListener("scroll", onScroll);
   }, []);
 
-  useLayoutEffect(() => {
-    if (!stickToBottomRef.current) return;
-    bottomRef.current?.scrollIntoView({
-      behavior: streamUiHere ? "auto" : "smooth",
-    });
-  }, [messages, historyScope, streamUiHere]);
+  // 自动滚动已禁用 - 用户完全控制滚动位置
+  // useLayoutEffect(() => {
+  //   const sc = scrollParentRef.current;
+  //   if (!sc) return;
+  //   const gap = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+  //   const shouldScroll = gap <= SCROLL_STICKY_BOTTOM_PX;
+  //   if (!shouldScroll) return;
+  //   bottomRef.current?.scrollIntoView({
+  //     behavior: streamUiHere ? "auto" : "smooth",
+  //   });
+  // }, [messages, historyScope, streamUiHere]);
 
   /** 无可用模型时：用首条用户消息作临时标题 */
   useEffect(() => {
@@ -1155,10 +1231,16 @@ export function AIHome({
       const sendAc = new AbortController();
       sendAbortRef.current = sendAc;
       try {
+        const activeWorkspaceScope = aiWorkspaceSearch ? (turnWorkspaceSearchScope ?? workspaceSearchScope) : null;
         const searchOpts = {
           enableWebSearch: aiWebSearch,
           enableWorkspaceSearch: aiWorkspaceSearch,
-          workspaceRootId: selectedStorageRootId(),
+          ...(activeWorkspaceScope
+            ? {
+                workspaceRootId: activeWorkspaceScope.rootId || "workspace",
+                workspaceSubpath: normalizeWorkspaceScopeSubpath(activeWorkspaceScope.subpath),
+              }
+            : {}),
           ...(taskWorkspaceMode ? { taskWorkspaceMode: true as const } : {}),
           ...(currentWorkspaceId ? { workspaceId: currentWorkspaceId } : {}),
           signal: sendAc.signal,
@@ -1330,6 +1412,7 @@ export function AIHome({
         }
       } finally {
         if (sendAbortRef.current === sendAc) sendAbortRef.current = null;
+        setTurnWorkspaceSearchScope(null);
         bumpWorkspaceMirror();
         setStreamOwnerScopeId(null);
         setBusy(false);
@@ -1342,6 +1425,8 @@ export function AIHome({
       toast,
       aiWebSearch,
       aiWorkspaceSearch,
+      turnWorkspaceSearchScope,
+      workspaceSearchScope,
       taskWorkspaceMode,
       currentWorkspaceId,
       patchMessagesForScope,
@@ -1522,10 +1607,10 @@ export function AIHome({
   };
 
   const panelShell = showHero
-    ? "relative flex min-h-[calc(100dvh-2rem)] min-w-0 flex-1 flex-col overflow-visible rounded-[24px] border border-white/36 bg-white/[0.12] p-4 shadow-[0_28px_90px_rgba(72,58,104,0.12),inset_0_1px_0_rgba(255,255,255,0.46)] backdrop-blur-xl md:p-7 dark:border-white/10 dark:bg-white/[0.035] dark:shadow-[0_28px_90px_rgba(0,0,0,0.30),inset_0_1px_0_rgba(255,255,255,0.06)]"
-    : "relative flex min-h-[min(72vh,calc(100vh-9rem))] min-w-0 flex-1 flex-col overflow-visible rounded-panel border border-white/44 bg-[rgba(250,249,245,0.72)] p-4 shadow-[0_18px_56px_rgba(80,62,104,0.10),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-xl md:p-6 dark:border-white/10 dark:bg-white/[0.055] dark:shadow-[0_18px_56px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.06)]";
+    ? "relative flex min-h-[calc(100dvh-2rem)] min-w-0 flex-1 flex-col overflow-y-auto rounded-[24px] border border-white/36 bg-white/[0.12] p-4 shadow-[0_28px_90px_rgba(72,58,104,0.12),inset_0_1px_0_rgba(255,255,255,0.46)] backdrop-blur-xl md:p-7 dark:border-white/10 dark:bg-white/[0.035] dark:shadow-[0_28px_90px_rgba(0,0,0,0.30),inset_0_1px_0_rgba(255,255,255,0.06)] scrollbar-transparent"
+    : "relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto rounded-panel border border-white/44 bg-[rgba(250,249,245,0.72)] p-4 shadow-[0_18px_56px_rgba(80,62,104,0.10),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-xl md:p-6 dark:border-white/10 dark:bg-white/[0.055] dark:shadow-[0_18px_56px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.06)] scrollbar-transparent";
   return (
-    <div ref={rootRef} className={showHero ? "mx-auto flex w-full max-w-[1560px] flex-col" : "mx-auto flex w-full max-w-[1400px] flex-col"}>
+    <div ref={rootRef} className={showHero ? "mx-auto flex h-full w-full max-w-[1560px] flex-col" : "mx-auto flex h-full w-full max-w-[1400px] flex-col"}>
       <div
         className={panelShell}
         onDragEnter={handleDragEnter}
@@ -1671,7 +1756,7 @@ export function AIHome({
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
                           Execution Plan
                         </div>
-                        <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark">
+                        <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark scrollbar-transparent">
                           {msg.executionPlanText}
                         </div>
                       </div>
@@ -1681,7 +1766,7 @@ export function AIHome({
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
                           Progress
                         </div>
-                        <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark">
+                        <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark scrollbar-transparent">
                           {msg.progressText}
                           {streamUiHere && i === messages.length - 1 && (
                             <span
@@ -1697,7 +1782,7 @@ export function AIHome({
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
                           Reasoning
                         </div>
-                        <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] leading-relaxed text-charcoal dark:border-night-border panel-night dark:text-onDark">
+                        <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] leading-relaxed text-charcoal dark:border-night-border panel-night dark:text-onDark scrollbar-transparent">
                           {msg.thinkingText}
                           {streamUiHere && i === messages.length - 1 && (
                             <span
@@ -1725,7 +1810,7 @@ export function AIHome({
                         <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-normal text-caption hover:text-charcoal dark:text-onDark/65 dark:hover:text-onDark">
                           Call Logs (SSE <code className="text-[10px]">data:</code> frames)
                         </summary>
-                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/78">
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/78 scrollbar-transparent">
                           {msg.streamRawText}
                         </pre>
                       </details>
@@ -1799,7 +1884,7 @@ export function AIHome({
         className={
           showHero
             ? "relative z-20 mt-5 rounded-[18px] border border-white/46 bg-white/24 p-3 shadow-[0_18px_48px_rgba(80,62,104,0.11),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.05] dark:shadow-[0_18px_48px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.06)]"
-            : "relative sticky bottom-0 z-20 mt-2 border-t border-warmBorder/70 bg-[rgba(250,249,245,0.82)] pb-2 pt-4 backdrop-blur-md dark:border-night-border dark:bg-[rgba(26,24,22,0.75)] dark:backdrop-blur-md"
+            : "relative z-20 mt-4 rounded-[16px] border border-white/40 bg-[rgba(250,249,245,0.90)] p-3 shadow-[0_8px_24px_rgba(80,62,104,0.08),inset_0_1px_0_rgba(255,255,255,0.60)] backdrop-blur-xl dark:border-white/10 dark:bg-[rgba(30,28,26,0.85)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.06)]"
         }
       >
         <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
@@ -1818,24 +1903,37 @@ export function AIHome({
           >
             Web Search
           </button>
-          <button
-            type="button"
-            className={[
-              "rounded-full border px-3 py-1 text-xs font-normal transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35",
-              aiWorkspaceSearch
-                ? "border-transparent bg-brand text-white dark:bg-brand dark:text-white"
-                : "border border-charcoal/35 bg-transparent text-caption hover:bg-surfaceSoft dark:border-warmBorder/55 dark:text-onDark/70 dark:hover:bg-onDark/[0.06]",
-            ].join(" ")}
-            onClick={() => setAiWorkspaceSearch(!aiWorkspaceSearch)}
-            aria-pressed={aiWorkspaceSearch}
-            title={
-              aiWorkspaceSearch
-                ? "Enabled: can search workspace/user folders"
-                : "Disabled: no local folder search"
-            }
-          >
-            Folder Search
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              className={[
+                "rounded-full border px-3 py-1 text-xs font-normal transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35",
+                aiWorkspaceSearch
+                  ? "border-transparent bg-brand text-white dark:bg-brand dark:text-white"
+                  : "border border-charcoal/35 bg-transparent text-caption hover:bg-surfaceSoft dark:border-warmBorder/55 dark:text-onDark/70 dark:hover:bg-onDark/[0.06]",
+              ].join(" ")}
+              onClick={() => setAiWorkspaceSearch(!aiWorkspaceSearch)}
+              aria-pressed={aiWorkspaceSearch}
+              title={
+                aiWorkspaceSearch
+                  ? "Enabled: can search the selected local folder scope"
+                  : "Disabled: no local folder search"
+              }
+            >
+              Folder Search
+            </button>
+            {aiWorkspaceSearch ? (
+              <button
+                type="button"
+                className="max-w-[220px] truncate rounded-full border border-white/46 bg-white/24 px-3 py-1 text-xs font-normal text-caption shadow-[0_10px_24px_rgba(80,62,104,0.08)] backdrop-blur-2xl transition hover:-translate-y-0.5 hover:border-brand/30 hover:bg-white/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-white/12 dark:bg-white/[0.045] dark:text-onDark/70"
+                onClick={() => setWorkspaceScopePickerOpen(true)}
+                title={`Current folder search scope: ${workspaceScopeDisplay(effectiveWorkspaceSearchScope)}`}
+              >
+                Scope: {workspaceScopeDisplay(effectiveWorkspaceSearchScope)}
+                {turnWorkspaceSearchScope ? " · This turn" : ""}
+              </button>
+            ) : null}
+          </div>
           <button
             type="button"
             className={[
@@ -1902,7 +2000,7 @@ export function AIHome({
           className={[
             showHero
               ? "flex items-end gap-1 rounded-[14px] border border-white/42 bg-white/28 px-2 py-2 transition dark:border-white/10 dark:bg-white/[0.045]"
-              : "flex items-end gap-1 rounded-btn border border-warmBorder bg-[rgba(250,249,245,0.90)] px-2 py-2 transition dark:border-night-border dark:bg-[rgba(46,44,40,0.90)]",
+              : "flex items-end gap-2 rounded-[12px] border border-white/50 bg-white/40 px-3 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.60)] transition dark:border-white/[0.08] dark:bg-white/[0.06] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
             dragOver ? "border-brand/40 ring-2 ring-brand/20 dark:border-brand/35 dark:ring-brand/25" : "",
           ].join(" ")}
         >
@@ -1918,7 +2016,7 @@ export function AIHome({
           </button>
           <input
             type="text"
-            className="caret-brand dark:caret-onDark min-w-0 flex-1 bg-transparent px-1 py-2 text-base font-normal outline-none placeholder:text-caption dark:text-onDark"
+            className="caret-brand dark:caret-onDark min-w-0 flex-1 bg-transparent px-2 py-1.5 text-base font-normal outline-none placeholder:text-caption dark:text-onDark"
             style={{ caretColor: "var(--uniflo-caret)" }}
             placeholder="Message UniFlo…"
             value={input}
@@ -1984,6 +2082,13 @@ export function AIHome({
         </div>
       </div>
 
+      <WorkspaceFolderScopePicker
+        open={workspaceScopePickerOpen}
+        value={effectiveWorkspaceSearchScope}
+        onApply={applyWorkspaceFolderScope}
+        onClose={() => setWorkspaceScopePickerOpen(false)}
+      />
+
       {bindTaskModalOpen ? (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-charcoal/45 p-4 backdrop-blur-[2px] sm:items-center"
@@ -2015,7 +2120,7 @@ export function AIHome({
                 )}
               </p>
             </div>
-            <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+            <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 scrollbar-transparent">
               <label className="block text-xs font-normal text-caption dark:text-onDark/65" htmlFor="bind-task-select">
                 Select task
               </label>

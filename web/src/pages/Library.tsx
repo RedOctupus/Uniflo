@@ -58,7 +58,7 @@ function collectionDayKey(raw: string | null | undefined): string {
 }
 
 function collectionDayLabel(dayKey: string): string {
-  return dayKey === "unknown" ? "添加日期未知" : `${dayKey} 添加`;
+  return dayKey === "unknown" ? "Date added unknown" : `${dayKey} added`;
 }
 
 function pathToView(pathname: string, basePath: string): LibraryView {
@@ -303,7 +303,7 @@ export function Library({
     setActionKey("upload");
     try {
       const created = await uploadLibraryFiles(files);
-      toast(`已入库 ${created.length} 个文件`, "ok");
+      toast(`Added ${created.length} files`, "ok");
       await loadCollection();
       openView("collection");
     } catch (error) {
@@ -319,7 +319,7 @@ export function Library({
     setActionKey(key);
     try {
       const record = await importLibrarySourceFile({ root, path });
-      toast(`已导入 ${record.display_name}`, "ok");
+      toast(`Imported ${record.display_name}`, "ok");
       await loadCollection();
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), "err");
@@ -332,7 +332,7 @@ export function Library({
     setActionKey("snapshot:create");
     try {
       const snapshot = await createLibrarySnapshot();
-      toast(`已创建资料库快照 ${snapshot.snapshot_id}`, "ok");
+      toast(`Library snapshot created ${snapshot.snapshot_id}`, "ok");
       await loadSnapshots();
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), "err");
@@ -342,13 +342,13 @@ export function Library({
   };
 
   const restoreSnapshot = async (snapshotId: string) => {
-    if (!window.confirm("恢复快照会覆盖当前 library 的索引、文件和 trash 状态。确认继续？")) {
+    if (!window.confirm("Restoring a snapshot will overwrite the current library index, files, extracted content, and trash state. Continue?")) {
       return;
     }
     setActionKey(`snapshot:restore:${snapshotId}`);
     try {
       await restoreLibrarySnapshot(snapshotId);
-      toast(`已恢复资料库快照 ${snapshotId}`, "ok");
+      toast(`Library snapshot restored ${snapshotId}`, "ok");
       await Promise.all([loadCollection(), loadSnapshots()]);
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), "err");
@@ -358,13 +358,13 @@ export function Library({
   };
 
   const removeSnapshot = async (snapshotId: string) => {
-    if (!window.confirm("删除快照后将无法再用它恢复资料库状态。确认继续？")) {
+    if (!window.confirm("After deleting this snapshot, it cannot be used to restore the library. Continue?")) {
       return;
     }
     setActionKey(`snapshot:delete:${snapshotId}`);
     try {
       await deleteLibrarySnapshot(snapshotId);
-      toast(`已删除资料库快照 ${snapshotId}`, "ok");
+      toast(`Library snapshot deleted ${snapshotId}`, "ok");
       await loadSnapshots();
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), "err");
@@ -422,10 +422,10 @@ export function Library({
       if (kind === "delete") await deleteLibraryFile(file.file_id);
       toast(
         kind === "archive"
-          ? `已归档 ${file.display_name}`
+          ? `Archived ${file.display_name}`
           : kind === "unarchive"
-            ? `已恢复 ${file.display_name}`
-            : `已软删除 ${file.display_name}`,
+            ? `Restored ${file.display_name}`
+            : `Soft-deleted ${file.display_name}`,
         "ok",
       );
       await loadCollection();
@@ -437,15 +437,15 @@ export function Library({
   };
 
   const editTags = async (file: LibraryRecord) => {
-    const next = window.prompt("输入标签，用逗号分隔；留空表示清空标签。", file.tags.join(", "));
+    const next = window.prompt("Enter tags separated by commas. Leave blank to clear tags.", file.tags.join(", "));
     if (next === null) return;
     setActionKey(`tags:${file.file_id}`);
     try {
       const updated = await updateLibraryFileMetadata(file.file_id, { tags: next });
       toast(
         updated.tags.length > 0
-          ? `已更新 ${updated.display_name} 的标签`
-          : `已清空 ${updated.display_name} 的标签`,
+          ? `Updated ${updated.display_name} tags`
+          : `Cleared ${updated.display_name} tags`,
         "ok",
       );
       await loadCollection();
@@ -459,7 +459,7 @@ export function Library({
   const runSourceSearch = async () => {
     const trimmed = sourceSearchQuery.trim();
     if (!trimmed) {
-      setSourceSearchError("请输入文件名关键词");
+      setSourceSearchError("Enter file name keywords");
       return;
     }
     setSourceSearchLoading(true);
@@ -497,9 +497,9 @@ export function Library({
           </div>
         )}
         <div className="flex flex-wrap gap-2 rounded-2xl border border-surface-border bg-surface-card/70 p-2 dark:bg-ink">
-          <TabButton active={view === "collection"} label="馆藏" onClick={() => openView("collection")} />
-          <TabButton active={view === "sources"} label="导入来源" onClick={() => openView("sources")} />
-          <TabButton active={view === "source-search"} label="来源搜索" onClick={() => openView("source-search")} />
+          <TabButton active={view === "collection"} label="Library" onClick={() => openView("collection")} />
+          <TabButton active={view === "sources"} label="Import Sources" onClick={() => openView("sources")} />
+          <TabButton active={view === "source-search"} label="Source Search" onClick={() => openView("source-search")} />
         </div>
       </div>
 
@@ -508,9 +508,9 @@ export function Library({
           <div className="rounded-2xl border border-surface-border bg-white p-4 shadow-sm dark:bg-ink">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
               <div>
-                <p className="font-semibold text-ink dark:text-white">资料库快照</p>
+                <p className="font-semibold text-ink dark:text-white">Library Snapshots</p>
                 <p className="mt-1 text-sm text-ink-muted">
-                  快照会保存当前 library 的 index、files、extracted 和 trash 状态，适合在大批量整理前手动留一个恢复点。
+                  Snapshots save the current library index, files, extracted content, and trash state. Create one before large cleanups so you can restore later.
                 </p>
               </div>
               <div className="flex gap-2">
@@ -520,7 +520,7 @@ export function Library({
                   onClick={() => void loadSnapshots()}
                   disabled={snapshotsLoading || actionKey !== null}
                 >
-                  刷新快照
+                  Refresh snapshots
                 </button>
                 <button
                   type="button"
@@ -528,7 +528,7 @@ export function Library({
                   onClick={() => void createSnapshot()}
                   disabled={actionKey !== null}
                 >
-                  {actionKey === "snapshot:create" ? "创建中..." : "创建快照"}
+                  {actionKey === "snapshot:create" ? "Creating..." : "Create snapshot"}
                 </button>
               </div>
             </div>
@@ -537,9 +537,9 @@ export function Library({
 
             <div className="mt-4 space-y-3">
               {snapshotsLoading && snapshots.length === 0 ? (
-                <p className="text-sm text-ink-muted">正在读取快照...</p>
+                <p className="text-sm text-ink-muted">Loading snapshots...</p>
               ) : snapshots.length === 0 ? (
-                <p className="text-sm text-ink-muted">当前还没有资料库快照。</p>
+                <p className="text-sm text-ink-muted">No library snapshots yet.</p>
               ) : (
                 snapshots.slice(0, 5).map((snapshot) => (
                   <article
@@ -550,13 +550,13 @@ export function Library({
                       <div className="min-w-0 flex-1">
                         <p className="font-medium text-ink dark:text-slate-100">{snapshot.snapshot_id}</p>
                         <p className="mt-1 text-xs text-ink-muted">
-                          {formatTime(snapshot.created_at)} · {snapshot.record_count} 条记录 · active{" "}
+                          {formatTime(snapshot.created_at)} · {snapshot.record_count} records · active{" "}
                           {snapshot.active_count} / archived {snapshot.archived_count} / deleted{" "}
                           {snapshot.deleted_count}
                         </p>
                         {snapshot.restored_at ? (
                           <p className="mt-1 text-xs text-ink-muted">
-                            最近恢复时间：{formatTime(snapshot.restored_at)}
+                            Last restored: {formatTime(snapshot.restored_at)}
                           </p>
                         ) : null}
                       </div>
@@ -567,7 +567,7 @@ export function Library({
                           className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                           onClick={() => void restoreSnapshot(snapshot.snapshot_id)}
                         >
-                          {actionKey === `snapshot:restore:${snapshot.snapshot_id}` ? "恢复中..." : "恢复此快照"}
+                          {actionKey === `snapshot:restore:${snapshot.snapshot_id}` ? "Restoring..." : "Restore this snapshot"}
                         </button>
                         <button
                           type="button"
@@ -575,7 +575,7 @@ export function Library({
                           className="rounded-lg border border-danger/30 px-3 py-2 text-sm font-medium text-danger hover:bg-danger/5"
                           onClick={() => void removeSnapshot(snapshot.snapshot_id)}
                         >
-                          {actionKey === `snapshot:delete:${snapshot.snapshot_id}` ? "删除中..." : "删除快照"}
+                          {actionKey === `snapshot:delete:${snapshot.snapshot_id}` ? "Deleting..." : "Delete snapshot"}
                         </button>
                       </div>
                     </div>
@@ -593,7 +593,7 @@ export function Library({
                   value={collectionQuery}
                   onChange={(event) => setCollectionQuery(event.target.value)}
                   onKeyDown={(event) => event.key === "Enter" && void loadCollection()}
-                  placeholder="多词用空格（需同时命中）；文件名等元数据支持轻微拼写差异；可搜抽取正文"
+                  placeholder="Use spaces for multiple terms; metadata allows minor typos; extracted text is searchable"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none dark:text-white"
                 />
                 <button
@@ -601,7 +601,7 @@ export function Library({
                   className="text-sm font-medium text-brand hover:underline"
                   onClick={() => void loadCollection()}
                 >
-                  搜索
+                  Search
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -615,7 +615,7 @@ export function Library({
                       : "border border-surface-border bg-surface-card text-ink-muted",
                   ].join(" ")}
                 >
-                  {includeArchived ? "包含已归档" : "隐藏已归档"}
+                  {includeArchived ? "Include archived" : "Hide archived"}
                 </button>
                 <button
                   type="button"
@@ -627,7 +627,7 @@ export function Library({
                       : "border border-surface-border bg-surface-card text-ink-muted",
                   ].join(" ")}
                 >
-                  {includeDeleted ? "包含已删除" : "隐藏已删除"}
+                  {includeDeleted ? "Include deleted" : "Hide deleted"}
                 </button>
                 <button
                   type="button"
@@ -635,7 +635,7 @@ export function Library({
                   disabled={actionKey === "upload"}
                   className="btn-brand !py-2"
                 >
-                  {actionKey === "upload" ? "上传中..." : "上传入库"}
+                  {actionKey === "upload" ? "Uploading..." : "Upload to library"}
                 </button>
                 <input
                   ref={fileInputRef}
@@ -656,11 +656,11 @@ export function Library({
 
           {collectionLoading ? (
             <div className="rounded-2xl border border-surface-border bg-white px-6 py-12 text-center text-sm text-ink-muted dark:bg-ink">
-              正在读取馆藏...
+              Loading library...
             </div>
           ) : groupedCollectionItems.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-surface-border bg-surface-card/30 px-6 py-12 text-center text-sm text-ink-muted">
-              当前没有命中的馆藏文件。可以直接上传入库，或去“导入来源”把本地文件复制进资料库。
+              No matching library files. Upload directly or use Import Sources to copy local files into the library.
             </div>
           ) : (
             <div className="space-y-6">
@@ -706,14 +706,14 @@ export function Library({
                                 {file.filename} · {file.mime} · {formatBytes(file.size)}
                               </p>
                               <p className="mt-1 text-xs text-ink-muted">
-                                添加 {formatTime(file.created_at)} · 更新 {formatTime(file.updated_at)}
+                                added {formatTime(file.created_at)} · Updated {formatTime(file.updated_at)}
                               </p>
                               {file.source ? (
-                                <p className="mt-2 break-all text-xs text-ink-muted">来源: {file.source}</p>
+                                <p className="mt-2 break-all text-xs text-ink-muted">Source: {file.source}</p>
                               ) : null}
                               {file.deleted_at ? (
                                 <p className="mt-2 text-xs text-danger">
-                                  已软删除，计划清理时间: {formatTime(file.purge_after)}
+                                  Soft-deleted, scheduled purge: {formatTime(file.purge_after)}
                                 </p>
                               ) : null}
                               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -727,7 +727,7 @@ export function Library({
                                     </span>
                                   ))
                                 ) : (
-                                  <span className="text-xs text-ink-muted">暂无标签</span>
+                                  <span className="text-xs text-ink-muted">No tags</span>
                                 )}
                               </div>
                               {(file.snippet || file.preview) && (
@@ -743,7 +743,7 @@ export function Library({
                                 className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                                 onClick={() => void toggleExpanded(file.file_id)}
                               >
-                                {expandedFileId === file.file_id ? "收起内容" : "查看内容"}
+                                {expandedFileId === file.file_id ? "Collapse content" : "View content"}
                               </button>
                               <button
                                 type="button"
@@ -751,7 +751,7 @@ export function Library({
                                 className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                                 onClick={() => void triggerDownload(file)}
                               >
-                                {actionKey === `download:${file.file_id}` ? "下载中..." : "下载原件"}
+                                {actionKey === `download:${file.file_id}` ? "Downloading..." : "Download original"}
                               </button>
                               {file.status !== "deleted" ? (
                                 <button
@@ -760,7 +760,7 @@ export function Library({
                                   className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                                   onClick={() => void editTags(file)}
                                 >
-                                  {actionKey === `tags:${file.file_id}` ? "保存中..." : "编辑标签"}
+                                  {actionKey === `tags:${file.file_id}` ? "Saving..." : "Edit tags"}
                                 </button>
                               ) : null}
                               {file.status === "active" ? (
@@ -770,7 +770,7 @@ export function Library({
                                   className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                                   onClick={() => void mutateFile("archive", file)}
                                 >
-                                  归档
+                                  Archive
                                 </button>
                               ) : null}
                               {file.status === "archived" ? (
@@ -780,7 +780,7 @@ export function Library({
                                   className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                                   onClick={() => void mutateFile("unarchive", file)}
                                 >
-                                  恢复
+                                  Restore
                                 </button>
                               ) : null}
                               {file.status !== "deleted" ? (
@@ -790,7 +790,7 @@ export function Library({
                                   className="rounded-lg border border-danger/30 px-3 py-2 text-sm font-medium text-danger hover:bg-danger/5"
                                   onClick={() => void mutateFile("delete", file)}
                                 >
-                                  软删除
+                                  Soft Delete
                                 </button>
                               ) : null}
                             </div>
@@ -798,9 +798,9 @@ export function Library({
 
                           {expandedFileId === file.file_id ? (
                             <div className="mt-4 rounded-xl border border-surface-border bg-surface-card/40 p-4">
-                              <p className="mb-2 text-xs font-semibold text-ink-muted">抽取内容</p>
+                              <p className="mb-2 text-xs font-semibold text-ink-muted">Extracted content</p>
                               <pre className="max-h-80 overflow-auto whitespace-pre-wrap text-sm leading-6 text-ink dark:text-slate-100">
-                                {contentLoading ? "正在读取内容..." : expandedContent || "(空内容)"}
+                                {contentLoading ? "Loading content..." : expandedContent || "(empty content)"}
                               </pre>
                             </div>
                           ) : null}
@@ -819,23 +819,23 @@ export function Library({
         <section className="space-y-5">
           <div className="rounded-2xl border border-surface-border bg-white p-4 shadow-sm dark:bg-ink">
             <p className="text-sm text-ink-muted">
-              这里只显示允许导入的来源根：workspace、home 和额外挂载根。media 与 data 不作为用户资料来源，不会出现在这里。
+              Only allowed import roots are shown here: workspace, home, and extra mounted roots. Media and data roots are not shown as user document sources.
             </p>
           </div>
 
           <div className="rounded-2xl border border-surface-border bg-white p-4 shadow-sm dark:bg-ink">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <label className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-sm font-medium text-ink dark:text-slate-100">来源根目录</span>
+                <span className="text-sm font-medium text-ink dark:text-slate-100">Source root</span>
                 <select
                   value={sourceRootId}
                   onChange={(event) => persistSourceRoot(event.target.value)}
                   className="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none dark:bg-ink dark:text-slate-100"
                 >
                   {rootsLoad === "pending" && sourceRoots.length === 0 ? (
-                    <option value={sourceRootId}>加载中...</option>
+                    <option value={sourceRootId}>Loading...</option>
                   ) : sourceRoots.length === 0 ? (
-                    <option value="workspace">无可用来源根</option>
+                    <option value="workspace">No available source roots</option>
                   ) : (
                     sourceRoots.map((root) => (
                       <option key={root.id} value={root.id}>
@@ -851,29 +851,29 @@ export function Library({
                   className="rounded-xl border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                   onClick={() => void refetchRoots()}
                 >
-                  刷新来源根
+                  Refresh source roots
                 </button>
                 <button
                   type="button"
                   className="rounded-xl border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                   onClick={() => void loadSourceList()}
                 >
-                  刷新目录
+                  Refresh directory
                 </button>
               </div>
             </div>
 
             <p className="mt-3 rounded-xl border border-surface-border bg-surface-card/70 px-4 py-3 text-sm text-ink-muted">
-              <span className="block">{sourceRootMeta?.description ?? "服务端允许的本地来源目录。"}</span>
+              <span className="block">{sourceRootMeta?.description ?? "Local source directory allowed by the server."}</span>
               <span className="mt-1 block break-all">
-                根路径:{" "}
+                Root path:{" "}
                 <code className="text-ink dark:text-slate-100">
                   {sourceRootAbs[sourceRootId] ?? sourceRootMeta?.path ?? ""}
                 </code>
               </span>
               {sourcePath ? (
                 <span className="mt-1 block break-all">
-                  当前目录: <code className="text-ink dark:text-slate-100">{sourcePath}</code>
+                  Current directory: <code className="text-ink dark:text-slate-100">{sourcePath}</code>
                 </span>
               ) : null}
             </p>
@@ -884,7 +884,7 @@ export function Library({
                 className="font-medium text-brand hover:underline"
                 onClick={() => setSourcePath("")}
               >
-                根目录
+                Root
               </button>
               {sourceCrumbs.map((crumb, index) => {
                 const nextPath = sourceCrumbs.slice(0, index + 1).join("/");
@@ -912,17 +912,17 @@ export function Library({
 
           <div className="overflow-hidden rounded-2xl border border-surface-border bg-white shadow-sm dark:bg-ink">
             {sourceLoading ? (
-              <p className="px-4 py-10 text-center text-sm text-ink-muted">正在读取目录...</p>
+              <p className="px-4 py-10 text-center text-sm text-ink-muted">Loading directory...</p>
             ) : sourceEntries.length === 0 ? (
-              <p className="px-4 py-10 text-center text-sm text-ink-muted">当前目录为空，或暂时无法读取。</p>
+              <p className="px-4 py-10 text-center text-sm text-ink-muted">This directory is empty or temporarily unreadable.</p>
             ) : (
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-surface-border bg-surface-card/60 text-xs font-semibold text-ink-muted">
                   <tr>
-                    <th className="px-4 py-3">名称</th>
-                    <th className="px-4 py-3">类型</th>
-                    <th className="px-4 py-3">大小</th>
-                    <th className="px-4 py-3">操作</th>
+                    <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3">Type</th>
+                    <th className="px-4 py-3">Size</th>
+                    <th className="px-4 py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -938,7 +938,7 @@ export function Library({
                             setSourcePath(parts.join("/"));
                           }}
                         >
-                          返回上级目录
+                          Back to parent directory
                         </button>
                       </td>
                     </tr>
@@ -961,7 +961,7 @@ export function Library({
                             entry.name
                           )}
                         </td>
-                        <td className="px-4 py-3 text-ink-muted">{entry.type === "dir" ? "目录" : "文件"}</td>
+                        <td className="px-4 py-3 text-ink-muted">{entry.type === "dir" ? "Directory" : "File"}</td>
                         <td className="px-4 py-3 text-ink-muted">
                           {entry.type === "file" ? formatBytes(entry.size) : "-"}
                         </td>
@@ -973,7 +973,7 @@ export function Library({
                               className="rounded-lg border border-surface-border px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-brand hover:text-brand"
                               onClick={() => void importFromSource(sourceRootId, relativePath)}
                             >
-                              {actionKey === key ? "导入中..." : "导入到馆藏"}
+                              {actionKey === key ? "Importing..." : "Import to library"}
                             </button>
                           ) : (
                             <span className="text-xs text-ink-muted">-</span>
@@ -987,7 +987,7 @@ export function Library({
             )}
             {sourceTruncated ? (
               <p className="border-t border-surface-border px-4 py-2 text-xs text-ink-muted">
-                当前目录列表已截断，请继续进入子目录查看。
+                This directory listing is truncated. Open subfolders to see more.
               </p>
             ) : null}
           </div>
@@ -998,23 +998,23 @@ export function Library({
         <section className="space-y-5">
           <div className="rounded-2xl border border-surface-border bg-white p-4 shadow-sm dark:bg-ink">
             <p className="text-sm text-ink-muted">
-              来源搜索只在允许导入的来源根内做文件名搜索。命中后可以直接复制进馆藏，原文件不会被移动或改写。
+              Source Search only searches file names inside allowed import roots. Matches can be copied into the library without moving or modifying the original files.
             </p>
           </div>
 
           <div className="rounded-2xl border border-surface-border bg-white p-4 shadow-sm dark:bg-ink">
             <div className="flex flex-col gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-sm font-medium text-ink dark:text-slate-100">搜索范围</span>
+                <span className="text-sm font-medium text-ink dark:text-slate-100">Search scope</span>
                 <select
                   value={sourceSearchRootId}
                   onChange={(event) => persistSourceSearchRoot(event.target.value)}
                   className="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none dark:bg-ink dark:text-slate-100"
                 >
                   {rootsLoad === "pending" && sourceRoots.length === 0 ? (
-                    <option value={sourceSearchRootId}>加载中...</option>
+                    <option value={sourceSearchRootId}>Loading...</option>
                   ) : sourceRoots.length === 0 ? (
-                    <option value="workspace">无可用来源根</option>
+                    <option value="workspace">No available source roots</option>
                   ) : (
                     sourceRoots.map((root) => (
                       <option key={root.id} value={root.id}>
@@ -1025,7 +1025,7 @@ export function Library({
                 </select>
               </label>
               <p className="text-xs text-ink-muted">
-                当前根路径:{" "}
+                Current root path:{" "}
                 <code className="text-ink dark:text-slate-100">{sourceSearchRootMeta?.path ?? ""}</code>
               </p>
 
@@ -1035,7 +1035,7 @@ export function Library({
                   value={sourceSearchQuery}
                   onChange={(event) => setSourceSearchQuery(event.target.value)}
                   onKeyDown={(event) => event.key === "Enter" && void runSourceSearch()}
-                  placeholder="输入来源文件名关键词"
+                  placeholder="Enter source file name keywords"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none dark:text-white"
                 />
                 <button
@@ -1043,7 +1043,7 @@ export function Library({
                   className="text-sm font-medium text-brand hover:underline"
                   onClick={() => void runSourceSearch()}
                 >
-                  搜索
+                  Search
                 </button>
               </div>
             </div>
@@ -1057,17 +1057,17 @@ export function Library({
 
           <p className="text-sm text-ink-muted">
             {sourceSearchRan && !sourceSearchLoading
-              ? `命中 ${sourceSearchHits.length} 个文件，扫描约 ${sourceSearchScanned} 个文件${sourceSearchTruncated ? "（已触发扫描上限）" : ""}`
-              : "按文件名搜索来源目录。"}
+              ? `Found ${sourceSearchHits.length} files, scanned about ${sourceSearchScanned} files${sourceSearchTruncated ? " (scan limit reached)" : ""}`
+              : "Search source directories by file name."}
           </p>
 
           {sourceSearchLoading ? (
             <div className="rounded-2xl border border-surface-border bg-white px-6 py-12 text-center text-sm text-ink-muted shadow-sm dark:bg-ink">
-              正在搜索来源目录...
+              Searching source directories...
             </div>
           ) : sourceSearchRan && sourceSearchHits.length === 0 && !sourceSearchError ? (
             <div className="rounded-2xl border border-dashed border-surface-border bg-surface-card/30 px-6 py-12 text-center text-sm text-ink-muted">
-              没有命中结果，可以缩短关键词或切换来源根目录。
+              No results. Try shorter keywords or switch source roots.
             </div>
           ) : sourceSearchHits.length > 0 ? (
             <ul className="space-y-3">
@@ -1083,7 +1083,7 @@ export function Library({
                         <p className="font-semibold text-ink dark:text-slate-100">{hit.name}</p>
                         <p className="mt-1 break-all text-sm text-ink-muted">{hit.path}</p>
                         <p className="mt-1 text-xs text-ink-muted">
-                          {formatBytes(hit.size)} · 修改时间 {formatTime(new Date(hit.mtime * 1000).toISOString())}
+                          {formatBytes(hit.size)} · Modified {formatTime(new Date(hit.mtime * 1000).toISOString())}
                         </p>
                       </div>
                       <button
@@ -1092,7 +1092,7 @@ export function Library({
                         className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
                         onClick={() => void importFromSource(sourceSearchRootId, hit.path)}
                       >
-                        {actionKey === key ? "导入中..." : "导入到馆藏"}
+                        {actionKey === key ? "Importing..." : "Import to library"}
                       </button>
                     </div>
                   </li>

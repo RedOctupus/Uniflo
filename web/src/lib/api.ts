@@ -79,6 +79,7 @@ export type ChatSearchOptions = {
   enableWebSearch?: boolean;
   enableWorkspaceSearch?: boolean;
   workspaceRootId?: string;
+  workspaceSubpath?: string;
   workspaceId?: string;
   recordRunsInWorkspace?: boolean;
   taskWorkspaceMode?: boolean;
@@ -89,6 +90,19 @@ export type ChatSearchOptions = {
   /** 为 true 时不请求 /api/render/markdown（大段正文避免二次请求与超时） */
   skipClientMarkdownRender?: boolean;
 };
+
+function workspaceScopeForRequest(search?: ChatSearchOptions): {
+  rootId?: string;
+  subpath?: string;
+} {
+  if (!search || search.enableWorkspaceSearch === false) return {};
+  const rootId = search.workspaceRootId?.trim();
+  const subpath = search.workspaceSubpath?.trim();
+  return {
+    ...(rootId ? { rootId } : {}),
+    ...(subpath ? { subpath } : {}),
+  };
+}
 
 export type HealthInfo = {
   status: string;
@@ -232,7 +246,9 @@ export async function chatCompletionNonStream(
   if (opts?.fancyHtml) body.uniflo_render = "fancy_html";
   if (opts?.enableWebSearch !== undefined) body.enable_web_search = opts.enableWebSearch;
   if (opts?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = opts.enableWorkspaceSearch;
-  if (opts?.workspaceRootId) body.workspace_root_id = opts.workspaceRootId;
+  const workspaceScope = workspaceScopeForRequest(opts);
+  if (workspaceScope.rootId) body.workspace_root_id = workspaceScope.rootId;
+  if (workspaceScope.subpath) body.workspace_subpath = workspaceScope.subpath;
   if (opts?.workspaceId) body.workspace_id = opts.workspaceId;
   if (opts?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = opts.recordRunsInWorkspace;
   if (opts?.taskWorkspaceMode !== undefined) body.task_workspace_mode = opts.taskWorkspaceMode;
@@ -437,7 +453,9 @@ export async function* chatCompletionStream(
   const includeRaw = search?.includeRawPayload !== false;
   if (search?.enableWebSearch !== undefined) body.enable_web_search = search.enableWebSearch;
   if (search?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = search.enableWorkspaceSearch;
-  if (search?.workspaceRootId) body.workspace_root_id = search.workspaceRootId;
+  const workspaceScope = workspaceScopeForRequest(search);
+  if (workspaceScope.rootId) body.workspace_root_id = workspaceScope.rootId;
+  if (workspaceScope.subpath) body.workspace_subpath = workspaceScope.subpath;
   if (search?.workspaceId) body.workspace_id = search.workspaceId;
   if (search?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = search.recordRunsInWorkspace;
   if (search?.taskWorkspaceMode !== undefined) body.task_workspace_mode = search.taskWorkspaceMode;
@@ -1086,7 +1104,9 @@ export async function chatMultipart(
   if (search?.enableWorkspaceSearch !== undefined) {
     fd.append("enable_workspace_search", search.enableWorkspaceSearch ? "true" : "false");
   }
-  if (search?.workspaceRootId) fd.append("workspace_root_id", search.workspaceRootId);
+  const workspaceScope = workspaceScopeForRequest(search);
+  if (workspaceScope.rootId) fd.append("workspace_root_id", workspaceScope.rootId);
+  if (workspaceScope.subpath) fd.append("workspace_subpath", workspaceScope.subpath);
   if (search?.workspaceId) fd.append("workspace_id", search.workspaceId);
   if (search?.recordRunsInWorkspace !== undefined) {
     fd.append("record_workspace_runs", search.recordRunsInWorkspace ? "true" : "false");
@@ -2668,4 +2688,295 @@ export async function dbmsListSessionRuns(
     throw new Error(_dbmsJsonError(json, "读取会话 Runs 失败"));
   }
   return (json as { data: { items: DbmsChatRunRow[]; total: number; page: number; size: number } }).data;
+}
+
+// ===== Task 19: Runtime Config API =====
+
+/** Provider info from backend (masked, no api_key) */
+export type ProviderInfo = {
+  configured: boolean;
+  api_base?: string | null;
+};
+
+/** MCP server info from config */
+export type MCPServerInfo = {
+  name: string;
+  type: "stdio" | "sse" | "streamableHttp";
+  enabled: boolean;
+};
+
+/** Meta info about config */
+export type ConfigMeta = {
+  config_path: string;
+  restart_required_fields: string[];
+};
+
+/** Agent 配置 */
+export type AgentsConfig = {
+  provider: string;
+  model: string;
+  workspace: string;
+  temperature: number;
+  max_tokens: number;
+  timezone: string;
+  context_window_tokens: number;
+  max_tool_results: number;
+  max_iterations: number;
+  retry_mode: string;
+};
+
+/** API 配置 */
+export type ApiConfig = {
+  port: number;
+  host: string;
+  timeout: number;
+};
+
+/** DBMS 配置 */
+export type DbmsConfig = {
+  enabled: boolean;
+  ui_auth_scope: string;
+  require_auth_for_chat: boolean;
+};
+
+/** MCP 配置 */
+export type McpConfig = {
+  servers: MCPServerInfo[];
+};
+
+export type ConfigResponse = {
+  meta: ConfigMeta;
+  agents: AgentsConfig;
+  api: ApiConfig;
+  providers: Record<string, ProviderInfo>;
+  dbms: DbmsConfig;
+  mcp: McpConfig;
+  tools?: {
+    mcp_servers?: Record<string, { enabled: boolean }>;
+    disabled_skills?: string[];
+  };
+  storage?: {
+    assets_roots?: string[];
+  };
+};
+
+/** 可编辑的配置节 */
+export type ConfigEditableSection = "agents" | "api" | "providers" | "dbms" | "tools" | "storage";
+
+export type ConfigPayload = {
+  agents?: Partial<AgentsConfig>;
+  api?: Partial<ApiConfig>;
+  providers?: Record<string, { api_key?: string }>;
+  dbms?: Partial<DbmsConfig>;
+  tools?: {
+    disabled_skills?: string[];
+  };
+  storage?: {
+    assets_roots?: string[];
+  };
+};
+
+export async function fetchConfig(): Promise<ConfigResponse | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/config`);
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; data?: ConfigResponse };
+    return j.ok ? j.data ?? null : null;
+  } catch { return null; }
+}
+
+export async function saveConfig(config: ConfigPayload): Promise<{ 
+  ok: boolean; 
+  success?: boolean;
+  requires_restart?: boolean; 
+  affected_fields?: string[];
+  warnings?: string[];
+  message?: string;
+  error?: string;
+}> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config),
+    });
+    if (!r.ok) {
+      const text = await r.text();
+      return { ok: false, error: text || `HTTP ${r.status}` };
+    }
+    const j = await r.json() as { 
+      ok?: boolean; 
+      success?: boolean;
+      requires_restart?: boolean; 
+      affected_fields?: string[];
+      warnings?: string[];
+      message?: string;
+      error?: string;
+    };
+    return { 
+      ok: j.ok ?? j.success ?? true, 
+      success: j.success ?? j.ok ?? true,
+      requires_restart: j.requires_restart, 
+      affected_fields: j.affected_fields,
+      warnings: j.warnings,
+      message: j.message,
+      error: j.error,
+    };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+// ===== Task 20: Cron Tasks API =====
+export type CronTaskSchedule = { display: string };
+export type CronTaskPayload = {
+  kind: "system_event" | "agent";
+  message_preview: string;
+  deliver?: boolean;
+  channel?: string;
+};
+export type CronTaskState = {
+  next_run_display?: string;
+  last_run_display?: string;
+  last_status?: "ok" | "error" | "skipped";
+  last_error?: string;
+  run_history: {
+    run_at_display: string;
+    status: "ok" | "error" | "skipped";
+    duration_ms?: number;
+    error?: string;
+  }[];
+};
+export type CronTask = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  is_system: boolean;
+  schedule: CronTaskSchedule;
+  payload: CronTaskPayload;
+  state: CronTaskState;
+};
+export type CronServiceStatus = { enabled: boolean; jobs_count: number };
+export type ListCronTasksResponse = { tasks: CronTask[]; service_status: CronServiceStatus };
+
+export async function fetchCronTasks(): Promise<ListCronTasksResponse | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks`);
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; data?: ListCronTasksResponse };
+    return j.ok ? j.data ?? null : null;
+  } catch { return null; }
+}
+
+export async function enableCronTask(taskId: string, enabled: boolean): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks/${encodeURIComponent(taskId)}/enable`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    const j = await r.json() as { ok?: boolean };
+    return r.ok && j.ok === true;
+  } catch { return false; }
+}
+
+export async function deleteCronTask(taskId: string): Promise<{ result: "removed" | "protected" | "not_found" } | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; result?: "removed" | "protected" | "not_found" };
+    return j.ok ? { result: j.result ?? "removed" } : null;
+  } catch { return null; }
+}
+
+export async function runCronTask(taskId: string, _async: boolean): Promise<{ success: boolean; error?: string } | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks/${encodeURIComponent(taskId)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ async: _async }),
+    });
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; success?: boolean; error?: string };
+    return j.ok ? { success: j.success ?? true, error: j.error } : null;
+  } catch { return null; }
+}
+
+// ===== MCP Server API (Task 20) =====
+export type {
+  MCPTransportType,
+  MCPServerSummary,
+  MCPServerConfig,
+  MCPServerPayload,
+  MCPTestResult,
+} from "@/types/mcp";
+
+export async function fetchMCPServers(): Promise<{ ok: boolean; data: { servers: import("@/types/mcp").MCPServerSummary[] }; error?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers`);
+    if (!r.ok) return { ok: false, data: { servers: [] }, error: `HTTP ${r.status}` };
+    const j = await r.json() as { ok?: boolean; data?: { servers?: import("@/types/mcp").MCPServerSummary[] }; error?: string };
+    return { ok: j.ok ?? false, data: { servers: j.data?.servers ?? [] }, error: j.error };
+  } catch (e) {
+    return { ok: false, data: { servers: [] }, error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function fetchMCPServer(name: string): Promise<{ ok: boolean; data?: import("@/types/mcp").MCPServerConfig; error?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}`);
+    if (!r.ok) return { ok: false, error: `HTTP ${r.status}` };
+    const j = await r.json() as { ok?: boolean; data?: import("@/types/mcp").MCPServerConfig; error?: string };
+    return { ok: j.ok ?? false, data: j.data, error: j.error };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function createMCPServer(server: import("@/types/mcp").MCPServerPayload): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(server),
+    });
+    const j = await r.json() as { ok?: boolean; message?: string };
+    return { ok: j.ok ?? false, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function updateMCPServer(name: string, server: Partial<import("@/types/mcp").MCPServerPayload>): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(server),
+    });
+    const j = await r.json() as { ok?: boolean; message?: string };
+    return { ok: j.ok ?? false, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function deleteMCPServer(name: string): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}`, { method: "DELETE" });
+    const j = await r.json() as { ok?: boolean; message?: string };
+    return { ok: j.ok ?? false, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function testMCPServer(name: string): Promise<{ ok: boolean; data?: import("@/types/mcp").MCPTestResult; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}/test`, { method: "POST" });
+    const j = await r.json() as { ok?: boolean; data?: import("@/types/mcp").MCPTestResult; message?: string };
+    return { ok: j.ok ?? false, data: j.data, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
 }

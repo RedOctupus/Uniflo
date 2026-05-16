@@ -552,6 +552,12 @@ def serve(
     bus = MessageBus()
     provider = _make_provider(runtime_config)
     session_manager = SessionManager(runtime_config.workspace_path)
+    
+    # Create cron service for API server mode
+    from uniflo.cron.service import CronService
+    cron_store_path = runtime_config.workspace_path / "cron" / "jobs.json"
+    cron_service = CronService(cron_store_path)
+    
     agent_loop = AgentLoop(
         bus=bus,
         provider=provider,
@@ -574,6 +580,7 @@ def serve(
         session_ttl_minutes=runtime_config.agents.defaults.session_ttl_minutes,
         consolidation_ratio=runtime_config.agents.defaults.consolidation_ratio,
         tools_config=runtime_config.tools,
+        cron_service=cron_service,
     )
 
     model_name = runtime_config.agents.defaults.model
@@ -623,6 +630,7 @@ def serve(
         model_name=model_name,
         request_timeout=timeout,
         runtime_config=runtime_config,
+        cron_service=cron_service,
     )
     if api_app.get("web_dist"):
         console.print(
@@ -638,9 +646,17 @@ def serve(
 
     async def on_startup(_app):
         await agent_loop._connect_mcp()
+        # 启动 cron service
+        if hasattr(cron_service, 'start') and asyncio.iscoroutinefunction(cron_service.start):
+            await cron_service.start()
+        elif hasattr(cron_service, 'start'):
+            cron_service.start()
 
     async def on_cleanup(_app):
         await agent_loop.close_mcp()
+        # 停止 cron service
+        if hasattr(cron_service, 'stop'):
+            cron_service.stop()
 
     api_app.on_startup.append(on_startup)
     api_app.on_cleanup.append(on_cleanup)

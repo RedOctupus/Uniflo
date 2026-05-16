@@ -13,7 +13,7 @@ import os
 import shutil
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import aiohttp
@@ -112,6 +112,30 @@ def _workspace_root_id_from_value(value: Any) -> str | None:
         return None
     rid = value.strip()
     return rid or None
+
+
+def _workspace_subpath_from_value(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    subpath = value.strip()
+    return subpath or None
+
+
+def _normalize_workspace_subpath_for_scope(subpath: str | None) -> str | None:
+    if not subpath:
+        return None
+    raw = subpath.strip()
+    if not raw:
+        return None
+    win = PureWindowsPath(raw)
+    posix = PurePosixPath(raw.replace("\\", "/"))
+    if win.is_absolute() or win.drive or posix.is_absolute():
+        raise ValueError("workspace_subpath must be a relative directory path")
+    rel = raw.replace("\\", "/").strip("/")
+    parts = [part for part in rel.split("/") if part]
+    if any(part in (".", "..") for part in parts):
+        raise ValueError("workspace_subpath cannot contain '.' or '..' segments")
+    return "/".join(parts) if parts else None
 
 
 def _api_session_key(session_id: str | None) -> str:
@@ -314,7 +338,19 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
 
 async def _parse_multipart(
     request: web.Request,
-) -> tuple[str, list[str], str | None, str | None, str | None, Any, Any, str | None, bool, bool]:
+) -> tuple[
+    str,
+    list[str],
+    str | None,
+    str | None,
+    str | None,
+    Any,
+    Any,
+    str | None,
+    str | None,
+    bool,
+    bool,
+]:
     """Parse multipart/form-data."""
     media_dir = get_media_dir("api")
     reader = await request.multipart()
@@ -325,6 +361,7 @@ async def _parse_multipart(
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    workspace_subpath: str | None = None
     omit_workspace_run_ledger = False
     task_workspace_mode = False
     media_paths: list[str] = []
@@ -350,6 +387,8 @@ async def _parse_multipart(
             enable_ws = (await part.read()).decode("utf-8").strip()
         elif part.name == "workspace_root_id":
             workspace_root_id = _workspace_root_id_from_value((await part.read()).decode("utf-8"))
+        elif part.name == "workspace_subpath":
+            workspace_subpath = _workspace_subpath_from_value((await part.read()).decode("utf-8"))
         elif part.name == "omit_workspace_run_ledger":
             raw = (await part.read()).decode("utf-8").strip().lower()
             omit_workspace_run_ledger = raw in ("1", "true", "yes", "on")
@@ -381,6 +420,7 @@ async def _parse_multipart(
         enable_web,
         enable_ws,
         workspace_root_id,
+        workspace_subpath,
         omit_workspace_run_ledger,
         task_workspace_mode,
     )
@@ -456,6 +496,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    workspace_subpath: str | None = None
     multipart_suppress_workspace_ledger = False
     json_record_runs_in_workspace: bool | None = None
     task_workspace_mode = False
@@ -470,6 +511,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 enable_web,
                 enable_ws,
                 workspace_root_id,
+                workspace_subpath,
                 multipart_suppress_workspace_ledger,
                 task_workspace_mode,
             ) = await _parse_multipart(
@@ -490,6 +532,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             enable_web = body.get("enable_web_search")
             enable_ws = body.get("enable_workspace_search")
             workspace_root_id = _workspace_root_id_from_value(body.get("workspace_root_id"))
+            workspace_subpath = _workspace_subpath_from_value(body.get("workspace_subpath"))
             _rr = body.get("record_runs_in_workspace")
             if _rr is not None:
                 if not isinstance(_rr, bool):
@@ -528,14 +571,24 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
 
     tools_override: ToolRegistry | None = None
     effective_workspace_root: Path | None = None
-    if workspace_root_id and workspace_root_id.strip().lower() != "workspace":
+    workspace_search_enabled = _truthy_request_flag(enable_ws, True)
+    should_scope_workspace = workspace_search_enabled and (
+        bool(workspace_subpath)
+        or bool(workspace_root_id and workspace_root_id.strip().lower() != "workspace")
+    )
+    if should_scope_workspace:
         try:
             tools_override, effective_workspace_root = _chat_tools_for_workspace_root(
                 agent_loop.tools,
                 request,
                 workspace_root_id,
+                workspace_subpath,
             )
         except ValueError as e:
+            return _error_json(400, str(e))
+        except FileNotFoundError as e:
+            return _error_json(404, str(e))
+        except NotADirectoryError as e:
             return _error_json(400, str(e))
 
     disabled_tools = _disabled_tools_for_search_flags(enable_web, enable_ws)
@@ -1442,12 +1495,19 @@ def _chat_tools_for_workspace_root(
     base_tools: ToolRegistry,
     request: web.Request,
     root_id: str | None,
+    subpath: str | None = None,
 ) -> tuple[ToolRegistry | None, Path | None]:
-    """Return per-request read/search tools rooted at the Storage selection."""
-    if not root_id or root_id.strip().lower() == "workspace":
+    """Return per-request read/search tools rooted at the selected folder scope."""
+    rel = _normalize_workspace_subpath_for_scope(subpath)
+    if not rel and (not root_id or root_id.strip().lower() == "workspace"):
         return None, None
 
-    root = _resolve_browser_root(request, root_id)
+    base = _resolve_browser_root(request, root_id or "workspace")
+    root = _safe_subpath(base, rel or "")
+    if not root.exists():
+        raise FileNotFoundError("workspace_subpath does not exist")
+    if not root.is_dir():
+        raise NotADirectoryError("workspace_subpath must point to a directory")
     tools = base_tools.clone()
     tools.register(ReadFileTool(workspace=root, allowed_dir=root))
     tools.register(ListDirTool(workspace=root, allowed_dir=root))
@@ -3859,6 +3919,422 @@ def _mount_web_ui(app: web.Application, root: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Task 19: Runtime Config APIs
+# ---------------------------------------------------------------------------
+
+async def handle_get_config(request: web.Request) -> web.Response:
+    """GET /api/config - 获取当前运行时配置（供前端设置页使用）"""
+    from uniflo.config.loader import load_config, get_config_path
+    try:
+        config = load_config()
+        config_path = get_config_path()
+        
+        # 定义哪些字段修改后需要重启
+        restart_required_fields = [
+            "agents.workspace",  # 工作区修改需要重启
+            "api.port",        # 端口修改需要重启
+            "api.host",        # 绑定地址修改需要重启
+            "dbms.enabled",    # DBMS 开关需要重启
+        ]
+        
+        # 构建 providers 信息（脱敏，只返回是否配置）
+        providers_info = {}
+        if hasattr(config, 'providers') and config.providers:
+            for name in dir(config.providers):
+                if name.startswith("_"):
+                    continue
+                provider_cfg = getattr(config.providers, name, None)
+                # 只包含有 api_key 属性的 ProviderConfig 对象
+                if provider_cfg and hasattr(provider_cfg, "api_key"):
+                    has_key = bool(getattr(provider_cfg, "api_key", None))
+                    api_base = getattr(provider_cfg, "api_base", None)
+                    providers_info[name] = {
+                        "configured": has_key,
+                        "api_base": api_base,
+                    }
+        
+        # 构建 MCP 服务器列表
+        mcp_servers = []
+        tools_cfg = getattr(config, 'tools', None)
+        if tools_cfg and getattr(tools_cfg, 'mcp_servers', None):
+            for name, cfg in tools_cfg.mcp_servers.items():
+                server_type = getattr(cfg, "type", "stdio")
+                if server_type not in ("stdio", "sse", "streamableHttp"):
+                    server_type = "stdio"
+                mcp_servers.append({
+                    "name": name,
+                    "type": server_type,
+                    "enabled": getattr(cfg, "enabled", True),
+                })
+        
+        return web.json_response({
+            "ok": True,
+            "data": {
+                "meta": {
+                    "config_path": str(config_path),
+                    "restart_required_fields": restart_required_fields,
+                },
+                "agents": {
+                    "provider": config.agents.defaults.provider,
+                    "model": config.agents.defaults.model,
+                    "workspace": config.agents.defaults.workspace,
+                    "temperature": config.agents.defaults.temperature,
+                    "max_tokens": config.agents.defaults.max_tokens,
+                    "timezone": config.agents.defaults.timezone,
+                    "context_window_tokens": config.agents.defaults.context_window_tokens,
+                    "max_tool_results": config.agents.defaults.max_tool_result_chars,
+                    "max_iterations": config.agents.defaults.max_tool_iterations,
+                    "retry_mode": config.agents.defaults.provider_retry_mode,
+                },
+                "api": {
+                    "port": config.api.port,
+                    "host": config.api.host,
+                    "timeout": config.api.timeout,
+                },
+                "providers": providers_info,
+                "dbms": {
+                    "enabled": config.dbms.enabled,
+                    "ui_auth_scope": config.dbms.ui_auth_scope,
+                    "require_auth_for_chat": config.dbms.require_auth_for_chat,
+                },
+                "mcp": {
+                    "servers": mcp_servers,
+                },
+                "tools": {
+                    "mcp_servers": {name: {"enabled": getattr(cfg, "enabled", True)} 
+                                    for name, cfg in (getattr(config, 'tools', None) and getattr(config.tools, 'mcp_servers', None) or {}).items()},
+                    "disabled_skills": getattr(config.agents.defaults, 'disabled_skills', None) or [],
+                },
+                "storage": {
+                    "assets_roots": (getattr(config, 'storage', None) and config.storage.assets_roots) or [],
+                },
+            }
+        })
+    except Exception as e:
+        logger.error(f"Failed to load config: {e}")
+        return _error_json(500, "Failed to load configuration")
+
+
+async def handle_save_config(request: web.Request) -> web.Response:
+    """POST /api/config - 保存运行时配置"""
+    from uniflo.config.loader import load_config, save_config
+    try:
+        body = await request.json()
+        config = load_config()
+        
+        affected_fields = []
+        warnings = []
+        
+        # Update agent config (新格式: agents直接包含字段)
+        if "agents" in body:
+            agents = body["agents"]
+            if "provider" in agents:
+                config.agents.defaults.provider = agents["provider"]
+                affected_fields.append("agents.provider")
+            if "model" in agents:
+                config.agents.defaults.model = agents["model"]
+                affected_fields.append("agents.model")
+            if "workspace" in agents:
+                config.agents.defaults.workspace = agents["workspace"]
+                affected_fields.append("agents.workspace")
+            if "temperature" in agents:
+                config.agents.defaults.temperature = float(agents["temperature"])
+                affected_fields.append("agents.temperature")
+            if "max_tokens" in agents:
+                config.agents.defaults.max_tokens = int(agents["max_tokens"])
+                affected_fields.append("agents.max_tokens")
+            if "timezone" in agents:
+                config.agents.defaults.timezone = agents["timezone"]
+                affected_fields.append("agents.timezone")
+            if "context_window_tokens" in agents:
+                config.agents.defaults.context_window_tokens = int(agents["context_window_tokens"])
+                affected_fields.append("agents.context_window_tokens")
+            if "max_iterations" in agents:
+                config.agents.defaults.max_tool_iterations = int(agents["max_iterations"])
+                affected_fields.append("agents.max_iterations")
+            if "retry_mode" in agents:
+                config.agents.defaults.provider_retry_mode = agents["retry_mode"]
+                affected_fields.append("agents.retry_mode")
+        
+        # Update API config
+        if "api" in body:
+            api = body["api"]
+            if "port" in api:
+                config.api.port = int(api["port"])
+                affected_fields.append("api.port")
+            if "host" in api:
+                config.api.host = api["host"]
+                affected_fields.append("api.host")
+            if "timeout" in api:
+                config.api.timeout = float(api["timeout"])
+                affected_fields.append("api.timeout")
+        
+        # Update provider API keys
+        if "providers" in body:
+            for provider_name, provider_data in body["providers"].items():
+                if not hasattr(config.providers, provider_name):
+                    continue
+                provider_cfg = getattr(config.providers, provider_name)
+                if provider_cfg and isinstance(provider_data, dict):
+                    if "api_key" in provider_data and provider_data["api_key"]:
+                        # 只更新非空的 API key
+                        provider_cfg.api_key = provider_data["api_key"]
+                        affected_fields.append(f"providers.{provider_name}.api_key")
+        
+        # Update DBMS config
+        if "dbms" in body:
+            dbms = body["dbms"]
+            if "enabled" in dbms:
+                config.dbms.enabled = bool(dbms["enabled"])
+                affected_fields.append("dbms.enabled")
+            if "ui_auth_scope" in dbms:
+                config.dbms.ui_auth_scope = dbms["ui_auth_scope"]
+                affected_fields.append("dbms.ui_auth_scope")
+            if "require_auth_for_chat" in dbms:
+                config.dbms.require_auth_for_chat = bool(dbms["require_auth_for_chat"])
+                affected_fields.append("dbms.require_auth_for_chat")
+        
+        # Update tools
+        if "tools" in body:
+            if "disabled_skills" in body["tools"]:
+                config.tools.disabled_skills = body["tools"]["disabled_skills"]
+                affected_fields.append("tools.disabled_skills")
+        
+        # Update storage
+        if "storage" in body and "assets_roots" in body["storage"]:
+            config.storage.assets_roots = body["storage"]["assets_roots"]
+            affected_fields.append("storage.assets_roots")
+        
+        # 检查哪些字段需要重启
+        restart_required_fields = [
+            "agents.workspace",
+            "api.port",
+            "api.host",
+            "dbms.enabled",
+        ]
+        requires_restart = any(
+            f == field or f.startswith(f"{field}.")
+            for field in affected_fields
+            for f in restart_required_fields
+        )
+        
+        # 保存配置到文件
+        save_config(config)
+        
+        # Hot reload config (对于某些字段)
+        if not requires_restart:
+            try:
+                from uniflo.agent.loop import reload_config_all
+                reload_config_all(config)
+            except Exception as e:
+                logger.warning(f"Failed to hot reload config: {e}")
+                warnings.append(f"热重载失败: {e}")
+        
+        return web.json_response({
+            "ok": True,
+            "success": True,
+            "message": "Configuration saved successfully",
+            "requires_restart": requires_restart,
+            "affected_fields": affected_fields,
+            "warnings": warnings if warnings else None,
+        })
+    except Exception as e:
+        logger.error(f"Failed to save config: {e}")
+        return _error_json(500, f"Failed to save configuration: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Task 20: Cron Tasks APIs
+# ---------------------------------------------------------------------------
+
+def _format_cron_interval(ms: int | None) -> str:
+    if not ms or ms <= 0:
+        return "every"
+    units = [
+        ("d", 86_400_000),
+        ("h", 3_600_000),
+        ("m", 60_000),
+        ("s", 1_000),
+    ]
+    for suffix, unit_ms in units:
+        if ms % unit_ms == 0:
+            return f"{ms // unit_ms}{suffix}"
+    return f"{ms}ms"
+
+
+def _format_cron_schedule(schedule: Any) -> str:
+    kind = getattr(schedule, "kind", None)
+    if kind == "every":
+        return f"every {_format_cron_interval(getattr(schedule, 'every_ms', None))}"
+    if kind == "cron":
+        expr = getattr(schedule, "expr", None) or "* * * * *"
+        tz = getattr(schedule, "tz", None)
+        return f"Cron: {expr}" + (f" ({tz})" if tz else "")
+    if kind == "at":
+        return f"at {getattr(schedule, 'at_ms', '')}".strip()
+    return str(schedule) if schedule is not None else "unknown"
+
+
+def _format_cron_time(ms: int | None) -> str | None:
+    if not ms:
+        return None
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ms / 1000))
+
+
+def _cron_job_payload(job: Any) -> dict[str, Any]:
+    payload = getattr(job, "payload", None)
+    state = getattr(job, "state", None)
+    message = getattr(payload, "message", "") if payload is not None else ""
+    preview = message[:50] + "..." if len(message) > 50 else message
+    payload_kind = getattr(payload, "kind", "agent_turn") if payload is not None else "agent_turn"
+    is_system = payload_kind == "system_event" or getattr(job, "name", None) == "dream"
+    run_history = []
+    for record in getattr(state, "run_history", []) if state is not None else []:
+        run_history.append({
+            "run_at_display": _format_cron_time(getattr(record, "run_at_ms", None)),
+            "status": getattr(record, "status", None),
+            "duration_ms": getattr(record, "duration_ms", None),
+            "error": getattr(record, "error", None),
+        })
+    return {
+        "id": getattr(job, "id", ""),
+        "name": getattr(job, "name", None) or getattr(job, "id", ""),
+        "enabled": bool(getattr(job, "enabled", False)),
+        "is_system": is_system,
+        "schedule": {"display": _format_cron_schedule(getattr(job, "schedule", None))},
+        "payload": {
+            "kind": "system_event" if is_system else "agent",
+            "message_preview": preview,
+            "deliver": getattr(payload, "deliver", False) if payload is not None else False,
+            "channel": getattr(payload, "channel", None) if payload is not None else None,
+        },
+        "state": {
+            "next_run_display": _format_cron_time(getattr(state, "next_run_at_ms", None)) if state is not None else None,
+            "last_run_display": _format_cron_time(getattr(state, "last_run_at_ms", None)) if state is not None else None,
+            "last_status": getattr(state, "last_status", None) if state is not None else None,
+            "last_error": getattr(state, "last_error", None) if state is not None else None,
+            "run_history": run_history,
+        },
+    }
+
+
+def _cron_service_status(cron_service: Any, tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    if cron_service is None:
+        return {"enabled": False, "jobs_count": 0}
+    status = cron_service.status() if hasattr(cron_service, "status") else {}
+    return {
+        "enabled": True,
+        "jobs_count": int(status.get("jobs_count", len(tasks))),
+    }
+
+
+async def handle_cron_tasks(request: web.Request) -> web.Response:
+    """GET /api/cron/tasks - 获取所有定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        payload = {"tasks": [], "service_status": {"enabled": False, "jobs_count": 0}}
+        return web.json_response({"ok": True, "data": payload, **payload})
+    
+    try:
+        jobs = cron_service.list_jobs(include_disabled=True) if hasattr(cron_service, "list_jobs") else []
+        tasks = [_cron_job_payload(job) for job in jobs]
+        payload = {"tasks": tasks, "service_status": _cron_service_status(cron_service, tasks)}
+        return web.json_response({"ok": True, "data": payload, **payload})
+    except Exception as e:
+        logger.error(f"Failed to get cron tasks: {e}")
+        return _error_json(500, f"Failed to get cron tasks: {e}")
+
+
+async def handle_cron_task_get(request: web.Request) -> web.Response:
+    """GET /api/cron/tasks/{task_id} - 获取单个定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return _error_json(404, "Cron task not found")
+    task_id = request.match_info.get("task_id", "")
+    job = cron_service.get_job(task_id) if hasattr(cron_service, "get_job") else None
+    if job is None:
+        return _error_json(404, "Cron task not found")
+    return web.json_response(_cron_job_payload(job))
+
+
+async def handle_cron_task_enable(request: web.Request) -> web.Response:
+    """POST /api/cron/tasks/{task_id}/enable - 启用/禁用定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return _error_json(404, "Cron task not found")
+    
+    task_id = request.match_info.get("task_id", "")
+    try:
+        body = await request.json()
+        enabled = bool(body.get("enabled", True))
+        job = cron_service.enable_job(task_id, enabled) if hasattr(cron_service, "enable_job") else None
+        if job is None:
+            return _error_json(404, "Cron task not found")
+        task = _cron_job_payload(job)
+        return web.json_response({
+            "ok": True,
+            "success": True,
+            "task": task,
+            "data": task,
+        })
+    except Exception as e:
+        logger.error(f"Failed to enable/disable cron task: {e}")
+        return _error_json(500, f"Failed to update task: {e}")
+
+
+async def handle_cron_task_delete(request: web.Request) -> web.Response:
+    """DELETE /api/cron/tasks/{task_id} - 删除定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return web.json_response({"ok": True, "success": False, "result": "not_found"})
+    
+    task_id = request.match_info.get("task_id", "")
+    try:
+        job = cron_service.get_job(task_id) if hasattr(cron_service, "get_job") else None
+        if job is not None and (getattr(getattr(job, "payload", None), "kind", None) == "system_event" or getattr(job, "name", None) == "dream"):
+            return web.json_response({"ok": True, "success": False, "result": "protected"})
+        result = cron_service.remove_job(task_id) if hasattr(cron_service, "remove_job") else "not_found"
+        return web.json_response({
+            "ok": True,
+            "success": result == "removed",
+            "result": result,
+        })
+    except Exception as e:
+        logger.error(f"Failed to delete cron task: {e}")
+        return _error_json(500, f"Failed to delete task: {e}")
+
+
+async def handle_cron_task_run(request: web.Request) -> web.Response:
+    """POST /api/cron/tasks/{task_id}/run - 手动运行定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return _error_json(404, "Cron task not found")
+    
+    task_id = request.match_info.get("task_id", "")
+    try:
+        body = await request.json() if request.can_read_body else {}
+        job = cron_service.get_job(task_id) if hasattr(cron_service, "get_job") else None
+        if job is None:
+            return _error_json(404, "Cron task not found")
+        force = bool(body.get("force", False)) if isinstance(body, dict) else False
+        if not force and not getattr(job, "enabled", False):
+            return web.json_response({"ok": True, "success": False, "status": "disabled"})
+        success = await cron_service.run_job(task_id, force=force) if hasattr(cron_service, "run_job") else False
+        return web.json_response({
+            "ok": True,
+            "success": bool(success),
+            "status": "queued" if success else "not_found",
+        })
+    except Exception as e:
+        logger.error(f"Failed to run cron task: {e}")
+        return web.json_response({
+            "ok": True,
+            "success": False,
+            "error": str(e)
+        })
+
+
+# ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
 
@@ -3869,6 +4345,7 @@ def create_app(
     request_timeout: float = 480.0,
     *,
     runtime_config: Config | None = None,
+    cron_service=None,
 ) -> web.Application:
     """Create the aiohttp application.
 
@@ -3877,8 +4354,9 @@ def create_app(
         model_name: Model name reported in responses.
         request_timeout: Non-stream and base cap (seconds). Streaming uses
         ``max(request_timeout, 480)`` unless ``UNIFLO_API_STREAM_TOTAL_TIMEOUT_S`` is set.
-    runtime_config: Full uniflo config (optional). When ``dbms.enabled``, registers
+        runtime_config: Full uniflo config (optional). When ``dbms.enabled``, registers
         DBMS routes, pool lifecycle, and optional chat JWT gate.
+        cron_service: CronService instance for task scheduling (optional).
     """
     from uniflo.config.env_bootstrap import load_uniflo_dotenv
 
@@ -3929,6 +4407,8 @@ def create_app(
         root=workspace / "skills" / "second_level",
         run_store=run_store,
     )
+    # Task 20: Cron service for task scheduling
+    app["cron_service"] = cron_service
 
     app.router.add_get("/v1/chat/completions", handle_chat_completions_get)
     app.router.add_options("/v1/chat/completions", handle_chat_completions_options)
@@ -3967,6 +4447,15 @@ def create_app(
     app.router.add_get("/api/assets/{asset_id}", handle_get_asset)
     app.router.add_get("/api/catalog/schema", handle_catalog_schema)
     app.router.add_get("/api/catalog/items", handle_catalog_items)
+    # Task 19: Runtime Config APIs
+    app.router.add_get("/api/config", handle_get_config)
+    app.router.add_post("/api/config", handle_save_config)
+    # Task 20: Cron Tasks APIs
+    app.router.add_get("/api/cron/tasks", handle_cron_tasks)
+    app.router.add_get("/api/cron/tasks/{task_id}", handle_cron_task_get)
+    app.router.add_post("/api/cron/tasks/{task_id}/enable", handle_cron_task_enable)
+    app.router.add_delete("/api/cron/tasks/{task_id}", handle_cron_task_delete)
+    app.router.add_post("/api/cron/tasks/{task_id}/run", handle_cron_task_run)
     app.router.add_get("/api/market/meta", handle_market_meta)
     app.router.add_get("/api/market/items", handle_market_items)
     app.router.add_post("/api/market/install", handle_market_install)

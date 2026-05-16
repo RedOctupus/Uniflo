@@ -15,7 +15,7 @@ import {
 import type { MarketItemRow, MarketMetaPayload, MarketSource } from "@/types/market";
 
 const SOURCE_TABS: Array<{ value: "" | MarketSource; label: string }> = [
-  { value: "", label: "全部" },
+  { value: "", label: "All" },
   { value: "uniflo", label: "Uniflo" },
   { value: "clawhub", label: "Clawhub" },
   { value: "skillmp", label: "SkillMp" },
@@ -28,9 +28,9 @@ function sourceLabel(s: MarketSource): string {
 }
 
 function dataModeBadge(mode: string): { text: string; className: string } {
-  if (mode === "live") return { text: "实时", className: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200" };
+  if (mode === "live") return { text: "Live", className: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200" };
   if (mode === "local")
-    return { text: "自定义", className: "bg-violet-500/15 text-violet-900 dark:text-violet-100" };
+    return { text: "Custom", className: "bg-violet-500/15 text-violet-900 dark:text-violet-100" };
   return { text: "Mock", className: "bg-amber-500/15 text-amber-900 dark:text-amber-100" };
 }
 
@@ -68,7 +68,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const [debouncedQ, setDebouncedQ] = useState("");
   const [source, setSource] = useState<"" | MarketSource>("");
   const [skillmpSearch, setSkillmpSearch] = useState<"keyword" | "ai">("keyword");
-  /** SkillsMP 关键词接口 sortBy：stars | recent（AI 模式无排序参数） */
+  /** SkillsMP keyword API sortBy: stars | recent. AI mode has no sort parameter. */
   const [skillmpSort, setSkillmpSort] = useState<"stars" | "recent">("stars");
   const [skillmpPage, setSkillmpPage] = useState(1);
   const [skillmpListMeta, setSkillmpListMeta] = useState<SkillmpListMeta | null>(null);
@@ -128,7 +128,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       ]);
       setMeta(m);
       if (!pack) {
-        toast("无法连接市场接口，请确认 uniflo serve 已启动且浏览器能访问 /api", "err");
+        toast("Cannot connect to the market API. Make sure uniflo serve is running and the browser can reach /api.", "err");
         setRows([]);
         setWarnings([]);
         setSkillmpListMeta(null);
@@ -178,7 +178,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       if (pack.error) w.push(pack.error);
       setWarnings(w);
     } catch {
-      toast("加载市场失败", "err");
+      toast("Failed to load market", "err");
       setRows([]);
       setWarnings([]);
       setSkillmpListMeta(null);
@@ -211,7 +211,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     }
     if (!parts.length) return null;
     const path = meta.sources?.clawhub?.user_items_path ?? "market/user_market_items.json";
-    return `${parts.join("、")} 为 mock 数据；安装写入 ${meta.installed_store_path ?? "market/installed.json"}；Clawhub/SkillMp 自定义条目写入 ${path}。`;
+    return `${parts.join(", ")} use mock data. Installs are written to ${meta.installed_store_path ?? "market/installed.json"}; custom Clawhub/SkillMp items are written to ${path}.`;
   }, [meta]);
 
   const onInstall = async (row: MarketItemRow) => {
@@ -221,9 +221,9 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     try {
       const ok = await postMarketInstall({ source: row.source, item_id: iid });
       if (ok) {
-        toast("已标记安装", "ok");
+        toast("Marked as installed", "ok");
         void load();
-      } else toast("安装失败", "err");
+      } else toast("Install failed", "err");
     } finally {
       setBusyId(null);
     }
@@ -236,9 +236,9 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     try {
       const ok = await postMarketUninstall({ source: row.source, item_id: iid });
       if (ok) {
-        toast("已移除安装记录", "ok");
+        toast("Install record removed", "ok");
         void load();
-      } else toast("卸载失败", "err");
+      } else toast("Uninstall failed", "err");
     } finally {
       setBusyId(null);
     }
@@ -271,7 +271,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           toast(res.message, "err");
           return;
         }
-        toast("已创建自定义条目", "ok");
+        toast("Custom item created", "ok");
         setLocalModal(null);
         void load();
         return;
@@ -286,7 +286,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         toast(res.message, "err");
         return;
       }
-      toast("已保存", "ok");
+      toast("Saved", "ok");
       setLocalModal(null);
       void load();
     } finally {
@@ -298,7 +298,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     const iid = row.item_id;
     if (!iid || row.data_mode !== "local") return;
     if (row.source !== "clawhub" && row.source !== "skillmp") return;
-    if (!window.confirm(`删除自定义条目「${row.name}」？`)) return;
+    if (!window.confirm(`Delete custom item "${row.name}"?`)) return;
     setBusyId(row.id);
     try {
       const res = await deleteMarketUserItem({ source: row.source, item_id: iid });
@@ -306,7 +306,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         toast(res.message, "err");
         return;
       }
-      toast("已删除", "ok");
+      toast("Deleted", "ok");
       void load();
     } finally {
       setBusyId(null);
@@ -318,7 +318,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     try {
       const d = await fetchSecondLevelSkill(skillId);
       if (!d) {
-        toast("无法加载二级技能", "err");
+        toast("Failed to load second-level skill", "err");
         return;
       }
       setSlModal({
@@ -344,10 +344,10 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           content: slModal.content || undefined,
         });
         if (!meta) {
-          toast("创建失败", "err");
+          toast("Create failed", "err");
           return;
         }
-        toast("已创建二级技能", "ok");
+        toast("Second-level skill created", "ok");
         setSlModal(null);
         void load();
         return;
@@ -358,10 +358,10 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         content: slModal.content,
       });
       if (!meta) {
-        toast("保存失败", "err");
+        toast("Save failed", "err");
         return;
       }
-      toast("已保存", "ok");
+      toast("Saved", "ok");
       setSlModal(null);
       void load();
     } finally {
@@ -370,14 +370,14 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   };
 
   const onDeleteSecondLevel = async (skillId: string, name: string) => {
-    if (!window.confirm(`删除二级技能「${name}」？`)) return;
+    if (!window.confirm(`Delete second-level skill "${name}"?`)) return;
     setBusyId(`sl:${skillId}`);
     try {
       const ok = await deleteSecondLevelSkill(skillId);
       if (ok) {
-        toast("已删除", "ok");
+        toast("Deleted", "ok");
         void load();
-      } else toast("删除失败", "err");
+      } else toast("Delete failed", "err");
     } finally {
       setBusyId(null);
     }
@@ -404,9 +404,9 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
             type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="搜索名称或描述…"
+            placeholder="Search by name or description..."
             className="w-full rounded-xl border border-surface-border bg-white py-2.5 pl-9 pr-3 text-sm text-ink outline-none ring-brand/0 transition focus:border-brand/50 focus:ring-2 focus:ring-brand/20 dark:bg-ink dark:text-white"
-            aria-label="市场搜索"
+            aria-label="Market search"
           />
         </div>
         <div className="flex flex-wrap gap-2">
@@ -434,7 +434,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
             onClick={() => setSlModal({ mode: "create", name: "", description: "", content: "" })}
             className="rounded-xl border border-brand bg-brand/10 px-3 py-1.5 text-sm font-medium text-brand dark:text-white"
           >
-            新建二级技能
+            New Second-level Skill
           </button>
         ) : null}
         {showChToolbar ? (
@@ -443,7 +443,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
             onClick={() => setLocalModal({ mode: "create", source: "clawhub", name: "", description: "" })}
             className="rounded-xl border border-surface-border px-3 py-1.5 text-sm font-medium text-ink hover:border-brand/40 dark:text-white"
           >
-            + Clawhub 自定义条目
+            + Custom Clawhub Item
           </button>
         ) : null}
         {showSmToolbar ? (
@@ -452,7 +452,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
             onClick={() => setLocalModal({ mode: "create", source: "skillmp", name: "", description: "" })}
             className="rounded-xl border border-surface-border px-3 py-1.5 text-sm font-medium text-ink hover:border-brand/40 dark:text-white"
           >
-            + SkillMp 自定义条目
+            + Custom SkillMp Item
           </button>
         ) : null}
       </div>
@@ -465,18 +465,14 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
       {(meta?.skillmp_env_configured === false || meta?.sources?.skillmp?.env_configured === false) && (
         <div className="shrink-0 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-950 dark:text-red-100">
-          未检测到 SkillsMP 密钥。请在<strong className="mx-1">仓库根目录</strong>的 <code className="rounded bg-black/5 px-1 dark:bg-white/10">.env</code>{" "}
-          中设置 <code className="rounded bg-black/5 px-1 dark:bg-white/10">UNIFLO_SKILLMP_API_KEY</code>，保存后<strong className="mx-1">重启</strong>
-          <code className="rounded bg-black/5 px-1 dark:bg-white/10">uniflo serve</code>
-          （从 <code className="rounded bg-black/5 px-1 dark:bg-white/10">web/</code> 跑 dev 也可，后端会自动向上查找含{" "}
-          <code className="rounded bg-black/5 px-1 dark:bg-white/10">web/package.json</code> 的目录并加载其 <code className="rounded bg-black/5 px-1 dark:bg-white/10">.env</code>）。
+          SkillsMP API key was not detected. Set <code className="rounded bg-black/5 px-1 dark:bg-white/10">UNIFLO_SKILLMP_API_KEY</code> in the repository root <code className="rounded bg-black/5 px-1 dark:bg-white/10">.env</code>, then restart <code className="rounded bg-black/5 px-1 dark:bg-white/10">uniflo serve</code>. When running dev from <code className="rounded bg-black/5 px-1 dark:bg-white/10">web/</code>, the backend will also search upward for <code className="rounded bg-black/5 px-1 dark:bg-white/10">.env</code>.
         </div>
       )}
 
       {(source === "" || source === "clawhub") && meta?.sources?.clawhub?.data_mode === "live" ? (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-ink-muted">Clawhub 检索：</span>
+            <span className="text-ink-muted">Clawhub search:</span>
             <div className="flex rounded-full border border-surface-border p-0.5">
               <button
                 type="button"
@@ -487,7 +483,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                     : "text-ink-muted"
                 }`}
               >
-                关键词
+                Keyword
               </button>
               <button
                 type="button"
@@ -498,13 +494,13 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                     : "text-ink-muted"
                 }`}
               >
-                AI 语义
+                AI semantic
               </button>
             </div>
           </div>
           {clawhubSearch === "keyword" ? (
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-ink-muted">排序：</span>
+              <span className="text-ink-muted">Sort:</span>
               <div className="flex rounded-full border border-surface-border p-0.5">
                 <button
                   type="button"
@@ -515,7 +511,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                       : "text-ink-muted"
                   }`}
                 >
-                  星标
+                  Stars
                 </button>
                 <button
                   type="button"
@@ -526,7 +522,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                       : "text-ink-muted"
                   }`}
                 >
-                  最近更新
+                  Recently updated
                 </button>
               </div>
             </div>
@@ -539,17 +535,17 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           <div className="min-w-0 space-y-0.5 text-xs text-ink-muted">
             <p>
               {clawhubListMeta?.mode === "search" ? (
-                <>Clawhub 搜索（每页最多 {clawhubListMeta?.limit ?? 48} 条；官方接口未提供翻页游标）</>
+                <>Clawhub search (up to {clawhubListMeta?.limit ?? 48} items; the official API does not provide pagination cursors)</>
               ) : (
                 <>
-                  Clawhub 浏览分页（每页最多 {clawhubListMeta?.limit ?? 48} 条
-                  {clawhubListMeta?.sort ? `，排序：${clawhubListMeta.sort === "stars" ? "星标" : "最近更新"}` : ""}）
+                  Clawhub browse pagination (up to {clawhubListMeta?.limit ?? 48} items
+                  {clawhubListMeta?.sort ? `; sort: ${clawhubListMeta.sort === "stars" ? "Stars" : "Recently updated"}` : ""})
                 </>
               )}
             </p>
             <p>
-              当前第{" "}
-              <span className="font-medium tabular-nums text-ink dark:text-white">{clawhubPage}</span> 页
+              Page {" "}
+              <span className="font-medium tabular-nums text-ink dark:text-white">{clawhubPage}</span>  page
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
@@ -559,7 +555,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
               onClick={() => setClawhubPage((p) => Math.max(1, p - 1))}
               className="rounded-xl border border-surface-border bg-white px-3 py-1.5 text-xs font-medium text-ink hover:border-brand/40 disabled:opacity-40 dark:bg-ink dark:text-white"
             >
-              上一页
+              Previous
             </button>
             <button
               type="button"
@@ -567,7 +563,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
               onClick={() => setClawhubPage((p) => p + 1)}
               className="rounded-xl border border-surface-border bg-white px-3 py-1.5 text-xs font-medium text-ink hover:border-brand/40 disabled:opacity-40 dark:bg-ink dark:text-white"
             >
-              下一页
+              Next
             </button>
           </div>
         </div>
@@ -576,7 +572,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       {(source === "" || source === "skillmp") && meta?.sources?.skillmp?.data_mode === "live" ? (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-ink-muted">SkillMp 检索：</span>
+            <span className="text-ink-muted">SkillMp search:</span>
             <div className="flex rounded-full border border-surface-border p-0.5">
               <button
                 type="button"
@@ -587,7 +583,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                     : "text-ink-muted"
                 }`}
               >
-                关键词
+                Keyword
               </button>
               <button
                 type="button"
@@ -598,13 +594,13 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                     : "text-ink-muted"
                 }`}
               >
-                AI 语义
+                AI semantic
               </button>
             </div>
           </div>
           {skillmpSearch === "keyword" ? (
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-ink-muted">排序：</span>
+              <span className="text-ink-muted">Sort:</span>
               <div className="flex rounded-full border border-surface-border p-0.5">
                 <button
                   type="button"
@@ -615,7 +611,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                       : "text-ink-muted"
                   }`}
                 >
-                  星标（GitHub）
+                  Stars (GitHub)
                 </button>
                 <button
                   type="button"
@@ -626,7 +622,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                       : "text-ink-muted"
                   }`}
                 >
-                  最近更新
+                  Recently updated
                 </button>
               </div>
             </div>
@@ -640,29 +636,29 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
             <p>
               {skillmpListMeta?.total != null ? (
                 <>
-                  SkillsMP 全库约{" "}
+                  SkillsMP catalog has about{" "}
                   <span className="font-medium tabular-nums text-ink dark:text-white">
                     {skillmpListMeta.total.toLocaleString()}
                   </span>{" "}
-                  条
+                  items
                   {skillmpListMeta.totalIsExact === true
-                    ? "（精确计数）"
-                    : "（官方 total 可能为上限或估算）"}
+                    ? " (exact count)"
+                    : " (official total may be capped or estimated)"}
                 </>
               ) : (
-                <>SkillsMP 关键词分页（每页最多 {skillmpListMeta?.limit ?? 40} 条）</>
+                <>SkillsMP keyword pagination (up to {skillmpListMeta?.limit ?? 40} items)</>
               )}
             </p>
             <p>
-              当前第{" "}
-              <span className="font-medium tabular-nums text-ink dark:text-white">{skillmpPage}</span> 页
+              Page{" "}
+              <span className="font-medium tabular-nums text-ink dark:text-white">{skillmpPage}</span>
               {skillmpListMeta?.totalPages != null ? (
                 <>
-                  ，共约{" "}
+                  , about {" "}
                   <span className="font-medium tabular-nums text-ink dark:text-white">
                     {skillmpListMeta.totalPages.toLocaleString()}
                   </span>{" "}
-                  页
+                  pages
                 </>
               ) : null}
             </p>
@@ -674,7 +670,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
               onClick={() => setSkillmpPage((p) => Math.max(1, p - 1))}
               className="rounded-xl border border-surface-border bg-white px-3 py-1.5 text-xs font-medium text-ink hover:border-brand/40 disabled:opacity-40 dark:bg-ink dark:text-white"
             >
-              上一页
+              Previous
             </button>
             <button
               type="button"
@@ -682,7 +678,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
               onClick={() => setSkillmpPage((p) => p + 1)}
               className="rounded-xl border border-surface-border bg-white px-3 py-1.5 text-xs font-medium text-ink hover:border-brand/40 disabled:opacity-40 dark:bg-ink dark:text-white"
             >
-              下一页
+              Next
             </button>
           </div>
         </div>
@@ -698,9 +694,9 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
       <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-surface-border bg-white dark:bg-ink">
         {loading ? (
-          <div className="p-8 text-center text-sm text-ink-muted">加载中…</div>
+          <div className="p-8 text-center text-sm text-ink-muted">Loading...</div>
         ) : rows.length === 0 ? (
-          <div className="p-8 text-center text-sm text-ink-muted">无匹配条目</div>
+          <div className="p-8 text-center text-sm text-ink-muted">No matching items</div>
         ) : (
           <ul className="divide-y divide-surface-border">
             {rows.map((row) => {
@@ -732,7 +728,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                               : "bg-surface-muted text-ink-muted"
                           }`}
                         >
-                          {row.installed ? "已安装" : "未安装"}
+                          {row.installed ? "Installed" : "Not installed"}
                         </span>
                       ) : null}
                     </div>
@@ -746,7 +742,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                         rel="noreferrer"
                         className="text-xs font-medium text-brand hover:underline"
                       >
-                        {row.source === "clawhub" ? "Clawhub 页面" : "SkillsMP 页面"}
+                        {row.source === "clawhub" ? "Clawhub page" : "SkillsMP page"}
                       </a>
                     ) : null}
                   </div>
@@ -760,7 +756,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             onClick={() => void openSlEdit(slId)}
                             className="rounded-lg border border-surface-border px-3 py-1.5 text-sm font-medium text-ink hover:border-brand/40 disabled:opacity-50 dark:text-white"
                           >
-                            编辑
+                            Edit
                           </button>
                           <button
                             type="button"
@@ -768,12 +764,12 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             onClick={() => void onDeleteSecondLevel(slId, row.name)}
                             className="rounded-lg border border-surface-border px-3 py-1.5 text-sm font-medium text-red-700 hover:border-red-500/40 disabled:opacity-50 dark:text-red-300"
                           >
-                            删除
+                            Delete
                           </button>
                         </div>
                       ) : (
                         <span className="inline-flex rounded-lg border border-surface-border px-3 py-1.5 text-sm text-ink-muted">
-                          已在工作区
+                          In workspace
                         </span>
                       )
                     ) : (
@@ -786,7 +782,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                               onClick={() => openLocalEdit(row)}
                               className="rounded-lg border border-surface-border px-3 py-1.5 text-sm font-medium text-ink hover:border-brand/40 disabled:opacity-50 dark:text-white"
                             >
-                              编辑
+                              Edit
                             </button>
                             <button
                               type="button"
@@ -794,7 +790,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                               onClick={() => void onDeleteLocal(row)}
                               className="rounded-lg border border-surface-border px-3 py-1.5 text-sm font-medium text-red-700 hover:border-red-500/40 disabled:opacity-50 dark:text-red-300"
                             >
-                              删除
+                              Delete
                             </button>
                           </div>
                         ) : null}
@@ -805,7 +801,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             onClick={() => void onUninstall(row)}
                             className="rounded-lg border border-surface-border px-3 py-1.5 text-sm font-medium text-ink hover:border-red-500/40 hover:text-red-700 disabled:opacity-50 dark:text-white dark:hover:text-red-300"
                           >
-                            {busy ? "…" : "卸载"}
+                            {busy ? "…" : "Uninstall"}
                           </button>
                         ) : (
                           <button
@@ -814,7 +810,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             onClick={() => void onInstall(row)}
                             className="rounded-lg border border-brand bg-brand/10 px-3 py-1.5 text-sm font-medium text-brand hover:bg-brand/20 disabled:opacity-50 dark:text-white"
                           >
-                            {busy ? "…" : "安装"}
+                            {busy ? "…" : "Install"}
                           </button>
                         )}
                       </>
@@ -832,12 +828,12 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-surface-border bg-white p-5 shadow-xl dark:bg-ink">
             <h3 className="text-lg font-semibold text-ink dark:text-white">
               {localModal.mode === "create"
-                ? `新建 ${localModal.source === "clawhub" ? "Clawhub" : "SkillMp"} 自定义条目`
-                : "编辑自定义条目"}
+                ? `New ${localModal.source === "clawhub" ? "Clawhub" : "SkillMp"} Custom Item`
+                : "Edit Custom Item"}
             </h3>
             <div className="mt-4 space-y-3">
               <label className="block text-sm">
-                <span className="text-ink-muted">名称</span>
+                <span className="text-ink-muted">Name</span>
                 <input
                   value={localModal.name}
                   onChange={(e) => setLocalModal((m) => (m ? { ...m, name: e.target.value } : m))}
@@ -845,7 +841,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 />
               </label>
               <label className="block text-sm">
-                <span className="text-ink-muted">描述</span>
+                <span className="text-ink-muted">Description</span>
                 <textarea
                   value={localModal.description}
                   onChange={(e) =>
@@ -862,7 +858,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 onClick={() => setLocalModal(null)}
                 className="rounded-xl border border-surface-border px-4 py-2 text-sm text-ink-muted"
               >
-                取消
+                Cancel
               </button>
               <button
                 type="button"
@@ -870,7 +866,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 onClick={() => void submitLocalModal()}
                 className="rounded-xl border border-brand bg-brand/10 px-4 py-2 text-sm font-medium text-brand disabled:opacity-50 dark:text-white"
               >
-                {modalSaving ? "保存中…" : "保存"}
+                {modalSaving ? "Saving..." : "Save"}
               </button>
             </div>
           </div>
@@ -881,11 +877,11 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center">
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-surface-border bg-white p-5 shadow-xl dark:bg-ink">
             <h3 className="text-lg font-semibold text-ink dark:text-white">
-              {slModal.mode === "create" ? "新建二级技能" : "编辑二级技能"}
+              {slModal.mode === "create" ? "New Second-level Skill" : "Edit Second-level Skill"}
             </h3>
             <div className="mt-4 space-y-3">
               <label className="block text-sm">
-                <span className="text-ink-muted">名称</span>
+                <span className="text-ink-muted">Name</span>
                 <input
                   value={slModal.name}
                   onChange={(e) => setSlModal((m) => (m ? { ...m, name: e.target.value } : m))}
@@ -893,7 +889,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 />
               </label>
               <label className="block text-sm">
-                <span className="text-ink-muted">描述</span>
+                <span className="text-ink-muted">Description</span>
                 <textarea
                   value={slModal.description}
                   onChange={(e) => setSlModal((m) => (m ? { ...m, description: e.target.value } : m))}
@@ -902,7 +898,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 />
               </label>
               <label className="block text-sm">
-                <span className="text-ink-muted">SKILL.md 全文</span>
+                <span className="text-ink-muted">Full SKILL.md</span>
                 <textarea
                   value={slModal.content}
                   onChange={(e) => setSlModal((m) => (m ? { ...m, content: e.target.value } : m))}
@@ -917,7 +913,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 onClick={() => setSlModal(null)}
                 className="rounded-xl border border-surface-border px-4 py-2 text-sm text-ink-muted"
               >
-                取消
+                Cancel
               </button>
               <button
                 type="button"
@@ -925,7 +921,7 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 onClick={() => void submitSlModal()}
                 className="rounded-xl border border-brand bg-brand/10 px-4 py-2 text-sm font-medium text-brand disabled:opacity-50 dark:text-white"
               >
-                {modalSaving ? "保存中…" : "保存"}
+                {modalSaving ? "Saving..." : "Save"}
               </button>
             </div>
           </div>
