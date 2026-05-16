@@ -39,8 +39,8 @@ export function RightSidebar() {
       <aside className="hidden w-[52px] shrink-0 flex-col items-center gap-3 border-l border-surface-border bg-white py-4 dark:bg-ink md:flex">
         <button
           type="button"
-          title="展开会话栏"
-          aria-label="展开会话栏"
+          title="Expand sessions panel"
+          aria-label="Expand sessions panel"
           onClick={() => setRightSidebarCollapsed(false)}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-surface-border text-sm text-ink-muted transition hover:border-brand hover:text-brand"
         >
@@ -48,8 +48,8 @@ export function RightSidebar() {
         </button>
         <button
           type="button"
-          title="新建对话"
-          aria-label="新建对话"
+          title="New chat"
+          aria-label="New chat"
           onClick={onNewChat}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90"
         >
@@ -58,7 +58,7 @@ export function RightSidebar() {
         {!onChatHome && (
           <Link
             to="/chat"
-            title="打开 AI 对话页"
+            title="Open AI chat page"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-surface-border text-sm text-brand transition hover:bg-brand/5"
           >
             ◆
@@ -71,11 +71,11 @@ export function RightSidebar() {
   return (
     <aside className="hidden w-[220px] shrink-0 flex-col border-l border-surface-border bg-white py-4 pl-3 pr-2 dark:bg-ink md:flex">
       <div className="mb-3 flex items-center justify-between gap-1 px-1">
-        <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">对话</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Chats</p>
         <button
           type="button"
-          title="收起会话栏"
-          aria-label="收起会话栏"
+          title="Collapse sessions panel"
+          aria-label="Collapse sessions panel"
           onClick={() => setRightSidebarCollapsed(true)}
           className="shrink-0 rounded-lg p-1.5 text-xs text-ink-muted transition hover:bg-surface-card hover:text-brand"
         >
@@ -88,7 +88,7 @@ export function RightSidebar() {
         onClick={onNewChat}
         className="mb-4 w-full rounded-xl bg-brand px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90"
       >
-        + 新建对话
+        + New Chat
       </button>
 
       {!onChatHome && (
@@ -96,14 +96,14 @@ export function RightSidebar() {
           to="/chat"
           className="mb-3 block rounded-lg border border-surface-border px-2 py-1.5 text-center text-xs font-medium text-brand hover:bg-brand/5"
         >
-          打开 AI 对话页 →
+          Open AI Chat →
         </Link>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <p className="mb-2 px-1 text-[11px] font-medium text-ink-muted">历史会话</p>
+        <p className="mb-2 px-1 text-[11px] font-medium text-ink-muted">Chat History</p>
         {ordered.length === 0 ? (
-          <p className="px-1 text-xs text-ink-muted">暂无记录</p>
+          <p className="px-1 text-xs text-ink-muted">No records yet</p>
         ) : (
           <ul className="space-y-1">
             {ordered.map((s) => {
@@ -141,7 +141,7 @@ export function RightSidebar() {
                     </button>
                     <button
                       type="button"
-                      title="删除此会话"
+                      title="Delete this chat"
                       onClick={(e) => {
                         e.stopPropagation();
                         removeSession(s.id);
@@ -159,7 +159,7 @@ export function RightSidebar() {
       </div>
 
       <p className="mt-3 border-t border-surface-border pt-3 px-1 text-[10px] leading-relaxed text-ink-muted">
-        标题在每轮回复后由模型自动摘要生成；无 API 时暂用首条用户消息。记录存于本机浏览器。
+        Titles are auto-summarized by the model after each reply. If API is unavailable, the first user message is used temporarily. Records are stored in this browser.
       </p>
     </aside>
   );

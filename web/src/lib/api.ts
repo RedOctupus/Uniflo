@@ -857,6 +857,160 @@ export async function generateWorkspacePlan(workspaceId: string): Promise<TaskWo
   return (await r.json()) as TaskWorkspaceRecord;
 }
 
+export async function confirmWorkspacePlan(workspaceId: string): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/plan/confirm`, {
+    method: "POST",
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export type WorkflowStep = {
+  id: string;
+  kind: "agent" | "skill" | "tool" | "human" | "reflection" | string;
+  name: string;
+  input: unknown;
+  expected_output: string;
+  depends_on?: string[];
+  output_key?: string | null;
+  teaching_note?: string | null;
+};
+
+export type WorkflowPlan = {
+  id: string;
+  workflow_id?: string;
+  workspace_id?: string | null;
+  title: string;
+  goal: string;
+  scenario: string;
+  variables?: Record<string, unknown>;
+  created_from?: Record<string, unknown>;
+  status: string;
+  steps: WorkflowStep[];
+};
+
+export type WorkflowStepRun = {
+  step_id: string;
+  status: string;
+  input?: unknown;
+  output?: string | null;
+  error?: string | null;
+  attempts?: number;
+  started_at?: string | null;
+  completed_at?: string | null;
+  last_run_id?: string | null;
+};
+
+export type WorkflowRun = {
+  id: string;
+  plan_id: string;
+  workspace_id?: string | null;
+  status: string;
+  step_runs: WorkflowStepRun[];
+  outputs: Record<string, unknown>;
+  final_output?: string | null;
+  error?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function createWorkflowPlan(payload: {
+  plan?: Record<string, unknown>;
+  title?: string;
+  goal?: string;
+  user_input?: string;
+  scenario?: string;
+  variables?: Record<string, unknown>;
+  workspace_id?: string;
+}): Promise<WorkflowPlan> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowPlan;
+}
+
+export async function fetchWorkflowPlans(params: { workspace_id?: string } = {}): Promise<WorkflowPlan[]> {
+  const query = new URLSearchParams();
+  if (params.workspace_id) query.set("workspace_id", params.workspace_id);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans${suffix}`);
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  const j = (await r.json()) as { data?: WorkflowPlan[] };
+  return Array.isArray(j.data) ? j.data : [];
+}
+
+export async function confirmWorkflowPlan(planId: string): Promise<WorkflowPlan> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans/${encodeURIComponent(planId)}/confirm`, {
+    method: "POST",
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowPlan;
+}
+
+export async function createWorkflowRun(payload: { plan_id: string; workspace_id?: string }): Promise<WorkflowRun> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowRun;
+}
+
+export async function fetchWorkflowRuns(params: { workspace_id?: string } = {}): Promise<WorkflowRun[]> {
+  const query = new URLSearchParams();
+  if (params.workspace_id) query.set("workspace_id", params.workspace_id);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs${suffix}`);
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  const j = (await r.json()) as { data?: WorkflowRun[] };
+  return Array.isArray(j.data) ? j.data : [];
+}
+
+export async function runWorkflowStep(
+  runId: string,
+  stepId: string,
+  payload: { user_input?: string } = {},
+): Promise<WorkflowRun> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workflows/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/run`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowRun;
+}
+
+export async function resumeWorkflowRun(runId: string, payload: { user_input?: string } = {}): Promise<WorkflowRun> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs/${encodeURIComponent(runId)}/resume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowRun;
+}
+
+export async function fetchWorkflowRun(runId: string): Promise<{
+  run: WorkflowRun;
+  plan?: WorkflowPlan | null;
+  trace?: Array<{ id?: string; type?: string; timestamp?: string; data?: unknown }>;
+}> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs/${encodeURIComponent(runId)}`);
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as {
+    run: WorkflowRun;
+    plan?: WorkflowPlan | null;
+    trace?: Array<{ id?: string; type?: string; timestamp?: string; data?: unknown }>;
+  };
+}
+
 function _postFormDataMultipart(
   url: string,
   fd: FormData,

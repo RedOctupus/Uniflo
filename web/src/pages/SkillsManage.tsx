@@ -125,11 +125,7 @@ export function SkillsManage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-ink dark:text-white">二级技能</h2>
-          <p className="text-sm text-ink-muted">
-            管理工作区 <code className="rounded bg-black/5 px-1 dark:bg-white/10">skills/second_level/</code>{" "}
-            下的生成技能：新建、编辑 SKILL.md、删除。
-          </p>
+          <h2 className="text-lg font-semibold text-ink dark:text-white">UniFlo Skills</h2>
         </div>
         <button
           type="button"

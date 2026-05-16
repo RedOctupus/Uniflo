@@ -203,10 +203,7 @@ export function Organize() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-2">
-        <h1 className="text-2xl font-bold text-ink dark:text-white">桌面整理</h1>
-        <p className="text-sm text-ink-muted">
-          先生成桌面整理计划，再由你确认执行。系统会在执行前自动创建快照，整理不满意时可以直接撤回。
-        </p>
+        <h1 className="text-2xl font-bold text-ink dark:text-white">UniFlo Organize</h1>
       </div>
 
       <div className="rounded-2xl border border-surface-border bg-white p-5 shadow-sm dark:bg-ink">

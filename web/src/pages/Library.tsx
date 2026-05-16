@@ -489,15 +489,11 @@ export function Library({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         {!embedded ? (
           <div>
-            <h1 className="text-2xl font-bold text-ink dark:text-white">资料库</h1>
-            <p className="mt-2 text-sm text-ink-muted">
-              馆藏是已正式入库的长期资料；导入来源是仍在本地目录中的候选文件。
-            </p>
+            <h1 className="text-2xl font-bold text-ink dark:text-white">UniFlo Library</h1>
           </div>
         ) : (
           <div>
-            <p className="text-sm font-semibold text-ink dark:text-white">资料管理</p>
-            <p className="mt-1 text-sm text-ink-muted">馆藏、导入来源、来源搜索与快照已合并到存储入口。</p>
+            <p className="text-sm font-semibold text-ink dark:text-white">UniFlo Library</p>
           </div>
         )}
         <div className="flex flex-wrap gap-2 rounded-2xl border border-surface-border bg-surface-card/70 p-2 dark:bg-ink">

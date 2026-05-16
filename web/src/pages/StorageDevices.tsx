@@ -76,12 +76,7 @@ export function StorageDevices() {
 
   return (
     <section className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold text-ink dark:text-white">存储设备</h2>
-        <p className="mt-1 text-sm text-ink-muted">
-          设备类型受套餐 <code className="text-xs">plan_tier</code> 限制；管理员不受限。
-        </p>
-      </div>
+      <h2 className="text-lg font-semibold text-ink dark:text-white">UniFlo Storage Devices</h2>
 
       <form onSubmit={onCreate} className="max-w-lg space-y-3 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
         <h3 className="text-sm font-medium text-ink dark:text-slate-200">新建设备</h3>

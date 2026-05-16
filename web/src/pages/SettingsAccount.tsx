@@ -213,12 +213,7 @@ export function SettingsAccount() {
   return (
     <div className="space-y-8">
       <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">账号与安全（DBMS）</h2>
-        <p className="mt-1 text-sm text-ink-muted">
-          登录、改密；管理员可管理用户。开放自助注册需在服务端设置{" "}
-          <code className="text-xs">allowPublicRegistration</code>（环境变量{" "}
-          <code className="text-xs">UNIFLO_DBMS__ALLOW_PUBLIC_REGISTRATION</code>）。
-        </p>
+        <h2 className="text-lg font-semibold text-ink dark:text-white">UniFlo Account</h2>
 
         {!isAuthenticated ? (
           <div className="mt-6 space-y-8">

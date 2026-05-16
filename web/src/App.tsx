@@ -34,7 +34,6 @@ import { SettingsAccount } from "@/pages/SettingsAccount";
 import { StorageDevices } from "@/pages/StorageDevices";
 import { Login } from "@/pages/Login";
 import { LogoPreview } from "@/pages/LogoPreview";
-import { Welcome } from "@/pages/Welcome";
 import { AppMarket } from "@/pages/AppMarket";
 import { SkillsManage } from "@/pages/SkillsManage";
 import { CustomCursor } from "@/components/CustomCursor";
@@ -114,8 +113,9 @@ function Shell() {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route element={layoutEl}>
-            <Route index element={<Navigate to="/chat" replace />} />
+            <Route index element={<Navigate to="/welcome" replace />} />
             <Route path="/chat" element={<ChatOutletAnchor />} />
+            <Route path="/welcome" element={<ChatOutletAnchor />} />
             <Route path="/library/*" element={<LegacyLibraryRedirect />} />
             <Route path="/workspace" element={<Workspace toast={push} />} />
             <Route path="/storage/*" element={<Storage toast={push} />} />
@@ -187,7 +187,6 @@ function Shell() {
             <Route path="/memory" element={<Navigate to="/settings/memory" replace />} />
             <Route path="/integrations" element={<Navigate to="/settings/integrations" replace />} />
             <Route path="/logo-preview" element={<LogoPreview />} />
-            <Route path="/welcome" element={<Welcome />} />
           </Route>
         </Routes>
       </div>

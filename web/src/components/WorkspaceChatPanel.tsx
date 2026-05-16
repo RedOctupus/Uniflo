@@ -24,13 +24,13 @@ import {
 import { BrandLogoAnimated, BrandLogoStatic } from "@/components/BrandLogo";
 import { UniFloIconClose, UniFloIconTrash } from "@/components/UniFloIcons";
 
-const STREAM_CONNECT_PLACEHOLDER = "正在连接服务器…";
+const STREAM_CONNECT_PLACEHOLDER = "Connecting to server...";
 const SCROLL_STICKY_BOTTOM_PX = 96;
 
 function isExecutionPlanProgress(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
-  if (/^(请求已接入|校验会话|已就绪|当前会话|排队|工具结束|调用工具|处理失败|排队等待超时)/.test(t)) {
+  if (/^(Request accepted|Validating session|Ready|Session busy|Queued|Tool finished|Calling tool|Failed|Queue timeout)/i.test(t)) {
     return false;
   }
   return true;
@@ -164,7 +164,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
   const { messages, reset, patchMessagesForScope } = useChatHistory(chatHistoryScope, [
     {
       role: "assistant",
-      content: `我是工作区助手。\n\n你可以让我读取文件、修改代码、执行命令，或对工作区内容提问。`,
+      content: `I am your workspace assistant.\n\nI can read files, edit code, run commands, or answer questions about this workspace.`,
     },
   ]);
 
@@ -232,7 +232,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
             toast(formatVoiceCorrectionRecordedToast(asr, t), "ok");
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            toast(`语音纠正记忆未写入磁盘：${msg}`, "err");
+            toast(`Failed to persist voice-correction memory: ${msg}`, "err");
           }
         }
       }
@@ -334,7 +334,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
             fancyHtml: true,
             ...searchOpts,
           });
-          const replyText = reply?.trim() ? reply : "（空回复）";
+          const replyText = reply?.trim() ? reply : "(empty response)";
           patchMessagesForScope(scopeId, (prev) => {
             const copy = [...prev];
             const last = copy[copy.length - 1];
@@ -355,10 +355,10 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
           const copy = [...prev];
           const last = copy[copy.length - 1];
           if (last?.role === "assistant") {
-            copy[copy.length - 1] = { role: "assistant", content: `请求失败：${msg}` };
+            copy[copy.length - 1] = { role: "assistant", content: `Request failed: ${msg}` };
             return copy;
           }
-          return [...copy, { role: "assistant", content: `请求失败：${msg}` }];
+          return [...copy, { role: "assistant", content: `Request failed: ${msg}` }];
         });
       } finally {
         setStreamOwnerScopeId(null);
@@ -390,19 +390,19 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               <BrandLogoStatic size={26} className="h-[26px] w-[26px]" />
             </div>
             <div>
-              <span className="block text-[13px] font-semibold leading-tight text-ink dark:text-onDark">工作区助手</span>
+              <span className="block text-[13px] font-semibold leading-tight text-ink dark:text-onDark">Workspace Assistant</span>
               {!model ? (
-                <span className="text-[11px] leading-tight text-danger">未连接</span>
+                <span className="text-[11px] leading-tight text-danger">Disconnected</span>
               ) : (
-                <span className="text-[11px] leading-tight text-ink-muted">绑定中 · 可读写文件与执行命令</span>
+                <span className="text-[11px] leading-tight text-ink-muted">Bound · Can read/write files and run commands</span>
               )}
             </div>
           </div>
           <div className="flex items-center gap-0.5">
-            <button type="button" className="rounded-md p-1.5 text-ink-muted transition hover:bg-surface-card hover:text-ink dark:text-onDark/60 dark:hover:bg-night-soft dark:hover:text-onDark" onClick={() => reset()} title="清空对话">
+            <button type="button" className="rounded-md p-1.5 text-ink-muted transition hover:bg-surface-card hover:text-ink dark:text-onDark/60 dark:hover:bg-night-soft dark:hover:text-onDark" onClick={() => reset()} title="Clear chat">
               <UniFloIconTrash className="h-3.5 w-3.5" />
             </button>
-            <button type="button" className="rounded-md p-1.5 text-ink-muted transition hover:bg-surface-card hover:text-ink dark:text-onDark/60 dark:hover:bg-night-soft dark:hover:text-onDark" onClick={onClose} title="关闭">
+            <button type="button" className="rounded-md p-1.5 text-ink-muted transition hover:bg-surface-card hover:text-ink dark:text-onDark/60 dark:hover:bg-night-soft dark:hover:text-onDark" onClick={onClose} title="Close">
               <UniFloIconClose className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -420,7 +420,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
                     <div className="mb-2.5 space-y-2 border-b border-surface-border/60 pb-2.5 dark:border-night-border/50">
                       {msg.executionPlanText ? (
                         <details open={i === messages.length - 1}>
-                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">执行计划</summary>
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">Execution plan</summary>
                           <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">{msg.executionPlanText}</pre>
                         </details>
                       ) : null}
@@ -437,7 +437,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
                             if (i === messages.length - 1) setProgressOpenOverride(e.currentTarget.open);
                           }}
                         >
-                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">执行进度</summary>
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">Execution progress</summary>
                           <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">
                             {msg.progressText}
                             {streamUiHere && i === messages.length - 1 && <span key={`p-${msg.streamPulse ?? 0}`} className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-brand align-middle" />}
@@ -446,7 +446,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
                       ) : null}
                       {msg.thinkingText ? (
                         <details open={i === messages.length - 1}>
-                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">思考过程</summary>
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">Reasoning</summary>
                           <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-muted dark:bg-night-soft dark:text-onDark/65">{msg.thinkingText}</pre>
                         </details>
                       ) : null}
@@ -463,7 +463,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
                             if (i === messages.length - 1) setRawStreamOpenOverride(e.currentTarget.open);
                           }}
                         >
-                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">调用记录</summary>
+                          <summary className="cursor-pointer select-none text-[11px] font-medium text-ink-muted hover:text-ink dark:text-onDark/60 dark:hover:text-onDark">Call logs</summary>
                           <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-card px-2.5 py-2 font-mono text-[10px] leading-snug text-ink-muted dark:bg-night-soft dark:text-onDark/60">{msg.streamRawText}</pre>
                         </details>
                       ) : null}
@@ -496,7 +496,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
         <footer className="shrink-0 border-t border-brand/25 bg-cream p-3 dark:border-goldNight-muted/40 dark:bg-night-elevated">
           <div className="flex items-end gap-2 rounded-xl border border-surface-border bg-surface-card px-3.5 py-2.5 transition focus-within:border-brand/50 focus-within:bg-cream dark:border-night-border dark:bg-night-soft dark:focus-within:bg-night dark:focus-within:border-brand/40">
             <textarea value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyDown}
-              placeholder={busy ? "处理中…" : listening ? "正在聆听…" : "输入指令…"}
+              placeholder={busy ? "Processing..." : listening ? "Listening..." : "Type instructions..."}
               disabled={busy} rows={1}
               className="min-h-[34px] max-h-20 min-w-0 flex-1 resize-none bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted/60 dark:text-onDark dark:placeholder:text-onDark/35"
               style={{ caretColor: "#24368f" }}
@@ -509,7 +509,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               }`}
               disabled={busy}
               onClick={() => startListening()}
-              title={listening ? "正在聆听…" : "语音输入"}
+              title={listening ? "Listening..." : "Voice input"}
             >
               {listening ? (
                 <BrandLogoAnimated tone="onBrand" size={22} className="h-5 w-5 shrink-0" />
@@ -521,7 +521,7 @@ export function WorkspaceChatPanel({ workspaceId, open, onClose, toast }: Props)
               className="shrink-0 rounded-lg bg-brand px-3.5 py-2 text-[13px] font-semibold text-white transition hover:bg-brand/90 active:scale-95 disabled:opacity-35"
               disabled={busy || !input.trim()}
               onClick={() => void sendText(input)}
-            >发送</button>
+            >Send</button>
           </div>
         </footer>
       </div>

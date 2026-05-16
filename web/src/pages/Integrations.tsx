@@ -35,11 +35,7 @@ export function Integrations() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
-      <h1 className="text-2xl font-bold text-ink dark:text-white">服务集成</h1>
-
-      <p className="text-sm text-ink-muted">
-        本页展示当前与 <code className="text-ink">uniflo serve</code> 的实际连接状态、运行时配置摘要与 Run 记录数量。
-      </p>
+      <h1 className="text-2xl font-bold text-ink dark:text-white">UniFlo Integrations</h1>
 
       <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
         <h2 className="text-lg font-semibold text-ink dark:text-white">运行时与 MCP</h2>

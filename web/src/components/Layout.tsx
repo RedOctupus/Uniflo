@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { BottomNav } from "./BottomNav";
 import { Sidebar } from "./Sidebar";
@@ -9,11 +10,23 @@ const AI_HOME_CANVAS =
 
 export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "err" | "info") => void }) {
   const { pathname } = useLocation();
-  const isAiHome = pathname === "/chat";
+  const isAiHome = pathname === "/chat" || pathname === "/welcome";
+  const isWelcome = pathname === "/welcome";
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem("sidebar_collapsed") === "1"; } catch { return false; }
+  });
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("sidebar_collapsed", next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   return (
     <div className={`relative flex h-full min-h-[100dvh] ${AI_HOME_CANVAS}`}>
-      <Sidebar onNotify={onNotify} />
+      <Sidebar onNotify={onNotify} collapsed={sidebarCollapsed} onToggleCollapse={toggleSidebar} />
       <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col pb-16 md:pb-0">
         {/* 常驻挂载聊天页：避免因 `<Outlet>` 卸载导致 SSE fetch 断开（dev 代理上会触发上游 chunked 不完整） */}
         <main
@@ -24,7 +37,7 @@ export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
           }
           aria-hidden={isAiHome ? undefined : true}
         >
-          <AIHome toast={onNotify} />
+          <AIHome toast={onNotify} forceConversation welcomeCover={isWelcome} />
         </main>
         <main
           className={

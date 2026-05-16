@@ -301,19 +301,7 @@ export function SmartSearch() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      <h1 className="text-2xl font-bold text-ink dark:text-white">智能搜索</h1>
-
-      <p className="rounded-xl border border-surface-border bg-surface-card/80 px-4 py-3 text-sm text-ink-muted">
-        在选定<strong className="text-ink dark:text-white"> 浏览根目录 </strong>
-        下检索文件：<strong className="text-ink dark:text-white">仅文件名</strong>或
-        <strong className="text-ink dark:text-white"> 含路径 </strong>
-        子串；多个词用空格分开表示<strong className="text-ink dark:text-white"> 同时包含 </strong>
-        （顺序不限）；含 <code className="text-ink">* ? []</code> 时可通配。
-        勾选<strong className="text-ink dark:text-white"> 语义检索 </strong>
-        时，先在常见文档类型中<strong className="text-ink dark:text-white"> 粗筛候选 </strong>
-        ：已配置大模型时会先把说法<strong className="text-ink dark:text-white"> 发散成路径里常见的技术词 </strong>
-        （如「数据库」联想 mysql、SQL 等）再扫盘；也可勾选「仅原词」关闭发散。随后读取文件头并由大模型排序；失败时保留列表并按修改时间排序。
-      </p>
+      <h1 className="text-2xl font-bold text-ink dark:text-white">UniFlo Search</h1>
 
       <details className="rounded-xl border border-surface-border bg-surface-card/50 px-4 py-2 text-sm text-ink-muted dark:bg-ink/50">
         <summary className="cursor-pointer select-none font-medium text-ink dark:text-slate-100">

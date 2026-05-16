@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Link } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 
-/** 侧边栏底部存储示意，点击跳转磁盘健康页 — 进度弧为深靛紫 + 香槟粉水银流动质感 */
+/** Sidebar storage indicator linking to disk health. */
 export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boolean }) {
   const { resolvedDark } = useAppState();
   const uid = useId().replace(/:/g, "");
@@ -30,7 +30,7 @@ export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boole
   return (
     <Link
       to="/settings/health"
-      title="存储状态"
+      title="Storage Status"
       className={
         collapsed
           ? "mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-warmBorder bg-cream p-0 transition hover:opacity-95 dark:border-night-border dark:bg-night-soft"
@@ -83,11 +83,11 @@ export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boole
           <span className={`font-semibold tabular-nums text-charcoal dark:text-onDark ${collapsed ? "text-[8px]" : "text-lg"}`}>
             {pct > 0 ? `${pct}%` : "—"}
           </span>
-          {!collapsed && <span className="text-[10px] text-caption dark:text-onDark/65">存储</span>}
+          {!collapsed && <span className="text-[10px] text-caption dark:text-onDark/65">Storage</span>}
         </div>
       </div>
       {!collapsed && (
-        <span className="text-center text-[11px] text-caption underline-offset-2 dark:text-onDark/65">存储状态</span>
+        <span className="text-center text-[11px] text-caption underline-offset-2 dark:text-onDark/65">Storage Status</span>
       )}
     </Link>
   );

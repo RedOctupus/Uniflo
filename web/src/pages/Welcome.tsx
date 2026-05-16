@@ -1,9 +1,24 @@
-import { Link } from "react-router-dom";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { BrandLogoAnimated, BrandLogoStatic } from "@/components/BrandLogo";
-import { ProtoIconArrowRight } from "@/components/PrototypeIcons";
+import { ProtoIconPaperclip } from "@/components/PrototypeIcons";
+import { useAppState } from "@/context/AppState";
+import { isImeComposingKeyEvent } from "@/lib/keyboardIme";
 
 /** 侧栏点击品牌进入的常驻欢迎首屏 */
 export function Welcome() {
+  const navigate = useNavigate();
+  const { setPendingChatDraft } = useAppState();
+  const [input, setInput] = useState("");
+
+  const send = () => {
+    const draft = input.trim();
+    if (!draft) return;
+    setPendingChatDraft(draft);
+    setInput("");
+    navigate("/chat");
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col items-center px-5 py-10 md:py-14">
       <div
@@ -27,23 +42,45 @@ export function Welcome() {
           Intelligent flow. Natural order.
         </p>
 
-        <div className="mt-12 flex w-full max-w-sm flex-col gap-3 sm:flex-row sm:justify-center">
-          <Link
-            to="/chat"
-            className="typeless-primary inline-flex items-center justify-center gap-2 px-8 py-3 text-sm font-medium no-underline transition hover:brightness-105 active:translate-y-px"
-          >
-            进入对话
-            <ProtoIconArrowRight className="h-4 w-4 text-current opacity-90" aria-hidden />
-          </Link>
-          <Link
-            to="/workspace"
-            className={
-              "inline-flex items-center justify-center rounded-[13px] border border-[#d9dee8]/80 bg-[rgba(255,250,246,0.42)] px-6 py-3 text-sm font-medium text-[#14134c] no-underline shadow-[inset_0_1px_0_rgba(255,255,255,0.72)] transition " +
-              "hover:border-[#b8bfce] hover:bg-[rgba(255,250,246,0.58)] active:translate-y-px dark:border-white/10 dark:bg-white/[0.07] dark:text-onDark dark:hover:bg-white/[0.10]"
-            }
-          >
-            工作台
-          </Link>
+        <div className="mt-12 w-full max-w-md rounded-[18px] border border-white/46 bg-white/24 p-3 shadow-[0_18px_48px_rgba(80,62,104,0.11),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.05] dark:shadow-[0_18px_48px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div className="mb-2 px-1 text-xs font-normal text-[#8a6f66] dark:text-onDark/65">
+            我的对话输入框
+          </div>
+          <div className="flex items-end gap-1 rounded-[14px] border border-white/42 bg-white/28 px-2 py-2 transition focus-within:border-brand/40 focus-within:ring-2 focus-within:ring-brand/20 dark:border-white/10 dark:bg-white/[0.045] dark:focus-within:border-brand/35 dark:focus-within:ring-brand/25">
+            <button
+              type="button"
+              className="shrink-0 cursor-default rounded-full border border-transparent bg-cream p-2.5 text-caption opacity-55 dark:bg-night dark:text-onDark/70"
+              title="进入对话后可上传文件"
+              aria-label="进入对话后可上传文件"
+              tabIndex={-1}
+            >
+              <ProtoIconPaperclip className="h-5 w-5" />
+            </button>
+            <input
+              type="text"
+              className="caret-brand dark:caret-onDark min-w-0 flex-1 bg-transparent px-1 py-2 text-base font-normal text-[#14134c] outline-none placeholder:text-[#8a6f66]/70 dark:text-onDark dark:placeholder:text-onDark/55"
+              style={{ caretColor: "var(--uniflo-caret)" }}
+              placeholder="Message UniFlo..."
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  if (isImeComposingKeyEvent(e)) return;
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn-brand shrink-0 px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={!input.trim()}
+              onClick={send}
+              title="发送"
+            >
+              发送
+            </button>
+          </div>
         </div>
       </div>
     </div>

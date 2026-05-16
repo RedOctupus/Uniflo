@@ -168,6 +168,9 @@ def test_run_plan_step_writes_last_run_output(tmp_path: Path):
             ],
         },
     )
+    with pytest.raises(ValueError, match="confirmed"):
+        asyncio.run(service.run_plan_step(record.id, "step_a", _FakeLoop()))
+    service.confirm_execution_plan(record.id)
     asyncio.run(service.run_plan_step(record.id, "step_a", _FakeLoop()))
     updated = service.get(record.id)
     assert updated is not None

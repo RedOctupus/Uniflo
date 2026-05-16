@@ -58,9 +58,9 @@ import {
 } from "@/lib/speechRecognition";
 
 const DASHBOARD_PRIORITIES = [
-  { title: "确认 workspace-v3 视觉", time: "09:00" },
-  { title: "整理任务上下文", time: "11:30" },
-  { title: "验证对话入口", time: "14:00" },
+  { title: "Review workspace-v3 visuals", time: "09:00" },
+  { title: "Organize task context", time: "11:30" },
+  { title: "Validate chat entry flow", time: "14:00" },
 ] as const;
 
 const DASHBOARD_SCHEDULE = [
@@ -70,9 +70,9 @@ const DASHBOARD_SCHEDULE = [
 ] as const;
 
 const DASHBOARD_MEMORIES = [
-  { title: "项目脑暴", time: "Today 10:32" },
-  { title: "客户反馈笔记", time: "Today 11:15" },
-  { title: "设计灵感", time: "May 11, 11:08" },
+  { title: "Project brainstorm", time: "Today 10:32" },
+  { title: "Client feedback notes", time: "Today 11:15" },
+  { title: "Design inspirations", time: "May 11, 11:08" },
 ] as const;
 
 const DASHBOARD_TIMELINE = [
@@ -190,7 +190,7 @@ function ChatSessionTitleBanner({
         }}
         className="min-w-0 flex-1 rounded-lg border border-brand/40 bg-surfaceSoft px-2.5 py-1 text-sm font-medium text-charcoal shadow-sm focus:outline-none focus:ring-2 focus:ring-brand/35 dark:bg-night-soft dark:text-onDark"
         maxLength={80}
-        aria-label="对话标题"
+        aria-label="Chat title"
       />
     );
   }
@@ -200,7 +200,7 @@ function ChatSessionTitleBanner({
       type="button"
       onClick={() => setEditing(true)}
       className="group flex min-w-0 flex-1 items-center gap-2 rounded-lg py-0.5 pl-0.5 pr-1 text-left transition hover:bg-charcoal/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 dark:hover:bg-onDark/[0.06]"
-      title="点击编辑标题"
+      title="Click to edit title"
     >
       <span className="min-w-0 truncate text-sm font-medium text-charcoal dark:text-onDark">{title}</span>
       <span
@@ -214,16 +214,16 @@ function ChatSessionTitleBanner({
 }
 
 const SUGGESTIONS = [
-  "列出工作区里的文件",
-  "总结一份文档",
-  "按类型整理文件",
+  "List files in the workspace",
+  "Summarize a document",
+  "Organize files by type",
 ];
 
 const SUGGESTION_PILL =
   "rounded-full border border-warmBorder bg-surfaceSoft px-3 py-1.5 text-xs font-normal text-charcoal transition hover:bg-surfaceCard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-night-border dark:bg-night-soft dark:text-onDark hover-panel-night";
 
 /** 首包未到前占位，避免在「处理进度」空白时长期只显示「等待服务器响应」 */
-const STREAM_CONNECT_PLACEHOLDER = "正在连接服务器…";
+const STREAM_CONNECT_PLACEHOLDER = "Connecting to server...";
 const STORAGE_ROOT_ID_KEY = "uniflo.storageRootId";
 
 /** Pixels from bottom of scroll container — if farther than this, new chunks won't auto-scroll. */
@@ -232,7 +232,7 @@ const SCROLL_STICKY_BOTTOM_PX = 96;
 function isExecutionPlanProgress(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
-  if (/^(请求已接入|校验会话|已就绪|当前会话|排队|工具结束|调用工具|处理失败|排队等待超时)/.test(t)) {
+  if (/^(Request accepted|Validating session|Ready|Session busy|Queued|Tool finished|Calling tool|Failed|Queue timeout)/i.test(t)) {
     return false;
   }
   return true;
@@ -267,13 +267,13 @@ function formatSendError(e: unknown): string {
     e instanceof DOMException &&
     e.name === "TimeoutError"
   ) {
-    return "请求超时。若对话较长或模型较慢，可稍后重试；并确认 uniflo serve 在运行。";
+    return "Request timed out. If the conversation is long or the model is slow, retry later and confirm `uniflo serve` is running.";
   }
   if (isFetchAbortError(e)) {
-    return `${raw}（若未手动中断，请确认 uniflo serve 与前端代理已启动）`;
+    return `${raw} (if you did not interrupt manually, confirm \`uniflo serve\` and the frontend proxy are running)`;
   }
   if (/abort/i.test(raw)) {
-    return `${raw}（若未手动中断，请确认 uniflo serve 与前端代理已启动）`;
+    return `${raw} (if you did not interrupt manually, confirm \`uniflo serve\` and the frontend proxy are running)`;
   }
   return raw;
 }
@@ -288,7 +288,7 @@ function buildTitleTranscript(msgs: { role: "user" | "assistant"; content: strin
       return c.length > 0 && c !== "…";
     })
     .slice(-14)
-    .map((m) => (m.role === "user" ? "用户" : "助手") + "：" + m.content.trim())
+    .map((m) => (m.role === "user" ? "User" : "Assistant") + ": " + m.content.trim())
     .join("\n")
     .slice(0, 8000);
 }
@@ -347,14 +347,14 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
   const now = new Date();
   const hour = now.getHours();
   const timeOfDay =
-    hour < 5 ? "夜深了" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : hour < 22 ? "晚上好" : "夜深了";
+    hour < 5 ? "Late night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : hour < 22 ? "Good evening" : "Late night";
   const timeOfDayEn =
     hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : hour < 22 ? "Good evening" : "Good night";
   const isEvening = hour >= 18 || hour < 5;
   const daySeed = now.getMonth() * 31 + now.getDate();
   const themeLines = isEvening ? HOME_THEME_EVENING_TAGLINES : HOME_THEME_TAGLINES;
   const themePick = themeLines[daySeed % themeLines.length]!;
-  const timeSubtitle = themePick.zh;
+  const timeSubtitle = themePick.en;
   const timeSubtitleEn = themePick.en;
   const weatherLabel = isEvening ? (model ? "Winding down" : "Standby") : (model ? "Focused" : "Standby");
   const weatherSub = isEvening ? "Evening mode" : (model ? "Energized" : "API pending");
@@ -364,7 +364,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
       <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <button
           type="button"
-          onClick={() => onDraft("搜索：")}
+          onClick={() => onDraft("Search: ")}
           className="flex h-12 w-full max-w-[420px] items-center gap-3 rounded-[15px] border border-white/50 bg-white/22 px-4 text-left text-sm text-caption shadow-[inset_0_1px_0_rgba(255,255,255,0.58)] backdrop-blur-xl transition hover:bg-white/30 dark:border-white/10 dark:bg-white/[0.045] dark:text-onDark/80 dark:hover:bg-white/[0.07]"
         >
           <ProtoIconSearch className="h-5 w-5" />
@@ -375,7 +375,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
         <div className="flex items-center justify-end gap-3 text-charcoal dark:text-onDark">
           <button
             type="button"
-            title="通知"
+            title="Notifications"
             className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/24 transition hover:bg-white/34 dark:bg-white/[0.06] dark:hover:bg-white/[0.10]"
           >
             <ProtoIconBell className="h-5 w-5" />
@@ -395,7 +395,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
             <div className="min-w-0">
               <p className="text-lg font-semibold text-[#14134c] dark:text-onDark">UniFlo</p>
               <p className="mt-0.5 text-sm leading-snug text-[#14134c]/65 dark:text-onDark/80">
-                Agent 运行时 · Skill、记忆与集成
+                Agent Runtime · Skills, Memory, and Integrations
               </p>
             </div>
           </GlassCard>
@@ -432,7 +432,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
                 <DashboardGlyph Icon={ProtoIconStar} tone="violet" />
                 <div>
                   <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
-                    {isEvening ? "今夜优先级" : "今日优先级"}
+                    {isEvening ? "Tonight Priorities" : "Today Priorities"}
                   </h2>
                   <p className="mt-1 text-xs text-[#14134c]/60 dark:text-onDark/72">
                     {isEvening ? "Focus on what matters now." : "Focus on what matters most."}
@@ -455,7 +455,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               </div>
               <button
                 type="button"
-                onClick={() => onDraft("新增优先级：")}
+                onClick={() => onDraft("Add priority: ")}
                 className="mt-3 flex items-center gap-1.5 text-sm font-medium text-brand dark:text-[rgba(150,128,255,0.88)]"
               >
                 <span>+ Add a priority</span>
@@ -467,34 +467,34 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
                 <DashboardGlyph Icon={ProtoIconSun} tone="amber" />
                 <div>
                   <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
-                    {isEvening ? "晚间简报" : "午间简报"}
+                    {isEvening ? "Evening Brief" : "Midday Brief"}
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-[#14134c]/60 dark:text-onDark/72">
-                    {isEvening ? "A gentle look at your day." : "天气、事件和专注展望。"}
+                    {isEvening ? "A gentle look at your day." : "Weather, events, and focus outlook."}
                   </p>
                 </div>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-3">
                 <div className="rounded-[12px] border border-white/40 bg-white/18 p-3 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.04)]">
-                  <p className="text-xs text-[#14134c]/55 dark:text-onDark/68">已完成</p>
+                  <p className="text-xs text-[#14134c]/55 dark:text-onDark/68">Completed</p>
                   <p className="mt-1 text-xl font-semibold text-[#14134c] dark:text-onDark">6 tasks</p>
                   <p className="mt-0.5 text-[11px] text-[#14134c]/45 dark:text-onDark/62">Completed</p>
                 </div>
                 <div className="rounded-[12px] border border-white/40 bg-white/18 p-3 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.04)]">
-                  <p className="text-xs text-[#14134c]/55 dark:text-onDark/68">深度专注</p>
+                  <p className="text-xs text-[#14134c]/55 dark:text-onDark/68">Deep Focus</p>
                   <p className="mt-1 text-xl font-semibold text-[#14134c] dark:text-onDark">6h 45m</p>
                   <p className="mt-0.5 text-[11px] text-[#14134c]/45 dark:text-onDark/62">Deep work</p>
                 </div>
               </div>
               <p className="mt-4 text-sm leading-relaxed text-[#14134c]/62 dark:text-onDark/72">
-                小步推进，保持流动。
+                Move in small steps, stay in flow.
               </p>
               <button
                 type="button"
-                onClick={() => onSendPrompt(isEvening ? "请生成今日晚间回顾简报。" : "请根据当前工作上下文生成一份午间简报。")}
+                onClick={() => onSendPrompt(isEvening ? "Please generate today's evening review brief." : "Please generate a midday brief based on current work context.")}
                 className="mt-4 flex w-full items-center justify-between rounded-[12px] border border-white/40 bg-white/16 px-4 py-3 text-left text-sm text-[#14134c] transition hover:bg-white/24 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.04)] dark:text-onDark dark:hover:bg-[rgba(255,255,255,0.07)]"
               >
-                <span>查看完整简报</span>
+                <span>View full brief</span>
                 <ProtoIconArrowRight className="h-4 w-4" />
               </button>
             </GlassCard>
@@ -504,7 +504,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
                 <DashboardGlyph Icon={ProtoIconFocus} tone="violet" />
                 <div>
                   <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
-                    {isEvening ? "今夜专注" : "专注时间"}
+                    {isEvening ? "Tonight Focus" : "Focus Time"}
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-[#14134c]/60 dark:text-onDark/72">
                     {isEvening ? "Set your intention for a restful night." : "Protect your focus, achieve more."}
@@ -521,7 +521,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               <p className="mt-2 text-xs text-[#14134c]/48 dark:text-onDark/64">15m remaining</p>
               <button
                 type="button"
-                onClick={() => onSendPrompt(isEvening ? "帮我制定一个 30 分钟放松收尾计划。" : "帮我开启一个 25 分钟专注 session，并给出开始前的 3 个步骤。")}
+                onClick={() => onSendPrompt(isEvening ? "Help me create a 30-minute wind-down plan." : "Start a 25-minute focus session and give me 3 pre-start steps.")}
                 className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-gradient-to-r from-[#1d2ca7] to-[#8d67d9] text-sm font-medium text-white shadow-[0_12px_26px_rgba(56,53,170,0.22)] transition hover:brightness-110 active:scale-[0.99] dark:from-[#4832c4] dark:to-[#9c52df] dark:shadow-[0_12px_26px_rgba(88,58,200,0.42)]"
               >
                 <span className="h-0 w-0 border-y-[5px] border-l-[8px] border-y-transparent border-l-current" />
@@ -533,7 +533,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               <div className="flex items-start gap-4">
                 <DashboardGlyph Icon={ProtoIconCalendar} tone="blue" />
                 <div>
-                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">日程 / 跟进</h2>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">Schedule / Follow-ups</h2>
                   <p className="mt-1 text-xs text-[#14134c]/60 dark:text-onDark/70">{isEvening ? "What's left for today." : "What is next on your plate."}</p>
                 </div>
               </div>
@@ -548,7 +548,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               </div>
               <button
                 type="button"
-                onClick={() => onSendPrompt("请整理今天剩余的日程和跟进事项。")}
+                onClick={() => onSendPrompt("Please organize today's remaining schedule and follow-up items.")}
                 className="mt-4 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
               >
                 <span>View full schedule</span>
@@ -560,7 +560,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               <div className="flex items-start gap-4">
                 <DashboardGlyph Icon={ProtoIconInsights} tone="blue" />
                 <div>
-                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">每日回顾</h2>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">Daily Review</h2>
                   <p className="mt-1 text-xs leading-relaxed text-[#14134c]/60 dark:text-onDark/70">
                     {isEvening ? "See how your day unfolded." : "See how yesterday unfolded."}
                   </p>
@@ -580,7 +580,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               </dl>
               <button
                 type="button"
-                onClick={() => onSendPrompt("请生成今日完整回顾报告。")}
+                onClick={() => onSendPrompt("Please generate today's full review report.")}
                 className="mt-4 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
               >
                 <span>View full recap</span>
@@ -592,7 +592,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               <div className="flex items-start gap-4">
                 <DashboardGlyph Icon={ProtoIconMemory} tone="amber" />
                 <div>
-                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">最近记忆</h2>
+                  <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">Recent Memories</h2>
                   <p className="mt-1 text-xs text-[#14134c]/60 dark:text-onDark/70">Your captured moments.</p>
                 </div>
               </div>
@@ -601,7 +601,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
                   <button
                     key={item.title}
                     type="button"
-                    onClick={() => onDraft(`回顾记忆：${item.title}`)}
+                    onClick={() => onDraft(`Review memory: ${item.title}`)}
                     className="flex w-full items-center gap-3 rounded-[11px] px-1 py-1.5 text-left transition hover:bg-[#14134c]/[0.04] dark:hover:bg-white/[0.04]"
                   >
                     <span
@@ -621,7 +621,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
               </div>
               <button
                 type="button"
-                onClick={() => onSendPrompt("请展示所有最近记忆。")}
+                onClick={() => onSendPrompt("Please show all recent memories.")}
                 className="mt-4 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
               >
                 <span>View all memories</span>
@@ -633,7 +633,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
           <GlassCard className="mt-4 flex items-center justify-between gap-4 px-5 py-4 text-sm text-[#14134c]/82 dark:text-onDark/66">
             <div className="flex items-center gap-3">
               <span className="text-3xl leading-none text-brand/70 dark:text-goldNight-bright/70">“</span>
-              <span>小步推进，也是在保持流动。</span>
+              <span>Small steps are also flow.</span>
             </div>
             <div className="hidden items-center gap-2 md:flex">
               <span>{workspaceLabel}</span>
@@ -661,18 +661,18 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
 
           {/* Quick actions */}
           <GlassCard className="p-5">
-            <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">快捷操作</h2>
+            <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">Quick Actions</h2>
             <div className="mt-4 overflow-hidden rounded-[14px] border border-white/40 bg-white/14 dark:border-white/[0.07] dark:bg-[rgba(255,255,255,0.03)]">
               {[
-                ["记录一个想法", "帮我记录一个想法："],
-                ["添加任务", "帮我添加一个任务："],
-                ["写入记忆", "请把这件事整理成一条可复用记忆："],
-                ["绑定任务", ""],
+                ["Capture an idea", "Help me capture an idea: "],
+                ["Add a task", "Help me add a task: "],
+                ["Write to memory", "Please convert this into a reusable memory: "],
+                ["Bind task", ""],
               ].map(([label, prompt], index) => (
                 <button
                   key={label}
                   type="button"
-                  onClick={() => (label === "绑定任务" ? onBindTask() : onDraft(prompt))}
+                  onClick={() => (label === "Bind task" ? onBindTask() : onDraft(prompt))}
                   className={[
                     "flex w-full items-center justify-between px-4 py-3 text-left text-sm text-[#14134c] transition hover:bg-white/20 dark:text-onDark dark:hover:bg-white/[0.05]",
                     index > 0 ? "border-t border-[#14134c]/[0.07] dark:border-white/[0.07]" : "",
@@ -688,7 +688,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
           {/* Tomorrow preview / afternoon timeline */}
           <GlassCard className="p-5">
             <h2 className="text-lg font-semibold text-[#14134c] dark:text-onDark">
-              {isEvening ? "明日预览" : "下午计划"}
+              {isEvening ? "Tomorrow Preview" : "Afternoon Plan"}
             </h2>
             <div className="mt-5 space-y-0">
               {DASHBOARD_TIMELINE.map((item, index) => (
@@ -713,7 +713,7 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
             </div>
             <button
               type="button"
-              onClick={() => onSendPrompt(isEvening ? "请把明日计划整理成可执行时间线。" : "请把下午计划整理成可执行时间线。")}
+              onClick={() => onSendPrompt(isEvening ? "Please organize tomorrow's plan into an executable timeline." : "Please organize the afternoon plan into an executable timeline.")}
               className="mt-1 flex w-full items-center justify-between text-sm font-medium text-brand dark:text-[rgba(140,118,255,0.85)]"
             >
               <span>View full timeline</span>
@@ -729,14 +729,16 @@ const WorkspaceV3Dashboard = memo(function WorkspaceV3Dashboard({
 export function AIHome({
   toast,
   forceConversation = false,
+  welcomeCover = false,
 }: {
   toast: (m: string, t?: "ok" | "err" | "info") => void;
   forceConversation?: boolean;
+  welcomeCover?: boolean;
 }) {
   const { pathname } = useLocation();
   const { sessionId, sessions, newConversation, touchSession, renameSession, applyAutoGeneratedTitle } = useChatSession();
   const sessionTitle = useMemo(
-    () => sessions.find((s) => s.id === sessionId)?.title ?? "新对话",
+    () => sessions.find((s) => s.id === sessionId)?.title ?? "New Chat",
     [sessions, sessionId],
   );
   const {
@@ -749,6 +751,8 @@ export function AIHome({
     setAiWorkspaceSearch,
     taskWorkspaceMode,
     setTaskWorkspaceMode,
+    pendingChatDraft,
+    setPendingChatDraft,
   } = useAppState();
   const [input, setInput] = useState("");
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState(() =>
@@ -836,6 +840,12 @@ export function AIHome({
   /** 仅占位/光标：仅在「本条会话正在流式输出且当前选中该会话」时显示 */
   const streamUiHere = busy && streamOwnerScopeId !== null && streamOwnerScopeId === historyScope;
   const showHero = !forceConversation && !messages.some((m) => m.role === "user");
+  const now = new Date();
+  const hour = now.getHours();
+  const isEvening = hour >= 18 || hour < 5;
+  const daySeed = now.getMonth() * 31 + now.getDate();
+  const welcomeThemeLines = isEvening ? HOME_THEME_EVENING_TAGLINES : HOME_THEME_TAGLINES;
+  const welcomeTheme = welcomeThemeLines[daySeed % welcomeThemeLines.length] ?? HOME_THEME_TAGLINES[0];
 
   useEffect(() => {
     fetchModelId()
@@ -903,11 +913,11 @@ export function AIHome({
   useEffect(() => {
     if (model) return;
     if (!messages.some((m) => m.role === "user")) {
-      touchSession(sessionId, "新对话");
+      touchSession(sessionId, "New Chat");
       return;
     }
     const first = messages.find((m) => m.role === "user")?.content?.trim() ?? "";
-    touchSession(sessionId, first || "新对话");
+    touchSession(sessionId, first || "New Chat");
   }, [model, messages, sessionId, touchSession]);
 
   /** 每轮助手回复结束后，用模型根据摘录生成列表标题 */
@@ -921,7 +931,7 @@ export function AIHome({
 
     const transcript = buildTitleTranscript(msgs);
     if (transcript.length < 8) {
-      const first = msgs.find((m) => m.role === "user")?.content?.trim() ?? "新对话";
+      const first = msgs.find((m) => m.role === "user")?.content?.trim() ?? "New Chat";
       touchSession(sessionId, first);
       return;
     }
@@ -939,7 +949,7 @@ export function AIHome({
         /* fall through */
       }
       if (cancelled) return;
-      const fallback = msgs.find((m) => m.role === "user")?.content?.trim() ?? "新对话";
+      const fallback = msgs.find((m) => m.role === "user")?.content?.trim() ?? "New Chat";
       touchSession(sessionId, fallback);
     })();
 
@@ -951,7 +961,7 @@ export function AIHome({
   const runAutoTitle = useCallback(async () => {
     const msgs = messagesRef.current;
     if (!msgs.some((m) => m.role === "user")) {
-      toast("请先发送至少一条消息", "info");
+      toast("Please send at least one message first", "info");
       return;
     }
     if (titleGenBusyRef.current) return;
@@ -962,14 +972,14 @@ export function AIHome({
       const first = msgs.find((m) => m.role === "user")?.content?.trim() ?? "";
 
       if (!model) {
-        applyAutoGeneratedTitle(sessionId, first || "新对话");
-        toast("当前无可用模型，已用首条消息作为标题", "info");
+        applyAutoGeneratedTitle(sessionId, first || "New Chat");
+        toast("No model available. Used the first message as title.", "info");
         return;
       }
 
       if (transcript.length < 8) {
-        applyAutoGeneratedTitle(sessionId, first || "新对话");
-        toast("对话较短，已用首条消息作为标题", "ok");
+        applyAutoGeneratedTitle(sessionId, first || "New Chat");
+        toast("Conversation is short. Used the first message as title.", "ok");
         return;
       }
 
@@ -977,15 +987,15 @@ export function AIHome({
         const title = await generateSessionTitle(model, transcript);
         if (title) {
           applyAutoGeneratedTitle(sessionId, title);
-          toast("已根据对话总结标题", "ok");
+          toast("Title summarized from conversation", "ok");
           return;
         }
       } catch {
         /* fall through */
       }
 
-      applyAutoGeneratedTitle(sessionId, first || "新对话");
-      toast("概括未完成，已用首条消息作为标题", "info");
+      applyAutoGeneratedTitle(sessionId, first || "New Chat");
+      toast("Summarization not completed. Used the first message as title.", "info");
     } finally {
       titleGenBusyRef.current = false;
       setTitleGenBusy(false);
@@ -1036,7 +1046,7 @@ export function AIHome({
     clearTaskWorkspaceBinding(sessionId);
     setCurrentWorkspaceId("");
     setWorkspaceJumpBanner(null);
-    toast("已解除本对话与任务工作区的关联（其它对话若绑定同一工作区不受影响）", "ok");
+    toast("This chat has been unlinked from its task workspace (other chats bound to the same workspace are unaffected).", "ok");
   }, [sessionId, toast]);
 
   const openBindTaskModal = useCallback(
@@ -1053,13 +1063,13 @@ export function AIHome({
   const confirmBindTask = useCallback(() => {
     const id = bindTaskPickId.trim();
     if (!id) {
-      toast("请先选择一个任务", "info");
+      toast("Please select a task first", "info");
       return;
     }
     const cur = getTaskWorkspaceBinding(sessionId).trim();
     if (bindTaskIsSwitch && cur === id) {
       setBindTaskModalOpen(false);
-      toast("当前已绑定该任务", "info");
+      toast("Already bound to this task", "info");
       return;
     }
     if (bindTaskIsSwitch && cur && cur !== id) {
@@ -1077,8 +1087,8 @@ export function AIHome({
     setBindTaskModalOpen(false);
     toast(
       bindTaskIsSwitch && cur && cur !== id
-        ? "已切换绑定的任务：当前正文已备份到本会话；新任务显示其共用工作区记录"
-        : "已绑定本对话到所选任务工作区",
+        ? "Switched bound task: current content is backed up to this chat; new task now shows its shared workspace history"
+        : "Bound this chat to the selected task workspace",
       "ok",
     );
   }, [
@@ -1110,14 +1120,14 @@ export function AIHome({
     async (text: string, files: File[] = []) => {
       const t = text.trim();
       if (!t && files.length === 0) {
-        toast("请输入文字或上传文件", "info");
+        toast("Please enter text or upload files", "info");
         return;
       }
       if (!model) {
-        toast("无法连接 API：请先运行 uniflo serve（默认 8900）", "err");
+        toast("Unable to connect to API. Please run `uniflo serve` first (default: 8900).", "err");
         return;
       }
-      const userLine = t || "请分析上传的文件";
+      const userLine = t || "Please analyze the uploaded files.";
       const asr = voiceAsrBaselineRef.current?.trim() ?? "";
       if (asr && memorySwitches.voiceCorrections) {
         const pf = (pipelineFinalRef.current?.trim() || asr).trim();
@@ -1127,7 +1137,7 @@ export function AIHome({
             toast(formatVoiceCorrectionRecordedToast(asr, userLine.trim()), "ok");
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            toast(`语音纠正记忆未写入磁盘：${msg}`, "err");
+            toast(`Failed to persist voice-correction memory: ${msg}`, "err");
           }
         }
       }
@@ -1271,7 +1281,7 @@ export function AIHome({
               ...searchOpts,
             });
             if (taskWorkspaceId) linkAITaskWorkspace(taskWorkspaceId, userLine);
-            const text = reply?.trim() ? reply : "（空回复，请检查模型与密钥配置）";
+            const text = reply?.trim() ? reply : "(empty response, please check model and API key configuration)";
             patchMessagesForScope(scopeId, (prev) => {
               const copy = [...prev];
               copy[copy.length - 1] = {
@@ -1285,7 +1295,7 @@ export function AIHome({
         }
       } catch (e) {
         if (isFetchAbortError(e)) {
-          toast("已中断", "info");
+          toast("Interrupted", "info");
           patchMessagesForScope(scopeId, (prev) => {
             const copy = [...prev];
             const last = copy[copy.length - 1];
@@ -1296,12 +1306,12 @@ export function AIHome({
                 base || (prog && prog !== STREAM_CONNECT_PLACEHOLDER ? prog : "");
               copy[copy.length - 1] = {
                 ...last,
-                content: merged ? `${merged}\n\n（已中断）` : "（已中断）",
+                content: merged ? `${merged}\n\n(interrupted)` : "(interrupted)",
               };
               return copy;
             }
             if (last?.role === "user") {
-              return [...copy, { role: "assistant", content: "（已中断）" }];
+              return [...copy, { role: "assistant", content: "(interrupted)" }];
             }
             return copy;
           });
@@ -1312,10 +1322,10 @@ export function AIHome({
             const copy = [...prev];
             const last = copy[copy.length - 1];
             if (last?.role === "assistant") {
-              copy[copy.length - 1] = { role: "assistant", content: `请求失败：${msg}` };
+              copy[copy.length - 1] = { role: "assistant", content: `Request failed: ${msg}` };
               return copy;
             }
-            return [...copy, { role: "assistant", content: `请求失败：${msg}` }];
+            return [...copy, { role: "assistant", content: `Request failed: ${msg}` }];
           });
         }
       } finally {
@@ -1341,6 +1351,14 @@ export function AIHome({
     ],
   );
 
+  useEffect(() => {
+    const draft = pendingChatDraft.trim();
+    if (pathname !== "/chat" || !draft || !model || busy) return;
+    setPendingChatDraft("");
+    setInput(draft);
+    void sendText(draft);
+  }, [busy, model, pathname, pendingChatDraft, sendText, setPendingChatDraft]);
+
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1348,13 +1366,13 @@ export function AIHome({
     setDragOver(false);
     const files = [...e.dataTransfer.files];
     if (!files.length) return;
-    await sendText(input || "请分析上传的文件", files);
+    await sendText(input || "Please analyze the uploaded files.", files);
   };
 
   const onPickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files ? [...e.target.files] : [];
     e.target.value = "";
-    if (files.length) void sendText(input || "请分析上传的文件", files);
+    if (files.length) void sendText(input || "Please analyze the uploaded files.", files);
   };
 
   const handleDragEnter = (e: React.DragEvent) => {
@@ -1383,12 +1401,12 @@ export function AIHome({
 
   const onMic = () => {
     if (!voiceInput) {
-      toast("已在设置中关闭语音输入", "info");
+      toast("Voice input is disabled in settings", "info");
       return;
     }
     const SR = getSpeechRecognitionConstructor();
     if (!SR) {
-      toast("当前浏览器不支持语音识别（请使用 Chrome / Edge 桌面版）", "err");
+      toast("This browser does not support speech recognition (please use desktop Chrome or Edge).", "err");
       return;
     }
     if (speechListeningRef.current) {
@@ -1485,7 +1503,7 @@ export function AIHome({
         }
       }
       if (!endedWithError && lastDisplay.trim()) {
-        toast("语音识别完成", "ok");
+        toast("Voice recognition completed", "ok");
       }
     };
 
@@ -1494,12 +1512,12 @@ export function AIHome({
       recRef.current = rec;
       setVoiceListening(true);
       rec.start();
-      toast(`请开始说话…（${VOICE_SILENCE_MS / 1000} 秒无声音将自动结束）`, "info");
+      toast(`Start speaking... (auto-stops after ${VOICE_SILENCE_MS / 1000}s of silence)`, "info");
     } catch {
       speechListeningRef.current = false;
       setVoiceListening(false);
       clearSilenceTimer();
-      toast("无法启动语音识别，请稍后重试。", "err");
+      toast("Unable to start voice recognition. Please try again later.", "err");
     }
   };
 
@@ -1521,8 +1539,8 @@ export function AIHome({
             aria-hidden
           >
             <div className="mb-3 text-4xl text-charcoal dark:text-onDark">↑</div>
-            <p className="text-center text-lg font-medium text-charcoal dark:text-onDark">将文件拖放到此处</p>
-            <p className="mt-1 text-center text-sm text-caption dark:text-onDark/70">或在下方输入消息开始对话</p>
+            <p className="text-center text-lg font-medium text-charcoal dark:text-onDark">Drop files here</p>
+            <p className="mt-1 text-center text-sm text-caption dark:text-onDark/70">Or type a message below to start chatting</p>
           </div>
         )}
 
@@ -1536,40 +1554,58 @@ export function AIHome({
             onBindTask={() => openBindTaskModal(false)}
           />
         ) : (
-          <div className="mb-6 flex min-w-0 items-center gap-3 rounded-card border border-warmBorder bg-cream px-4 py-3 dark:border-night-border dark:bg-night">
-            <BrandLogoStatic size={48} className="h-12 w-12 shrink-0" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <ChatSessionTitleBanner title={sessionTitle} onRename={(t) => renameSession(sessionId, t)} />
-                <button
-                  type="button"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-surfaceSoft text-[15px] leading-none transition hover:border-brand/40 hover:bg-surfaceCard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-45 dark:border-night-border dark:bg-night-soft dark:hover:bg-night-highlight"
-                  title="根据当前对话自动总结标题"
-                  aria-label="根据当前对话自动总结标题"
-                  disabled={titleGenBusy || !messages.some((m) => m.role === "user")}
-                  onClick={() => void runAutoTitle()}
-                >
-                  {titleGenBusy ? "…" : "AI"}
-                </button>
-                <button
-                  type="button"
-                  className="shrink-0 rounded-lg border border-warmBorder bg-surfaceSoft px-3 py-2 text-xs font-medium text-caption transition hover:border-brand/40 hover:bg-surfaceCard hover:text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 dark:border-night-border dark:bg-night-soft dark:text-onDark/70 dark:hover:bg-night-highlight dark:hover:text-onDark"
-                  title="开启一条新对话"
-                  onClick={() => {
-                    newConversation();
-                    setInput("");
-                  }}
-                >
-                  新对话
-                </button>
+          <>
+            {welcomeCover ? (
+              <div className="mb-6 rounded-[28px] border border-white/60 px-6 py-10 text-center shadow-[0_28px_90px_rgba(112,83,72,0.14),inset_0_1px_0_rgba(255,255,255,0.76)] backdrop-blur-2xl bg-[linear-gradient(145deg,rgba(255,249,238,0.88),rgba(250,235,226,0.76)_52%,rgba(241,236,224,0.82))] dark:border-white/10 dark:bg-[linear-gradient(145deg,rgba(32,27,31,0.82),rgba(24,20,28,0.78)_55%,rgba(42,35,44,0.72))] dark:shadow-[0_28px_90px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)]">
+                <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-full bg-[radial-gradient(circle_at_35%_28%,rgba(253,245,242,0.92),rgba(249,236,230,0.38)_48%,transparent_72%)] drop-shadow-[0_18px_30px_rgba(107,102,79,0.14)]">
+                  <BrandLogoAnimated size={112} className="h-full w-full motion-reduce:hidden [&_svg]:block" />
+                  <BrandLogoStatic size={112} className="hidden h-full w-full motion-reduce:block [&_svg]:block" />
+                </div>
+                <h1 className="font-display mt-6 text-4xl font-normal tracking-display text-[#6b564f] dark:text-[#f2e8dc]">
+                  UniFlo
+                </h1>
+                <p className="mt-2 text-xs font-medium uppercase tracking-[0.25em] text-[#8a6f66] dark:text-[#ead7ad]/90">
+                  Intelligent flow. Natural order.
+                </p>
+                <p className="mt-5 text-sm text-[#6b564f] dark:text-onDark/84">{welcomeTheme.en}</p>
               </div>
-              <p className="text-[11px] font-normal leading-snug text-caption dark:text-onDark/78">
-                模型可用时，每轮助手回复后会自动概括标题；也可点 AI 立即总结。若手动改过标题，点 AI 将覆盖并恢复随后自动更新。
-              </p>
-            </div>
-          </div>
+            ) : (
+              <div className="mb-6 flex min-w-0 items-center gap-3 rounded-card border border-warmBorder bg-cream px-4 py-3 dark:border-night-border dark:bg-night">
+                <BrandLogoStatic size={48} className="h-12 w-12 shrink-0" />
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <ChatSessionTitleBanner title={sessionTitle} onRename={(t) => renameSession(sessionId, t)} />
+                    <button
+                      type="button"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-surfaceSoft text-[15px] leading-none transition hover:border-brand/40 hover:bg-surfaceCard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-45 dark:border-night-border dark:bg-night-soft dark:hover:bg-night-highlight"
+                      title="Auto-summarize title from current chat"
+                      aria-label="Auto-summarize title from current chat"
+                      disabled={titleGenBusy || !messages.some((m) => m.role === "user")}
+                      onClick={() => void runAutoTitle()}
+                    >
+                      {titleGenBusy ? "…" : "AI"}
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-lg border border-warmBorder bg-surfaceSoft px-3 py-2 text-xs font-medium text-caption transition hover:border-brand/40 hover:bg-surfaceCard hover:text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 dark:border-night-border dark:bg-night-soft dark:text-onDark/70 dark:hover:bg-night-highlight dark:hover:text-onDark"
+                      title="Start a new chat"
+                      onClick={() => {
+                        newConversation();
+                        setInput("");
+                      }}
+                    >
+                      New Chat
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-normal leading-snug text-caption dark:text-onDark/78">
+                    When a model is available, titles are auto-summarized after each assistant reply. You can also click AI to summarize immediately. If you edited the title manually, clicking AI will override it and restore automatic updates.
+                  </p>
+                </div>
+              </div>
+            )}
+          </>
         )}
-
+ 
         {!showHero && workspaceJumpBanner ? (
           <div
             className="mb-5 flex flex-col gap-3 rounded-card border border-brand/45 bg-brand/[0.07] px-4 py-3 dark:border-brand/40 dark:bg-brand/[0.11] sm:flex-row sm:items-center sm:justify-between"
@@ -1577,13 +1613,13 @@ export function AIHome({
           >
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-charcoal dark:text-onDark">
-                本对话已关联任务工作区「
+                This chat is linked to task workspace "
                 {(
                   workspaceJumpBanner.titleHint?.trim() ||
                   (currentWorkspaceId === workspaceJumpBanner.id ? currentWorkspaceName.trim() : "") ||
-                  "本轮对话"
+                  "Current chat"
                 ).slice(0, 48)}
-                」；可在工作台查看运行与上下文（其它对话亦可单独绑定同一工作台）
+                "; view runs and context in Workspace (other chats can also bind to the same workspace independently)
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1592,14 +1628,14 @@ export function AIHome({
                 title={workspaceJumpBanner.id}
                 className="btn-brand px-4 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35"
               >
-                进入任务工作区
+                Open Task Workspace
               </Link>
               <button
                 type="button"
                 className="rounded-btn border border-warmBorder px-3 py-2 text-xs font-normal text-caption transition hover:bg-surfaceSoft dark:border-night-border dark:text-onDark/70 dark:hover:bg-onDark/[0.06]"
                 onClick={() => setWorkspaceJumpBanner(null)}
               >
-                收起
+                Dismiss
               </button>
             </div>
           </div>
@@ -1633,7 +1669,7 @@ export function AIHome({
                     {msg.executionPlanText ? (
                       <div>
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
-                          执行计划
+                          Execution Plan
                         </div>
                         <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark">
                           {msg.executionPlanText}
@@ -1643,7 +1679,7 @@ export function AIHome({
                     {msg.progressText ? (
                       <div>
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
-                          处理进度
+                          Progress
                         </div>
                         <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark">
                           {msg.progressText}
@@ -1659,7 +1695,7 @@ export function AIHome({
                     {msg.thinkingText ? (
                       <div>
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
-                          思考过程
+                          Reasoning
                         </div>
                         <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] leading-relaxed text-charcoal dark:border-night-border panel-night dark:text-onDark">
                           {msg.thinkingText}
@@ -1687,7 +1723,7 @@ export function AIHome({
                         }}
                       >
                         <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-normal text-caption hover:text-charcoal dark:text-onDark/65 dark:hover:text-onDark">
-                          调用记录（SSE <code className="text-[10px]">data:</code> 帧）
+                          Call Logs (SSE <code className="text-[10px]">data:</code> frames)
                         </summary>
                         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/78">
                           {msg.streamRawText}
@@ -1734,7 +1770,7 @@ export function AIHome({
 
         {proactiveSuggestions && (
           <div className="flex flex-wrap gap-2">
-            <span className="w-full text-xs font-normal text-caption dark:text-onDark/65">试试这些</span>
+            <span className="w-full text-xs font-normal text-caption dark:text-onDark/65">Try these</span>
             {SUGGESTIONS.map((s) => (
               <button
                 key={s}
@@ -1767,7 +1803,7 @@ export function AIHome({
         }
       >
         <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
-          <span className="text-xs font-normal text-caption dark:text-onDark/65">本对话</span>
+          <span className="text-xs font-normal text-caption dark:text-onDark/65">This chat</span>
           <button
             type="button"
             className={[
@@ -1778,9 +1814,9 @@ export function AIHome({
             ].join(" ")}
             onClick={() => setAiWebSearch(!aiWebSearch)}
             aria-pressed={aiWebSearch}
-            title={aiWebSearch ? "已开启：助手可使用联网搜索" : "已关闭：不使用网页搜索"}
+            title={aiWebSearch ? "Enabled: assistant can use web search" : "Disabled: no web search"}
           >
-            联网搜索
+            Web Search
           </button>
           <button
             type="button"
@@ -1794,11 +1830,11 @@ export function AIHome({
             aria-pressed={aiWorkspaceSearch}
             title={
               aiWorkspaceSearch
-                ? "已开启：可在工作区/用户文件夹内检索"
-                : "已关闭：不在本地文件夹中搜索"
+                ? "Enabled: can search workspace/user folders"
+                : "Disabled: no local folder search"
             }
           >
-            文件夹搜索
+            Folder Search
           </button>
           <button
             type="button"
@@ -1812,27 +1848,27 @@ export function AIHome({
             aria-pressed={taskWorkspaceMode}
             title={
               taskWorkspaceMode
-                ? "已开启：在满足阈值时为本轮自动创建或复用任务工作区；单轮资讯摘要等轻量请求仍不建区"
-                : "已关闭：对话中不会因复杂度和工具调用自动新建任务工作区；请在工作台创建或手动关联"
+                ? "Enabled: auto-create or reuse task workspace when thresholds are met; lightweight one-shot requests still won't create one"
+                : "Disabled: chat won't auto-create task workspaces by complexity/tool use; create in Workspace or bind manually"
             }
           >
-            任务工作区模式
+            Task Workspace Mode
           </button>
           {!currentWorkspaceId ? (
             <button
               type="button"
               className="rounded-full border border-charcoal/35 bg-transparent px-3 py-1 text-xs font-normal text-caption transition hover:bg-surfaceSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-warmBorder/55 dark:text-onDark/70 dark:hover:bg-onDark/[0.06]"
               onClick={() => openBindTaskModal(false)}
-              title="选择工作台任务并确认后，本对话将固定使用该任务的上下文与记录；解除前不会在工具栏里随意改绑"
+              title="Select and confirm a workspace task to bind this chat to its context and history"
             >
-              绑定任务
+              Bind Task
             </button>
           ) : null}
           {currentWorkspaceId ? (
             <>
               <span className="mx-1 hidden text-caption sm:inline dark:text-onDark/70">|</span>
               <span className="text-[11px] font-normal text-caption dark:text-onDark/65">
-                本对话引用
+                Linked workspace
                 <span className="mx-1 max-w-[160px] truncate align-middle font-medium text-charcoal dark:text-onDark" title={currentWorkspaceId}>
                   {currentWorkspaceName || compactWorkspaceId(currentWorkspaceId)}
                 </span>
@@ -1841,23 +1877,23 @@ export function AIHome({
                 to={`/workspace?ws=${encodeURIComponent(currentWorkspaceId)}`}
                 className="rounded-full border border-brand/40 px-3 py-1 text-xs font-normal text-brand transition hover:bg-brand/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-brand/35 dark:text-brand"
               >
-                工作台
+                Workspace
               </Link>
               <button
                 type="button"
                 className="rounded-full border border-charcoal/35 bg-transparent px-3 py-1 text-xs font-normal text-caption transition hover:bg-surfaceSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-warmBorder/55 dark:text-onDark/70 dark:hover:bg-onDark/[0.06]"
                 onClick={() => openBindTaskModal(true)}
-                title="改为绑定其他任务：会先备份当前显示到本会话存储，再载入新任务的共用工作区记录（类似重新挂载上下文）"
+                title="Switch to another task: current content is backed up first, then shared workspace history for the new task is loaded"
               >
-                切换任务
+                Switch Task
               </button>
               <button
                 type="button"
                 className="rounded-full border border-warmBorder px-3 py-1 text-xs font-normal text-caption transition hover:bg-surfaceSoft dark:border-night-border dark:text-onDark/70 dark:hover:bg-onDark/[0.06]"
                 onClick={unlinkTaskWorkspaceForSession}
-                title="解除后，下一轮请求将不再带上该任务工作区 id（可多会话共用同一工作台，互不强制同步）"
+                title="After unbinding, future requests won't carry this task workspace ID"
               >
-                解除引用
+                Unbind
               </button>
             </>
           ) : null}
@@ -1875,8 +1911,8 @@ export function AIHome({
             className="shrink-0 rounded-full border border-transparent bg-cream p-2.5 text-caption transition hover:bg-charcoal/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:bg-night dark:text-onDark/70 dark:hover:bg-onDark/[0.06]"
             onClick={() => fileInputRef.current?.click()}
             disabled={busy}
-            title="上传文件"
-            aria-label="上传文件"
+            title="Upload files"
+            aria-label="Upload files"
           >
             <ProtoIconPaperclip className="h-5 w-5" />
           </button>
@@ -1904,7 +1940,7 @@ export function AIHome({
                 : "rounded-full border border-transparent bg-cream text-caption hover:bg-charcoal/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:bg-night dark:text-onDark/70 dark:hover:bg-onDark/[0.06]"
             }`}
             onClick={onMic}
-            title={voiceListening ? "点击停止识别" : "语音输入"}
+            title={voiceListening ? "Click to stop recognition" : "Voice input"}
           >
             {voiceListening && (
               <span className="pointer-events-none absolute inset-0 rounded-xl animate-ping bg-brand/40" aria-hidden />
@@ -1920,9 +1956,9 @@ export function AIHome({
               type="button"
               className="shrink-0 rounded-xl border border-warmBorder bg-transparent px-3 py-2 text-sm font-medium text-caption transition hover:bg-surfaceSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-night-border dark:text-onDark/75 dark:hover:bg-onDark/[0.06]"
               onClick={interruptSend}
-              title="停止当前生成，并请求服务端取消本会话中的进行中的回复"
+              title="Stop current generation and request server-side cancellation for this chat session"
             >
-              中断
+              Stop
             </button>
           ) : null}
           <button
@@ -1930,18 +1966,18 @@ export function AIHome({
             className="btn-brand shrink-0 px-5 py-2.5 text-sm"
             disabled={busy}
             onClick={() => void sendText(input)}
-            title="发送"
+            title="Send"
           >
-            {busy ? "…" : "发送"}
+            {busy ? "..." : "Send"}
           </button>
         </div>
         {!model && (
           <p className="mt-2 text-center text-xs text-caption dark:text-onDark/65">
-            未检测到模型：请在本机执行{" "}
-            <code className="rounded-xs border border-warmBorder bg-surfaceSoft px-1 font-mono text-[11px] dark:border-night-border dark:bg-night-soft">uniflo serve</code> 并确认{" "}
-            <code className="rounded-xs border border-warmBorder bg-surfaceSoft px-1 font-mono text-[11px] dark:border-night-border dark:bg-night-soft">~/.uniflo/config.json</code>{" "}
-            已配置 LLM；开发时另开终端运行{" "}
-            <code className="rounded-xs border border-warmBorder bg-surfaceSoft px-1 font-mono text-[11px] dark:border-night-border dark:bg-night-soft">npm run dev</code>。
+            No model detected: run{" "}
+            <code className="rounded-xs border border-warmBorder bg-surfaceSoft px-1 font-mono text-[11px] dark:border-night-border dark:bg-night-soft">uniflo serve</code>{" "}
+            and confirm LLM is configured in{" "}
+            <code className="rounded-xs border border-warmBorder bg-surfaceSoft px-1 font-mono text-[11px] dark:border-night-border dark:bg-night-soft">~/.uniflo/config.json</code>. For local development, run{" "}
+            <code className="rounded-xs border border-warmBorder bg-surfaceSoft px-1 font-mono text-[11px] dark:border-night-border dark:bg-night-soft">npm run dev</code> in another terminal.
           </p>
         )}
       </div>
@@ -1963,26 +1999,25 @@ export function AIHome({
           >
             <div className="border-b border-warmBorder px-4 py-3 dark:border-night-border">
               <h2 id="bind-task-title" className="text-sm font-medium text-charcoal dark:text-onDark">
-                {bindTaskIsSwitch ? "切换绑定的任务" : "绑定任务工作区"}
+                {bindTaskIsSwitch ? "Switch bound task" : "Bind task workspace"}
               </h2>
               <p className="mt-1.5 text-xs font-normal leading-relaxed text-caption dark:text-onDark/65">
                 {bindTaskIsSwitch ? (
                   <>
-                    将把<span className="font-medium text-charcoal dark:text-onDark">当前画面中的对话正文</span>
-                    备份到本会话存储，然后改读新任务在「工作区」下的共用记录，效果上类似重新挂载一套任务上下文。
-                    若新任务此前在别处有过聊天，会显示对应历史。
+                    The <span className="font-medium text-charcoal dark:text-onDark">current chat content</span> will be backed up to this session, then the new task's shared workspace records will be loaded (similar to remounting task context).
+                    If the new task already has chat history elsewhere, that history will be shown.
                   </>
                 ) : (
                   <>
-                    确认后将把<span className="font-medium text-charcoal dark:text-onDark">本对话</span>
-                    固定到所选任务；之后不会在工具栏里随意改绑，如需更换请使用「切换任务」或「解除引用」。
+                    After confirmation, this <span className="font-medium text-charcoal dark:text-onDark">chat</span> will be bound to the selected task.
+                    To change later, use "Switch Task" or "Unbind".
                   </>
                 )}
               </p>
             </div>
             <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
               <label className="block text-xs font-normal text-caption dark:text-onDark/65" htmlFor="bind-task-select">
-                选择工作台任务
+                Select task
               </label>
               <select
                 id="bind-task-select"
@@ -1991,7 +2026,7 @@ export function AIHome({
                 onFocus={() => void refreshWorkspacePicker()}
                 onChange={(e) => setBindTaskPickId(e.target.value)}
               >
-                <option value="">— 请选择 —</option>
+                <option value="">-- Please select --</option>
                 {workspacePickerList
                   .filter((w) => w.status === "active" || w.status === "draft")
                   .map((w) => {
@@ -2005,7 +2040,7 @@ export function AIHome({
               </select>
               {workspacePickerList.length === 0 ? (
                 <p className="text-xs text-caption dark:text-onDark/78">
-                  尚未拉取到任务列表，请确认已运行 uniflo serve；或先到工作台创建任务后再试。
+                  Failed to load task list. Confirm `uniflo serve` is running, or create a task in Workspace first.
                 </p>
               ) : null}
             </div>
@@ -2015,14 +2050,14 @@ export function AIHome({
                 className="rounded-full border border-warmBorder px-4 py-1.5 text-xs font-normal text-caption transition hover:bg-surfaceSoft dark:border-night-border dark:text-onDark/75 dark:hover:bg-onDark/[0.06]"
                 onClick={() => setBindTaskModalOpen(false)}
               >
-                取消
+                Cancel
               </button>
               <button
                 type="button"
                 className="btn-brand px-4 py-1.5 text-xs"
                 onClick={() => confirmBindTask()}
               >
-                确认绑定
+                Confirm Bind
               </button>
             </div>
           </div>

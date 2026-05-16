@@ -3,16 +3,14 @@ import { BrandMark } from "./BrandMark";
 import {
   UniFloIconPaperclip,
   UniFloIconSettings,
-  UniFloIconSummarize,
   UniFloIconWorkspace,
 } from "./UniFloIcons";
 
 const MOBILE = [
-  { to: "/chat", label: "对话", kind: "brand" as const },
-  { to: "/workspace", label: "工作台", kind: "route" as const, Icon: UniFloIconWorkspace },
-  { to: "/storage", label: "文件", kind: "route" as const, Icon: UniFloIconPaperclip },
-  { to: "/summarize", label: "提炼", kind: "route" as const, Icon: UniFloIconSummarize },
-  { to: "/settings", label: "调校", kind: "route" as const, Icon: UniFloIconSettings },
+  { to: "/chat", label: "Chat", kind: "brand" as const },
+  { to: "/workspace", label: "Workspace", kind: "route" as const, Icon: UniFloIconWorkspace },
+  { to: "/storage", label: "Files", kind: "route" as const, Icon: UniFloIconPaperclip },
+  { to: "/settings", label: "Settings", kind: "route" as const, Icon: UniFloIconSettings },
 ] as const;
 
 export function BottomNav() {

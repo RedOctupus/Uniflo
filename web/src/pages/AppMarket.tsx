@@ -393,9 +393,8 @@ export function AppMarket({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
   return (
     <div className="mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-4 p-4 md:p-6">
-      <header className="shrink-0 space-y-1">
-        <h1 className="text-xl font-semibold text-ink dark:text-white">应用市场</h1>
-        <p className="text-sm text-ink-muted">浏览本工作区目录与示例外部条目；可按来源筛选并搜索名称与描述。</p>
+      <header className="shrink-0">
+        <h1 className="text-xl font-semibold text-ink dark:text-white">UniFlo Market</h1>
       </header>
 
       <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

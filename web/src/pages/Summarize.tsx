@@ -57,11 +57,11 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     const raw = Array.from(list as ArrayLike<File>);
     const files = raw.filter(isAllowedMediaFile);
     if (!files.length) {
-      toast("请选择或拖入音视频文件（如 WAV、MP3、MP4）", "info");
+      toast("Please select or drop audio/video files (e.g. WAV, MP3, MP4).", "info");
       return;
     }
     if (files.length < raw.length) {
-      toast(`已忽略 ${raw.length - files.length} 个非音视频文件`, "info");
+      toast(`Ignored ${raw.length - files.length} non-media file(s).`, "info");
     }
     abortRef.current?.abort();
     const ac = new AbortController();
@@ -84,17 +84,17 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       }
     };
     try {
-      const msg = `请总结附件，期望输出格式：${fmt}（以后端模型与工具能力为准）`;
+      const msg = `Please summarize the attachments. Preferred output format: ${fmt} (subject to backend model/tool capabilities).`;
       const { content: text } = await chatMultipart(msg, files, sessionId, {
         signal: ac.signal,
         onMultipartProgress,
         skipClientMarkdownRender: true,
       });
-      setLastSummary(text?.trim() ? text : "（空回复）");
-      toast("处理完成", "ok");
+      setLastSummary(text?.trim() ? text : "(empty response)");
+      toast("Processing completed", "ok");
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") {
-        toast("已取消", "info");
+        toast("Cancelled", "info");
       } else {
         toast(e instanceof Error ? e.message : String(e), "err");
       }
@@ -118,58 +118,54 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     <div className="typeless-page space-y-5">
       <header className="typeless-shell flex flex-wrap items-end justify-between gap-3 px-5 py-5 md:px-7">
         <div>
-          <p className="typeless-kicker">Insights</p>
-          <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">音视频摘要</h1>
-          <p className="typeless-muted mt-2 max-w-2xl text-sm leading-6">
-            通过 <code className="text-ink">POST /v1/chat/completions</code>（multipart）上传文件，由后端 Agent
-            处理。
-          </p>
+          <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">UniFlo Insights</h1>
         </div>
       </header>
 
       {modelOk === false && (
         <p className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-2 text-sm text-danger">
-          未连接 API。请先运行 uniflo serve。
+          API is not connected. Please run `uniflo serve` first.
         </p>
       )}
 
       <section className="typeless-panel p-5 md:p-6">
-        <p className="typeless-heading text-lg">上传与转写说明</p>
+        <p className="typeless-heading text-lg">Upload and Transcription Notes</p>
         <p className="typeless-muted mt-2 text-sm leading-6">
-          本页通过 multipart 把文件传到运行 <code className="text-ink">uniflo serve</code> 的机器上，保存在该进程可读的
-          <strong className="text-ink dark:text-onDark"> 媒体缓存目录 </strong>
-          （一般为 <code className="text-ink">~/.uniflo/media/api/</code>），
-          <strong className="text-ink dark:text-onDark">不需要</strong>您再把同名 WAV 复制进「AI 默认工作区」。
+          This page uploads files via multipart to the machine running <code className="text-ink">uniflo serve</code>, storing them in the process-readable
+          <strong className="text-ink dark:text-onDark"> media cache directory </strong>
+          (typically <code className="text-ink">~/.uniflo/media/api/</code>).
+          <strong className="text-ink dark:text-onDark">You do not need</strong> to copy the same WAV file into the "AI Default Workspace".
         </p>
         <p className="typeless-muted mt-2 text-sm leading-6">
-          大模型能否「听到」内容，取决于服务端是否成功做<strong className="text-ink dark:text-onDark">语音转写</strong>。默认使用
-          <strong className="text-ink dark:text-onDark"> OpenAI Whisper </strong>（需 <code className="text-ink">OPENAI_API_KEY</code>）；也可设{" "}
-          <code className="text-ink">UNIFLO_TRANSCRIPTION_PROVIDER=groq</code> 并配置 <code className="text-ink">GROQ_API_KEY</code>。若转写失败，模型只看到占位说明，容易
-          <strong className="text-ink dark:text-onDark">误答</strong>成「请把文件放到工作区」——请以本页下方转写状态为准。
+          Whether the model can "hear" content depends on successful server-side <strong className="text-ink dark:text-onDark">speech transcription</strong>.
+          By default it uses <strong className="text-ink dark:text-onDark">OpenAI Whisper</strong> (requires <code className="text-ink">OPENAI_API_KEY</code>);
+          alternatively set <code className="text-ink">UNIFLO_TRANSCRIPTION_PROVIDER=groq</code> with <code className="text-ink">GROQ_API_KEY</code>.
+          If transcription fails, the model only sees placeholders and may <strong className="text-ink dark:text-onDark">misanswer</strong> that files should be moved into the workspace.
+          Trust the transcription status shown below on this page.
         </p>
       </section>
 
       {txFlags && !txFlags.any_backend_configured ? (
         <div className="rounded-xl border border-danger/35 bg-danger/5 px-4 py-3 text-sm text-danger">
-          <p className="font-semibold">未检测到当前转写模式所需的密钥</p>
+          <p className="font-semibold">No key detected for the current transcription mode</p>
           <p className="mt-2 leading-relaxed">
-            请在<strong className="font-semibold">运行 uniflo serve 的环境</strong>（根目录{" "}
-            <code className="rounded bg-white/80 px-1 dark:bg-ink">.env</code>）中配置后<strong>重启</strong> <code className="rounded bg-white/80 px-1 dark:bg-ink">uniflo serve</code>：
+            Configure the key in the <strong className="font-semibold">environment where `uniflo serve` runs</strong> (project root{" "}
+            <code className="rounded bg-white/80 px-1 dark:bg-ink">.env</code>) and <strong>restart</strong> <code className="rounded bg-white/80 px-1 dark:bg-ink">uniflo serve</code>:
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5 leading-relaxed">
             {txFlags.effective_provider === "groq" ? (
               <li>
-                <code>GROQ_API_KEY</code>（并已设 <code>UNIFLO_TRANSCRIPTION_PROVIDER=groq</code> 或 <code>config.json</code> 中{" "}
-                <code>channels.transcriptionProvider</code> 为 <code>groq</code>）
+                <code>GROQ_API_KEY</code> (with <code>UNIFLO_TRANSCRIPTION_PROVIDER=groq</code> or <code>config.json</code> setting{" "}
+                <code>channels.transcriptionProvider</code> to <code>groq</code>)
               </li>
             ) : (
               <>
                 <li>
-                  默认：<code>OPENAI_API_KEY</code>（Whisper；可选在 <code>config.json</code> 将 <code>channels.transcriptionProvider</code> 设为{" "}
-                  <code>openai</code>）
+                  Default: <code>OPENAI_API_KEY</code> (Whisper; optionally set <code>channels.transcriptionProvider</code> in <code>config.json</code> to{" "}
+                  <code>openai</code>)
                 </li>
                 <li>
-                  或：<code>UNIFLO_TRANSCRIPTION_PROVIDER=groq</code> 且配置 <code>GROQ_API_KEY</code>
+                  Or: set <code>UNIFLO_TRANSCRIPTION_PROVIDER=groq</code> and configure <code>GROQ_API_KEY</code>
                 </li>
               </>
             )}
@@ -183,14 +179,14 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           disabled={busy}
           onClick={() => fileInputRef.current?.click()}
           className="typeless-tab px-4 py-2 text-xs font-semibold disabled:opacity-50"
-          aria-label="选择音视频文件"
+          aria-label="Select audio/video files"
         >
-          选择文件
+          Select Files
         </button>
-        <span className="typeless-muted text-xs">支持多选；也可拖放到下方区域</span>
+        <span className="typeless-muted text-xs">Multi-select supported; you can also drag files into the area below.</span>
         {busy && (
           <button type="button" onClick={cancelJob} className="typeless-tab text-xs font-medium text-danger">
-            取消
+            Cancel
           </button>
         )}
       </div>
@@ -200,7 +196,7 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-ink dark:text-onDark">
-                {jobPhase === "upload" ? "正在上传到服务器…" : "上传完成，后端正在分析（可能需数分钟）…"}
+                {jobPhase === "upload" ? "Uploading to server..." : "Upload complete, backend is analyzing (may take a few minutes)..."}
               </p>
               <p className="typeless-muted mt-1 text-xs">{jobFileHint}</p>
             </div>
@@ -221,10 +217,10 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           </div>
           <p className="typeless-muted mt-2 text-xs">
             {jobPhase === "upload" && uploadLenKnown && uploadTotal > 0
-              ? `已上传 ${formatBytes(uploadLoaded)} / ${formatBytes(uploadTotal)}`
+              ? `Uploaded ${formatBytes(uploadLoaded)} / ${formatBytes(uploadTotal)}`
               : jobPhase === "upload"
-                ? "正在发送数据（部分浏览器不显示具体百分比）…"
-                : "模型与工具链运行中，请勿关闭页面。"}
+                ? "Sending data (some browsers do not report exact percentages)..."
+                : "Model and toolchain are running. Please keep this page open."}
           </p>
         </section>
       )}
@@ -248,7 +244,7 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
           if (busy) return;
           const dt = e.dataTransfer;
           if (!dt?.files?.length) {
-            toast("未识别到文件", "info");
+            toast("No files detected", "info");
             return;
           }
           void processFiles(dt.files);
@@ -269,18 +265,18 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         />
         {busy && (
           <span className="absolute inset-x-6 top-6 rounded-lg bg-white/90 px-2 py-1 text-center text-xs font-medium text-[#2436bd] shadow-sm dark:bg-ink/90 dark:text-onDark">
-            处理中，请稍候…
+            Processing, please wait...
           </span>
         )}
         <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#2436bd] text-2xl text-white shadow-[0_14px_30px_rgba(36,54,143,0.18)]">
           ▶
         </span>
-        <p className="mt-4 text-base font-semibold text-ink dark:text-onDark">拖放音视频到此处，或点击上传</p>
-        <p className="typeless-muted mt-1 text-xs">支持 MP3、WAV、MP4、MOV、M4A、WebM 等</p>
+        <p className="mt-4 text-base font-semibold text-ink dark:text-onDark">Drop audio/video files here, or click to upload</p>
+        <p className="typeless-muted mt-1 text-xs">Supports MP3, WAV, MP4, MOV, M4A, WebM, and more</p>
       </label>
 
       <section className="typeless-panel p-5 md:p-6">
-        <h2 className="typeless-heading text-[28px]">期望输出格式</h2>
+        <h2 className="typeless-heading text-[28px]">Preferred Output Format</h2>
         <div className="mt-3 flex flex-wrap gap-2">
           {FORMATS.map((f) => (
             <button
@@ -300,14 +296,14 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       </section>
 
       <section className="typeless-panel p-5 md:p-6">
-        <h2 className="typeless-heading text-[28px]">最近一次摘要</h2>
+        <h2 className="typeless-heading text-[28px]">Latest Summary</h2>
         {lastSummary ? (
           <div className="typeless-panel-soft mt-3 max-h-[360px] overflow-y-auto p-4 text-left text-sm text-ink dark:text-onDark">
             <div className="whitespace-pre-wrap">{lastSummary}</div>
           </div>
         ) : (
           <p className="typeless-panel-soft typeless-muted mt-3 border-dashed px-4 py-8 text-center text-sm">
-            上传并成功调用后端后，摘要将显示在此处。
+            The summary will appear here after upload and successful backend processing.
           </p>
         )}
       </section>

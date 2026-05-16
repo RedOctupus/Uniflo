@@ -55,6 +55,7 @@ from uniflo.utils.media_decode import (
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
 from uniflo.workspaces.service import TaskWorkspaceService, _workspace_title_transcript_for_llm
+from uniflo.workflows.service import WorkflowService
 
 from uniflo.dbms.auth import get_dbms_user_from_token
 from uniflo.dbms.chat_persist import persist_chat_completion
@@ -369,7 +370,7 @@ async def _parse_multipart(
             media_paths.append(str(dest))
 
     if not text:
-        text = "请分析上传的文件"
+        text = "Please analyze the uploaded files."
 
     return (
         text,
@@ -590,7 +591,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             _sse_chunk(
                 model_name,
                 chunk_id,
-                uniflo_progress="请求已接入，校验会话中…",
+                uniflo_progress="Request accepted, validating session...",
             )
         )
         if stream_debug:
@@ -704,13 +705,13 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 phase = ev.get("phase", "")
                 name = ev.get("name") or "?"
                 if phase == "start":
-                    lines.append(f"调用工具：{name}")
+                    lines.append(f"Calling tool: {name}")
                 elif phase == "end":
                     err = ev.get("error")
                     if err:
-                        lines.append(f"工具结束：{name}（失败）")
+                        lines.append(f"Tool finished: {name} (failed)")
                     else:
-                        lines.append(f"工具结束：{name}（完成）")
+                        lines.append(f"Tool finished: {name} (completed)")
             if not lines:
                 return
             await _enqueue_sse({"uniflo_progress": "\n".join(lines)})
@@ -727,9 +728,9 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         wait_msg = (
             os.environ.get(
                 "UNIFLO_SESSION_LOCK_WAIT_MESSAGE",
-                "当前会话正在处理上一轮请求，排队中…",
+                "Current session is handling the previous request, queued...",
             ).strip()
-            or "当前会话正在处理上一轮请求，排队中…"
+            or "Current session is handling the previous request, queued..."
         )
 
         async def _run() -> None:
@@ -747,7 +748,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             stream_failed = True
                             await _enqueue_sse(
                                 {
-                                    "uniflo_progress": "排队等待超时，请稍后再试。",
+                                    "uniflo_progress": "Queue wait timeout, please try again later.",
                                     "uniflo_heartbeat": True,
                                 }
                             )
@@ -760,8 +761,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             }
                         )
                 persist_holder["t0"] = time.monotonic()
-                await _enqueue_sse({"uniflo_progress": "校验会话与上下文…"})
-                await _enqueue_sse({"uniflo_progress": "已就绪，正在调用模型…"})
+                await _enqueue_sse({"uniflo_progress": "Validating session and context..."})
+                await _enqueue_sse({"uniflo_progress": "Ready, invoking model..."})
                 outbound_holder["msg"] = await asyncio.wait_for(
                     agent_loop.process_direct(
                         content=text,
@@ -930,7 +931,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 if time.monotonic() >= ns_deadline:
                     return _error_json(
                         503,
-                        "会话繁忙：等待同会话锁超时，请稍后再试。",
+                        "Session busy: timed out waiting for the same-session lock. Please try again.",
                         err_type="session_busy",
                     )
         try:
@@ -1565,29 +1566,29 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
         {
             "id": "workspace",
             "source": "builtin",
-            "label": "AI 默认工作区",
-            "description": "助手和技能共用的主工作目录（最常用）",
+            "label": "AI Default Workspace",
+            "description": "Primary working directory shared by assistant and skills (most commonly used)",
             "path": str(ws),
         },
         {
             "id": "media",
             "source": "builtin",
-            "label": "聊天与上传缓存",
-            "description": "对话里上传的文件、图片等媒体缓存",
+            "label": "Chat and Upload Cache",
+            "description": "Media cache for files and images uploaded in conversations",
             "path": str(get_media_dir().resolve()),
         },
         {
             "id": "data",
             "source": "builtin",
-            "label": "程序数据目录",
-            "description": "Uniflo 在本机的数据与配置存储",
+            "label": "Program Data Directory",
+            "description": "Local data and configuration storage used by Uniflo",
             "path": str(get_data_dir().resolve()),
         },
         {
             "id": "home",
             "source": "builtin",
-            "label": "我的用户文件夹",
-            "description": "当前登录用户的家目录（桌面、文档等常见位置）",
+            "label": "My Home Folder",
+            "description": "Home directory of the current user (Desktop, Documents, and other common locations)",
             "path": str(Path.home().resolve()),
         },
     ]
@@ -1600,7 +1601,7 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
                 "id": rid,
                 "source": "extra",
                 "label": spec["label"],
-                "description": "环境变量 UNIFLO_WEB_EXTRA_ROOTS 配置的挂载点（如云盘同步目录）",
+                "description": "Mount point configured via UNIFLO_WEB_EXTRA_ROOTS (for example cloud-sync directories)",
                 "path": str(p) if p else spec["path"],
                 "available": p is not None,
             }
@@ -1614,7 +1615,7 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
                 "id": rid,
                 "source": "custom",
                 "label": spec["label"],
-                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                "description": "Asset root added in the frontend; used as task context base path and relative-path anchor, not as an access boundary",
                 "path": str(p) if p else spec["path"],
                 "available": p is not None,
             }
@@ -1637,7 +1638,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
     if not resolved.is_dir():
         return _error_json(400, "Field 'path' must point to an existing directory")
 
-    label = str(body.get("label") or resolved.name or "资料目录").strip()
+    label = str(body.get("label") or resolved.name or "Asset Root").strip()
     requested_id = _normalize_root_id(body.get("id"))
     reserved = {"workspace", "media", "data", "home"}
     existing = _read_custom_roots(request)
@@ -1652,7 +1653,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
                             "id": item["id"],
                             "source": "custom",
                             "label": item["label"],
-                            "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                            "description": "Asset root added in the frontend; used as task context base path and relative-path anchor, not as an access boundary",
                             "path": str(resolved),
                             "available": True,
                         }
@@ -1673,7 +1674,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
             "root": {
                 **root,
                 "source": "custom",
-                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                "description": "Asset root added in the frontend; used as task context base path and relative-path anchor, not as an access boundary",
                 "available": True,
             }
         }
@@ -1816,7 +1817,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
         if not semantic_quick and provider is None:
             return _error_json(
                 503,
-                "语义检索需要已配置的大模型（请检查 API Key 与 provider）；或关闭语义检索后重试。",
+                "Semantic search requires a configured large model (check API key and provider), or disable semantic search and retry.",
             )
 
         collect_q = q
@@ -2025,7 +2026,7 @@ async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
     if provider is None:
         return _error_json(
             503,
-            "语义排序需要已配置的大模型（请检查 API Key 与 provider）。",
+            "Semantic ranking requires a configured large model (check API key and provider).",
         )
     rm = body.get("rerank_model")
     rerank_model_override = rm.strip() if isinstance(rm, str) and rm.strip() else None
@@ -2414,6 +2415,10 @@ def _asset_service(request: web.Request) -> AssetService:
 
 def _workspace_service(request: web.Request) -> TaskWorkspaceService:
     return request.app["workspace_service"]
+
+
+def _workflow_service(request: web.Request) -> WorkflowService:
+    return request.app["workflow_service"]
 
 
 async def handle_create_run(request: web.Request) -> web.Response:
@@ -3095,7 +3100,7 @@ def _context_status(value: Any, default: str) -> str | None:
 
 def _filesystem_context_title(rel_path: str, entry_type: str) -> str:
     if not rel_path:
-        return "资料根目录"
+        return "Asset Root"
     name = Path(rel_path).name or rel_path
     return f"{name}/" if entry_type == "directory" else name
 
@@ -3151,7 +3156,7 @@ async def handle_add_workspace_file_context(request: web.Request) -> web.Respons
             ref_id=asset.id,
             status=status_value,
             title=title,
-            description=f"{'文件夹' if entry_type == 'directory' else '文件'} · {root_id}:{rel_path or '/'}",
+            description=f"{'Folder' if entry_type == 'directory' else 'File'} · {root_id}:{rel_path or '/'}",
             metadata={
                 "source": "manual_file_context",
                 "asset_type": "file",
@@ -3208,7 +3213,7 @@ async def handle_upload_workspace_context(request: web.Request) -> web.Response:
             rel_path = f"api/{digest}"
         asset = asset_service.create_filesystem_asset(
             title=base,
-            description=f"上传文件 · {base}",
+            description=f"Uploaded File · {base}",
             storage_root="media",
             rel_path=rel_path,
             abs_path=str(dest.resolve()),
@@ -3221,7 +3226,7 @@ async def handle_upload_workspace_context(request: web.Request) -> web.Response:
             ref_id=asset.id,
             status=status_value,
             title=base,
-            description=f"上传文件 · {base}",
+            description=f"Uploaded File · {base}",
             metadata={
                 "source": "manual_upload_context",
                 "asset_type": "file",
@@ -3385,6 +3390,19 @@ async def handle_generate_workspace_plan(request: web.Request) -> web.Response:
     return web.json_response(record.to_dict())
 
 
+async def handle_confirm_workspace_plan(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/plan/confirm."""
+    try:
+        record = _workspace_service(request).confirm_execution_plan(request.match_info["workspace_id"])
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(record.to_dict())
+
+
 async def handle_update_plan_step(request: web.Request) -> web.Response:
     """PATCH /api/workspaces/{workspace_id}/plan/steps/{step_id}."""
     body = await _json_body(request)
@@ -3443,6 +3461,8 @@ async def handle_run_plan_step(request: web.Request) -> web.Response:
         )
     except KeyError as exc:
         return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
     except Exception as exc:
         return _error_json(500, f"Step execution failed: {exc}")
     return web.json_response(record.to_dict())
@@ -3464,9 +3484,163 @@ async def handle_execute_plan_step(request: web.Request) -> web.Response:
         )
     except KeyError as exc:
         return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
     except Exception as exc:
         return _error_json(500, f"Step execution failed: {exc}")
     return web.json_response(record.to_dict())
+
+
+async def handle_create_workflow_plan(request: web.Request) -> web.Response:
+    """POST /api/workflows/plans."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    svc = _workflow_service(request)
+    try:
+        workspace_id = body.get("workspace_id") if isinstance(body.get("workspace_id"), str) else None
+        if isinstance(body.get("plan"), dict):
+            raw_plan = dict(body["plan"])
+            if workspace_id:
+                raw_plan["workspace_id"] = workspace_id
+                created_from = raw_plan.get("created_from")
+                if isinstance(created_from, dict):
+                    raw_plan["created_from"] = {**created_from, "workspace_id": workspace_id}
+            plan = svc.save_plan(raw_plan)
+        else:
+            goal = str(body.get("goal") or body.get("task") or "").strip()
+            user_input = str(body.get("user_input") or body.get("request") or goal).strip()
+            if not goal:
+                return _error_json(400, "goal is required")
+            variables = body.get("variables") if isinstance(body.get("variables"), dict) else {}
+            plan = await svc.generate_plan(
+                provider=request.app["agent_loop"].provider,
+                goal=goal,
+                user_input=user_input,
+                title=str(body.get("title") or goal),
+                scenario=str(body.get("scenario") or "general"),
+                variables=variables,
+                workspace_id=workspace_id,
+            )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Workflow plan creation failed: {exc}")
+    return web.json_response(plan.to_dict())
+
+
+async def handle_list_workflow_plans(request: web.Request) -> web.Response:
+    """GET /api/workflows/plans."""
+    workspace_id = request.query.get("workspace_id")
+    plans = _workflow_service(request).plan_store.list(workspace_id=workspace_id)
+    return web.json_response({"data": [plan.to_dict() for plan in plans]})
+
+
+async def handle_update_workflow_plan(request: web.Request) -> web.Response:
+    """PATCH /api/workflows/plans/{plan_id}."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    plan_id = request.match_info["plan_id"]
+    try:
+        current = _workflow_service(request).plan_store.get(plan_id)
+        if current is None:
+            return _error_json(404, f"Workflow plan not found: {plan_id}")
+        raw = current.to_dict()
+        raw.update(body)
+        raw["id"] = plan_id
+        plan = _workflow_service(request).save_plan(raw)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(plan.to_dict())
+
+
+async def handle_confirm_workflow_plan(request: web.Request) -> web.Response:
+    """POST /api/workflows/plans/{plan_id}/confirm."""
+    try:
+        plan = _workflow_service(request).confirm_plan(request.match_info["plan_id"])
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(plan.to_dict())
+
+
+async def handle_create_workflow_run(request: web.Request) -> web.Response:
+    """POST /api/workflows/runs."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    plan_id = str(body.get("plan_id") or body.get("workflow_plan_id") or "").strip()
+    if not plan_id:
+        return _error_json(400, "plan_id is required")
+    workspace_id = body.get("workspace_id") if isinstance(body.get("workspace_id"), str) else None
+    try:
+        run = _workflow_service(request).create_run(plan_id=plan_id, workspace_id=workspace_id)
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(run.to_dict())
+
+
+async def handle_list_workflow_runs(request: web.Request) -> web.Response:
+    """GET /api/workflows/runs."""
+    workspace_id = request.query.get("workspace_id")
+    runs = _workflow_service(request).run_store.list(workspace_id=workspace_id)
+    return web.json_response({"data": [run.to_dict() for run in runs]})
+
+
+async def handle_run_workflow_step(request: web.Request) -> web.Response:
+    """POST /api/workflows/runs/{run_id}/steps/{step_id}/run."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        run = await _workflow_service(request).run_step(
+            run_id=request.match_info["run_id"],
+            step_id=request.match_info["step_id"],
+            agent_loop=request.app["agent_loop"],
+            user_input=body.get("user_input") if isinstance(body.get("user_input"), str) else None,
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Workflow step execution failed: {exc}")
+    return web.json_response(run.to_dict())
+
+
+async def handle_resume_workflow_run(request: web.Request) -> web.Response:
+    """POST /api/workflows/runs/{run_id}/resume."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        run = await _workflow_service(request).resume_run(
+            run_id=request.match_info["run_id"],
+            agent_loop=request.app["agent_loop"],
+            user_input=body.get("user_input") if isinstance(body.get("user_input"), str) else None,
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Workflow resume failed: {exc}")
+    return web.json_response(run.to_dict())
+
+
+async def handle_get_workflow_run(request: web.Request) -> web.Response:
+    """GET /api/workflows/runs/{run_id}."""
+    try:
+        payload = _workflow_service(request).run_payload(request.match_info["run_id"])
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(payload)
 
 
 async def handle_get_workspace_undo_history(request: web.Request) -> web.Response:
@@ -3744,6 +3918,8 @@ def create_app(
     app["asset_store"] = asset_store
     app["run_service"] = RunService(store=run_store, trace_store=trace_store)
     app["workspace_service"] = TaskWorkspaceService.for_runtime_workspace(workspace)
+    app["workflow_service"] = WorkflowService.for_runtime_workspace(workspace)
+    app["workspace_service"].workflow_service = app["workflow_service"]
     app["library_service"] = LibraryService()
     app["desktop_organize_service"] = DesktopOrganizeService(
         provider_getter=lambda: getattr(agent_loop, "provider", None),
@@ -3824,6 +4000,7 @@ def create_app(
     app.router.add_get("/api/workspaces/{workspace_id}/runs", handle_get_workspace_runs)
     app.router.add_get("/api/workspaces/{workspace_id}/ledger", handle_get_workspace_ledger)
     app.router.add_post("/api/workspaces/{workspace_id}/generate-plan", handle_generate_workspace_plan)
+    app.router.add_post("/api/workspaces/{workspace_id}/plan/confirm", handle_confirm_workspace_plan)
     app.router.add_post("/api/workspaces/{workspace_id}/plan/steps", handle_append_plan_step)
     app.router.add_patch("/api/workspaces/{workspace_id}/plan/steps/{step_id}", handle_update_plan_step)
     app.router.add_delete("/api/workspaces/{workspace_id}/plan/steps/{step_id}", handle_delete_plan_step)
@@ -3833,6 +4010,15 @@ def create_app(
     app.router.add_post("/api/workspaces/{workspace_id}/undo", handle_undo_workspace)
     app.router.add_post("/api/workspaces/{workspace_id}/lock-root", handle_lock_workspace_root)
     app.router.add_delete("/api/workspaces/{workspace_id}/lock-root", handle_unlock_workspace_root)
+    app.router.add_post("/api/workflows/plans", handle_create_workflow_plan)
+    app.router.add_get("/api/workflows/plans", handle_list_workflow_plans)
+    app.router.add_patch("/api/workflows/plans/{plan_id}", handle_update_workflow_plan)
+    app.router.add_post("/api/workflows/plans/{plan_id}/confirm", handle_confirm_workflow_plan)
+    app.router.add_post("/api/workflows/runs", handle_create_workflow_run)
+    app.router.add_get("/api/workflows/runs", handle_list_workflow_runs)
+    app.router.add_post("/api/workflows/runs/{run_id}/steps/{step_id}/run", handle_run_workflow_step)
+    app.router.add_post("/api/workflows/runs/{run_id}/resume", handle_resume_workflow_run)
+    app.router.add_get("/api/workflows/runs/{run_id}", handle_get_workflow_run)
     app.router.add_post(
         "/api/second-level-skills/from-run",
         handle_create_second_level_skill_from_run,
