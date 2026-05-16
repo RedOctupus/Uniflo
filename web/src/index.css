@@ -277,6 +277,87 @@ html.dark body {
   }
 }
 
+@keyframes uniflo-scope-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes uniflo-scope-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes uniflo-scope-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes uniflo-scope-panel-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+
+@keyframes uniflo-scope-root-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.scope-picker-backdrop {
+  animation: uniflo-scope-backdrop-in 180ms ease-out both;
+}
+
+.scope-picker-backdrop.is-closing {
+  animation: uniflo-scope-backdrop-out 150ms ease-in both;
+}
+
+.scope-picker-panel {
+  animation: uniflo-scope-panel-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.scope-picker-panel.is-closing {
+  animation: uniflo-scope-panel-out 150ms ease-in both;
+}
+
+.scope-picker-root-menu {
+  animation: uniflo-scope-root-menu-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scope-picker-backdrop,
+  .scope-picker-backdrop.is-closing,
+  .scope-picker-panel,
+  .scope-picker-panel.is-closing,
+  .scope-picker-root-menu {
+    animation: none;
+  }
+}
+
 /* GPU 层提升：让 backdrop-blur 元素在独立合成层中渲染，避免主线程重绘 */
 @layer base {
   [class*="backdrop-blur"] {

@@ -79,6 +79,7 @@ export type ChatSearchOptions = {
   enableWebSearch?: boolean;
   enableWorkspaceSearch?: boolean;
   workspaceRootId?: string;
+  workspaceSubpath?: string;
   workspaceId?: string;
   recordRunsInWorkspace?: boolean;
   taskWorkspaceMode?: boolean;
@@ -89,6 +90,19 @@ export type ChatSearchOptions = {
   /** 为 true 时不请求 /api/render/markdown（大段正文避免二次请求与超时） */
   skipClientMarkdownRender?: boolean;
 };
+
+function workspaceScopeForRequest(search?: ChatSearchOptions): {
+  rootId?: string;
+  subpath?: string;
+} {
+  if (!search || search.enableWorkspaceSearch === false) return {};
+  const rootId = search.workspaceRootId?.trim();
+  const subpath = search.workspaceSubpath?.trim();
+  return {
+    ...(rootId ? { rootId } : {}),
+    ...(subpath ? { subpath } : {}),
+  };
+}
 
 export type HealthInfo = {
   status: string;
@@ -232,7 +246,9 @@ export async function chatCompletionNonStream(
   if (opts?.fancyHtml) body.uniflo_render = "fancy_html";
   if (opts?.enableWebSearch !== undefined) body.enable_web_search = opts.enableWebSearch;
   if (opts?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = opts.enableWorkspaceSearch;
-  if (opts?.workspaceRootId) body.workspace_root_id = opts.workspaceRootId;
+  const workspaceScope = workspaceScopeForRequest(opts);
+  if (workspaceScope.rootId) body.workspace_root_id = workspaceScope.rootId;
+  if (workspaceScope.subpath) body.workspace_subpath = workspaceScope.subpath;
   if (opts?.workspaceId) body.workspace_id = opts.workspaceId;
   if (opts?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = opts.recordRunsInWorkspace;
   if (opts?.taskWorkspaceMode !== undefined) body.task_workspace_mode = opts.taskWorkspaceMode;
@@ -437,7 +453,9 @@ export async function* chatCompletionStream(
   const includeRaw = search?.includeRawPayload !== false;
   if (search?.enableWebSearch !== undefined) body.enable_web_search = search.enableWebSearch;
   if (search?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = search.enableWorkspaceSearch;
-  if (search?.workspaceRootId) body.workspace_root_id = search.workspaceRootId;
+  const workspaceScope = workspaceScopeForRequest(search);
+  if (workspaceScope.rootId) body.workspace_root_id = workspaceScope.rootId;
+  if (workspaceScope.subpath) body.workspace_subpath = workspaceScope.subpath;
   if (search?.workspaceId) body.workspace_id = search.workspaceId;
   if (search?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = search.recordRunsInWorkspace;
   if (search?.taskWorkspaceMode !== undefined) body.task_workspace_mode = search.taskWorkspaceMode;
@@ -932,7 +950,9 @@ export async function chatMultipart(
   if (search?.enableWorkspaceSearch !== undefined) {
     fd.append("enable_workspace_search", search.enableWorkspaceSearch ? "true" : "false");
   }
-  if (search?.workspaceRootId) fd.append("workspace_root_id", search.workspaceRootId);
+  const workspaceScope = workspaceScopeForRequest(search);
+  if (workspaceScope.rootId) fd.append("workspace_root_id", workspaceScope.rootId);
+  if (workspaceScope.subpath) fd.append("workspace_subpath", workspaceScope.subpath);
   if (search?.workspaceId) fd.append("workspace_id", search.workspaceId);
   if (search?.recordRunsInWorkspace !== undefined) {
     fd.append("record_workspace_runs", search.recordRunsInWorkspace ? "true" : "false");

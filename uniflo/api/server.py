@@ -13,7 +13,7 @@ import os
 import shutil
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import aiohttp
@@ -111,6 +111,30 @@ def _workspace_root_id_from_value(value: Any) -> str | None:
         return None
     rid = value.strip()
     return rid or None
+
+
+def _workspace_subpath_from_value(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    subpath = value.strip()
+    return subpath or None
+
+
+def _normalize_workspace_subpath_for_scope(subpath: str | None) -> str | None:
+    if not subpath:
+        return None
+    raw = subpath.strip()
+    if not raw:
+        return None
+    win = PureWindowsPath(raw)
+    posix = PurePosixPath(raw.replace("\\", "/"))
+    if win.is_absolute() or win.drive or posix.is_absolute():
+        raise ValueError("workspace_subpath must be a relative directory path")
+    rel = raw.replace("\\", "/").strip("/")
+    parts = [part for part in rel.split("/") if part]
+    if any(part in (".", "..") for part in parts):
+        raise ValueError("workspace_subpath cannot contain '.' or '..' segments")
+    return "/".join(parts) if parts else None
 
 
 def _api_session_key(session_id: str | None) -> str:
@@ -313,7 +337,19 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
 
 async def _parse_multipart(
     request: web.Request,
-) -> tuple[str, list[str], str | None, str | None, str | None, Any, Any, str | None, bool, bool]:
+) -> tuple[
+    str,
+    list[str],
+    str | None,
+    str | None,
+    str | None,
+    Any,
+    Any,
+    str | None,
+    str | None,
+    bool,
+    bool,
+]:
     """Parse multipart/form-data."""
     media_dir = get_media_dir("api")
     reader = await request.multipart()
@@ -324,6 +360,7 @@ async def _parse_multipart(
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    workspace_subpath: str | None = None
     omit_workspace_run_ledger = False
     task_workspace_mode = False
     media_paths: list[str] = []
@@ -349,6 +386,8 @@ async def _parse_multipart(
             enable_ws = (await part.read()).decode("utf-8").strip()
         elif part.name == "workspace_root_id":
             workspace_root_id = _workspace_root_id_from_value((await part.read()).decode("utf-8"))
+        elif part.name == "workspace_subpath":
+            workspace_subpath = _workspace_subpath_from_value((await part.read()).decode("utf-8"))
         elif part.name == "omit_workspace_run_ledger":
             raw = (await part.read()).decode("utf-8").strip().lower()
             omit_workspace_run_ledger = raw in ("1", "true", "yes", "on")
@@ -380,6 +419,7 @@ async def _parse_multipart(
         enable_web,
         enable_ws,
         workspace_root_id,
+        workspace_subpath,
         omit_workspace_run_ledger,
         task_workspace_mode,
     )
@@ -455,6 +495,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    workspace_subpath: str | None = None
     multipart_suppress_workspace_ledger = False
     json_record_runs_in_workspace: bool | None = None
     task_workspace_mode = False
@@ -469,6 +510,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 enable_web,
                 enable_ws,
                 workspace_root_id,
+                workspace_subpath,
                 multipart_suppress_workspace_ledger,
                 task_workspace_mode,
             ) = await _parse_multipart(
@@ -489,6 +531,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             enable_web = body.get("enable_web_search")
             enable_ws = body.get("enable_workspace_search")
             workspace_root_id = _workspace_root_id_from_value(body.get("workspace_root_id"))
+            workspace_subpath = _workspace_subpath_from_value(body.get("workspace_subpath"))
             _rr = body.get("record_runs_in_workspace")
             if _rr is not None:
                 if not isinstance(_rr, bool):
@@ -527,14 +570,24 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
 
     tools_override: ToolRegistry | None = None
     effective_workspace_root: Path | None = None
-    if workspace_root_id and workspace_root_id.strip().lower() != "workspace":
+    workspace_search_enabled = _truthy_request_flag(enable_ws, True)
+    should_scope_workspace = workspace_search_enabled and (
+        bool(workspace_subpath)
+        or bool(workspace_root_id and workspace_root_id.strip().lower() != "workspace")
+    )
+    if should_scope_workspace:
         try:
             tools_override, effective_workspace_root = _chat_tools_for_workspace_root(
                 agent_loop.tools,
                 request,
                 workspace_root_id,
+                workspace_subpath,
             )
         except ValueError as e:
+            return _error_json(400, str(e))
+        except FileNotFoundError as e:
+            return _error_json(404, str(e))
+        except NotADirectoryError as e:
             return _error_json(400, str(e))
 
     disabled_tools = _disabled_tools_for_search_flags(enable_web, enable_ws)
@@ -1441,12 +1494,19 @@ def _chat_tools_for_workspace_root(
     base_tools: ToolRegistry,
     request: web.Request,
     root_id: str | None,
+    subpath: str | None = None,
 ) -> tuple[ToolRegistry | None, Path | None]:
-    """Return per-request read/search tools rooted at the Storage selection."""
-    if not root_id or root_id.strip().lower() == "workspace":
+    """Return per-request read/search tools rooted at the selected folder scope."""
+    rel = _normalize_workspace_subpath_for_scope(subpath)
+    if not rel and (not root_id or root_id.strip().lower() == "workspace"):
         return None, None
 
-    root = _resolve_browser_root(request, root_id)
+    base = _resolve_browser_root(request, root_id or "workspace")
+    root = _safe_subpath(base, rel or "")
+    if not root.exists():
+        raise FileNotFoundError("workspace_subpath does not exist")
+    if not root.is_dir():
+        raise NotADirectoryError("workspace_subpath must point to a directory")
     tools = base_tools.clone()
     tools.register(ReadFileTool(workspace=root, allowed_dir=root))
     tools.register(ListDirTool(workspace=root, allowed_dir=root))

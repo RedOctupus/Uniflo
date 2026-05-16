@@ -2,6 +2,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Link, useLocation } from "react-router-dom";
 import { BrandLogoAnimated, BrandLogoStatic } from "@/components/BrandLogo";
 import {
+  WorkspaceFolderScopePicker,
+  type WorkspaceFolderScope,
+} from "@/components/WorkspaceFolderScopePicker";
+import {
   UniFloIconEdit,
 } from "@/components/UniFloIcons";
 import {
@@ -225,6 +229,9 @@ const SUGGESTION_PILL =
 /** 首包未到前占位，避免在「处理进度」空白时长期只显示「等待服务器响应」 */
 const STREAM_CONNECT_PLACEHOLDER = "正在连接服务器…";
 const STORAGE_ROOT_ID_KEY = "uniflo.storageRootId";
+const AI_WORKSPACE_SEARCH_ROOT_ID_KEY = "uniflo.aiWorkspaceSearchRootId";
+const AI_WORKSPACE_SEARCH_SUBPATH_KEY = "uniflo.aiWorkspaceSearchSubpath";
+const AI_WORKSPACE_SEARCH_SCOPE_KEY = "uniflo.aiWorkspaceSearchScope";
 
 /** Pixels from bottom of scroll container — if farther than this, new chunks won't auto-scroll. */
 const SCROLL_STICKY_BOTTOM_PX = 96;
@@ -245,6 +252,46 @@ function selectedStorageRootId(): string {
   } catch {
     return "workspace";
   }
+}
+
+function normalizeWorkspaceScopeSubpath(value: string | null | undefined): string {
+  return (value || "").replace(/\\/g, "/").split("/").filter(Boolean).join("/");
+}
+
+function loadDefaultWorkspaceSearchScope(): WorkspaceFolderScope {
+  try {
+    const rootId = window.localStorage.getItem(AI_WORKSPACE_SEARCH_ROOT_ID_KEY)?.trim();
+    const subpath = normalizeWorkspaceScopeSubpath(
+      window.localStorage.getItem(AI_WORKSPACE_SEARCH_SUBPATH_KEY),
+    );
+    const mode = window.localStorage.getItem(AI_WORKSPACE_SEARCH_SCOPE_KEY);
+    return {
+      rootId: rootId || selectedStorageRootId(),
+      subpath,
+      mode: mode === "default" ? "default" : "session",
+    };
+  } catch {
+    return { rootId: "workspace", subpath: "", mode: "session" };
+  }
+}
+
+function persistDefaultWorkspaceSearchScope(scope: WorkspaceFolderScope) {
+  try {
+    window.localStorage.setItem(AI_WORKSPACE_SEARCH_ROOT_ID_KEY, scope.rootId || "workspace");
+    window.localStorage.setItem(
+      AI_WORKSPACE_SEARCH_SUBPATH_KEY,
+      normalizeWorkspaceScopeSubpath(scope.subpath),
+    );
+    window.localStorage.setItem(AI_WORKSPACE_SEARCH_SCOPE_KEY, "default");
+  } catch {
+    // localStorage can be unavailable in hardened browser contexts.
+  }
+}
+
+function workspaceScopeDisplay(scope: WorkspaceFolderScope): string {
+  const root = scope.rootId || "workspace";
+  const subpath = normalizeWorkspaceScopeSubpath(scope.subpath);
+  return subpath ? `${root} / ${subpath}` : root;
 }
 
 function compactWorkspaceId(id: string): string {
@@ -750,6 +797,12 @@ export function AIHome({
     taskWorkspaceMode,
     setTaskWorkspaceMode,
   } = useAppState();
+  const [workspaceSearchScope, setWorkspaceSearchScope] = useState<WorkspaceFolderScope>(
+    loadDefaultWorkspaceSearchScope,
+  );
+  const [turnWorkspaceSearchScope, setTurnWorkspaceSearchScope] =
+    useState<WorkspaceFolderScope | null>(null);
+  const [workspaceScopePickerOpen, setWorkspaceScopePickerOpen] = useState(false);
   const [input, setInput] = useState("");
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState(() =>
     getTaskWorkspaceBinding(sessionId),
@@ -836,11 +889,29 @@ export function AIHome({
   /** 仅占位/光标：仅在「本条会话正在流式输出且当前选中该会话」时显示 */
   const streamUiHere = busy && streamOwnerScopeId !== null && streamOwnerScopeId === historyScope;
   const showHero = !forceConversation && !messages.some((m) => m.role === "user");
+  const effectiveWorkspaceSearchScope = turnWorkspaceSearchScope ?? workspaceSearchScope;
 
   useEffect(() => {
     fetchModelId()
       .then(setModel)
       .catch(() => setModel(null));
+  }, []);
+
+  const applyWorkspaceFolderScope = useCallback((scope: WorkspaceFolderScope) => {
+    const next: WorkspaceFolderScope = {
+      rootId: scope.rootId || "workspace",
+      subpath: normalizeWorkspaceScopeSubpath(scope.subpath),
+      mode: scope.mode || "session",
+    };
+    if (next.mode === "turn") {
+      setTurnWorkspaceSearchScope(next);
+      return;
+    }
+    setTurnWorkspaceSearchScope(null);
+    setWorkspaceSearchScope(next);
+    if (next.mode === "default") {
+      persistDefaultWorkspaceSearchScope(next);
+    }
   }, []);
 
   useEffect(() => {
@@ -1145,10 +1216,16 @@ export function AIHome({
       const sendAc = new AbortController();
       sendAbortRef.current = sendAc;
       try {
+        const activeWorkspaceScope = aiWorkspaceSearch ? (turnWorkspaceSearchScope ?? workspaceSearchScope) : null;
         const searchOpts = {
           enableWebSearch: aiWebSearch,
           enableWorkspaceSearch: aiWorkspaceSearch,
-          workspaceRootId: selectedStorageRootId(),
+          ...(activeWorkspaceScope
+            ? {
+                workspaceRootId: activeWorkspaceScope.rootId || "workspace",
+                workspaceSubpath: normalizeWorkspaceScopeSubpath(activeWorkspaceScope.subpath),
+              }
+            : {}),
           ...(taskWorkspaceMode ? { taskWorkspaceMode: true as const } : {}),
           ...(currentWorkspaceId ? { workspaceId: currentWorkspaceId } : {}),
           signal: sendAc.signal,
@@ -1320,6 +1397,7 @@ export function AIHome({
         }
       } finally {
         if (sendAbortRef.current === sendAc) sendAbortRef.current = null;
+        setTurnWorkspaceSearchScope(null);
         bumpWorkspaceMirror();
         setStreamOwnerScopeId(null);
         setBusy(false);
@@ -1332,6 +1410,8 @@ export function AIHome({
       toast,
       aiWebSearch,
       aiWorkspaceSearch,
+      turnWorkspaceSearchScope,
+      workspaceSearchScope,
       taskWorkspaceMode,
       currentWorkspaceId,
       patchMessagesForScope,
@@ -1782,24 +1862,37 @@ export function AIHome({
           >
             联网搜索
           </button>
-          <button
-            type="button"
-            className={[
-              "rounded-full border px-3 py-1 text-xs font-normal transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35",
-              aiWorkspaceSearch
-                ? "border-transparent bg-brand text-white dark:bg-brand dark:text-white"
-                : "border border-charcoal/35 bg-transparent text-caption hover:bg-surfaceSoft dark:border-warmBorder/55 dark:text-onDark/70 dark:hover:bg-onDark/[0.06]",
-            ].join(" ")}
-            onClick={() => setAiWorkspaceSearch(!aiWorkspaceSearch)}
-            aria-pressed={aiWorkspaceSearch}
-            title={
-              aiWorkspaceSearch
-                ? "已开启：可在工作区/用户文件夹内检索"
-                : "已关闭：不在本地文件夹中搜索"
-            }
-          >
-            文件夹搜索
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              className={[
+                "rounded-full border px-3 py-1 text-xs font-normal transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35",
+                aiWorkspaceSearch
+                  ? "border-transparent bg-brand text-white dark:bg-brand dark:text-white"
+                  : "border border-charcoal/35 bg-transparent text-caption hover:bg-surfaceSoft dark:border-warmBorder/55 dark:text-onDark/70 dark:hover:bg-onDark/[0.06]",
+              ].join(" ")}
+              onClick={() => setAiWorkspaceSearch(!aiWorkspaceSearch)}
+              aria-pressed={aiWorkspaceSearch}
+              title={
+                aiWorkspaceSearch
+                  ? "已开启：可在当前选择的本地目录范围内检索"
+                  : "已关闭：不在本地文件夹中搜索"
+              }
+            >
+              文件夹搜索
+            </button>
+            {aiWorkspaceSearch ? (
+              <button
+                type="button"
+                className="max-w-[220px] truncate rounded-full border border-white/46 bg-white/24 px-3 py-1 text-xs font-normal text-caption shadow-[0_10px_24px_rgba(80,62,104,0.08)] backdrop-blur-2xl transition hover:-translate-y-0.5 hover:border-brand/30 hover:bg-white/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-white/12 dark:bg-white/[0.045] dark:text-onDark/70"
+                onClick={() => setWorkspaceScopePickerOpen(true)}
+                title={`当前文件夹搜索范围：${workspaceScopeDisplay(effectiveWorkspaceSearchScope)}`}
+              >
+                范围：{workspaceScopeDisplay(effectiveWorkspaceSearchScope)}
+                {turnWorkspaceSearchScope ? " · 本轮" : ""}
+              </button>
+            ) : null}
+          </div>
           <button
             type="button"
             className={[
@@ -1947,6 +2040,13 @@ export function AIHome({
       </div>
         </div>
       </div>
+
+      <WorkspaceFolderScopePicker
+        open={workspaceScopePickerOpen}
+        value={effectiveWorkspaceSearchScope}
+        onApply={applyWorkspaceFolderScope}
+        onClose={() => setWorkspaceScopePickerOpen(false)}
+      />
 
       {bindTaskModalOpen ? (
         <div
