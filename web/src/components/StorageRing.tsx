@@ -3,24 +3,22 @@ import { Link } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 
 /** 侧边栏底部存储示意，点击跳转磁盘健康页 — 进度弧为深靛紫 + 香槟粉水银流动质感 */
-export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boolean }) {
+export function StorageRing({ pct, size = "lg" }: { pct: number; size?: "sm" | "md" | "lg" }) {
   const { resolvedDark } = useAppState();
   const uid = useId().replace(/:/g, "");
   const gradId = `storage-ring-grad-${uid}`;
   const filtId = `storage-ring-mercury-${uid}`;
 
-  const r = collapsed ? 13 : 36;
+  const config = {
+    sm: { r: 13, viewBox: "0 0 36 36", cx: 18, cy: 18, sw: 3, mercScale: 2.6, boxSize: "h-9 w-9", fontSize: "text-[8px]" },
+    md: { r: 18, viewBox: "0 0 48 48", cx: 24, cy: 24, sw: 4, mercScale: 3.5, boxSize: "h-12 w-12", fontSize: "text-[11px]" },
+    lg: { r: 36, viewBox: "0 0 88 88", cx: 44, cy: 44, sw: 8, mercScale: 6.2, boxSize: "h-24 w-24", fontSize: "text-lg" },
+  }[size];
+
+  const { r, viewBox, cx, cy, sw, mercScale, boxSize } = config;
   const c = 2 * Math.PI * r;
   const pctClamped = Math.min(100, Math.max(0, pct));
   const offset = c * (1 - pctClamped / 100);
-
-  const size = collapsed ? "h-9 w-9" : "h-24 w-24";
-  const viewBox = collapsed ? "0 0 36 36" : "0 0 88 88";
-  const cx = collapsed ? 18 : 44;
-  const cy = collapsed ? 18 : 44;
-  const sw = collapsed ? 3 : 8;
-
-  const mercScale = collapsed ? 2.6 : 6.2;
 
   const trackStroke = resolvedDark ? "rgba(234,215,173,0.18)" : "rgba(36,54,143,0.16)";
 
@@ -31,13 +29,9 @@ export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boole
     <Link
       to="/settings/health"
       title="存储状态"
-      className={
-        collapsed
-          ? "mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-warmBorder bg-cream p-0 transition hover:opacity-95 dark:border-night-border dark:bg-night-soft"
-          : "mx-auto flex flex-col items-center gap-2 rounded-xl border border-warmBorder bg-cream px-3 py-3 transition hover:border-charcoal/35 hover:opacity-95 dark:border-night-border dark:bg-night dark:hover:border-onDark/25"
-      }
+      className="shrink-0 flex items-center justify-center rounded-xl border border-warmBorder bg-cream p-0 transition hover:opacity-95 dark:border-night-border dark:bg-night-soft"
     >
-      <div className={`relative ${size}`}>
+      <div className={`relative ${boxSize}`}>
         <svg viewBox={viewBox} className="h-full w-full -rotate-90">
           <defs>
             <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -72,7 +66,7 @@ export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boole
               <animate attributeName="stroke-dashoffset" values={animDash} dur="7s" repeatCount="indefinite" />
               <animate
                 attributeName="stroke-width"
-                values={`${sw};${sw + (collapsed ? 0.45 : 1)};${sw}`}
+                values={`${sw};${sw + (size === "sm" ? 0.45 : size === "md" ? 0.6 : 1)};${sw}`}
                 dur="3.4s"
                 repeatCount="indefinite"
               />
@@ -80,15 +74,11 @@ export function StorageRing({ pct, collapsed }: { pct: number; collapsed?: boole
           ) : null}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className={`font-semibold tabular-nums text-charcoal dark:text-onDark ${collapsed ? "text-[8px]" : "text-lg"}`}>
+          <span className={`font-semibold tabular-nums text-charcoal dark:text-onDark ${size === "sm" ? "text-[8px]" : size === "md" ? "text-[11px]" : "text-lg"}`}>
             {pct > 0 ? `${pct}%` : "—"}
           </span>
-          {!collapsed && <span className="text-[10px] text-caption dark:text-onDark/65">存储</span>}
         </div>
       </div>
-      {!collapsed && (
-        <span className="text-center text-[11px] text-caption underline-offset-2 dark:text-onDark/65">存储状态</span>
-      )}
     </Link>
   );
 }

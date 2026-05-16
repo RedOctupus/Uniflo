@@ -424,6 +424,44 @@ html.dark body {
     background-color: #171514;
     background-image: linear-gradient(165deg, #35302e 0%, #2c2825 14%, #221f1d 52%, #181716 100%);
   }
+
+  /* 透明滚动条 - 与背景融合 */
+  .scrollbar-transparent::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  .scrollbar-transparent::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-transparent::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.06);
+    border-radius: 10px;
+  }
+
+  .scrollbar-transparent::-webkit-scrollbar-thumb:hover {
+    background: rgba(0, 0, 0, 0.12);
+  }
+
+  /* 深色模式下的滚动条 */
+  html.dark .scrollbar-transparent::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  html.dark .scrollbar-transparent::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.15);
+  }
+
+  /* Firefox 支持 */
+  .scrollbar-transparent {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.06) transparent;
+  }
+
+  html.dark .scrollbar-transparent {
+    scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
+  }
 }
 
 /* Dark mode readability guard: old deep-blue/gray text becomes unreadable on night panels. */

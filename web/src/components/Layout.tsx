@@ -14,12 +14,12 @@ export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
   return (
     <div className={`relative flex h-full min-h-[100dvh] ${AI_HOME_CANVAS}`}>
       <Sidebar onNotify={onNotify} />
-      <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col pb-16 md:pb-0">
+      <div className="relative z-10 flex h-full min-w-0 flex-1 flex-col pb-16 md:pb-0">
         {/* 常驻挂载聊天页：避免因 `<Outlet>` 卸载导致 SSE fetch 断开（dev 代理上会触发上游 chunked 不完整） */}
         <main
           className={
             isAiHome
-              ? "relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto p-3 md:p-4"
+              ? "relative z-10 flex h-full flex-1 flex-col overflow-y-auto p-3 md:p-4 scrollbar-transparent"
               : "hidden"
           }
           aria-hidden={isAiHome ? undefined : true}
@@ -30,7 +30,7 @@ export function Layout({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "er
           className={
             isAiHome
               ? "hidden"
-              : "relative z-10 min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+              : "relative z-10 min-h-0 flex-1 overflow-y-auto p-4 md:p-6 scrollbar-transparent"
           }
           aria-hidden={isAiHome ? true : undefined}
         >

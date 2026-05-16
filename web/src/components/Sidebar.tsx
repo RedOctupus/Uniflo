@@ -13,7 +13,6 @@ import {
   ProtoIconInsights,
   ProtoIconPaperclip,
   ProtoIconSettings,
-  ProtoIconSliders,
   ProtoIconStar,
 } from "./PrototypeIcons";
 
@@ -41,7 +40,7 @@ function formatTime(ts: number): string {
 export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "err" | "info") => void }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { theme, setTheme, apiConnected, setApiConnected } = useAppState();
+  const { apiConnected, setApiConnected } = useAppState();
   const { sessionId, sessions, newConversation, switchSession, removeSession } = useChatSession();
   const [storagePct, setStoragePct] = useState(0);
   const isChatTab = pathname === "/chat";
@@ -81,14 +80,6 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
     };
   }, []);
 
-  const cycleTheme = () => {
-    const order: Array<"system" | "light" | "dark"> = ["system", "light", "dark"];
-    const i = order.indexOf(theme === "system" || theme === "light" || theme === "dark" ? theme : "system");
-    const next = order[(i + 1) % order.length];
-    setTheme(next);
-    onNotify(`主题：${next === "system" ? "跟随系统" : next === "dark" ? "夜间" : "日间"}`, "info");
-  };
-
   const openNewChat = () => {
     newConversation();
     navigate("/chat");
@@ -111,7 +102,7 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
         <BrandWordmark className="min-w-0 truncate text-[20px] font-semibold" />
       </Link>
 
-      <nav className="mt-9 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+      <nav className="mt-4 flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden pr-1">
         {NAV.map((item) => (
           <div key={item.to}>
             <NavLink
@@ -120,7 +111,7 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
               title={item.title}
               className={({ isActive }) =>
                 [
-                  "group flex h-[58px] items-center gap-3 rounded-[15px] border px-5 text-[15px] font-medium transition",
+                  "group flex h-[36px] items-center gap-2 rounded-[10px] border px-3 text-[13px] font-medium transition",
                   isActive
                     ? "border-white/70 bg-white/34 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.74),0_12px_30px_rgba(120,83,62,0.12)] dark:border-[rgba(120,100,255,0.22)] dark:bg-[rgba(80,60,200,0.18)] dark:text-onDark dark:shadow-[0_8px_20px_rgba(80,50,200,0.22)]"
                     : "border-transparent text-ink/75 hover:border-white/48 hover:bg-white/22 hover:text-ink dark:text-onDark/65 dark:hover:border-white/[0.08] dark:hover:bg-white/[0.05]",
@@ -157,7 +148,7 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
                 {ordered.length === 0 ? (
                   <p className="px-1 py-2 text-xs text-caption dark:text-onDark/55">暂无记录</p>
                 ) : (
-                  <ul className="max-h-[min(34dvh,18rem)] space-y-1 overflow-y-auto pr-1">
+                  <ul className="max-h-[8rem] space-y-1 overflow-y-auto pr-1 scrollbar-transparent">
                     {ordered.map((s) => {
                       const active = s.id === sessionId;
                       return (
@@ -211,23 +202,16 @@ export function Sidebar({ onNotify }: { onNotify: (msg: string, tone?: "ok" | "e
         ))}
       </nav>
 
-      <div className="mt-auto shrink-0 space-y-4 pt-6">
-        <div className="rounded-[18px] border border-white/45 bg-white/25 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.60)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.055] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
-          <p className="text-center text-[13px] font-medium text-ink dark:text-onDark">存储健康度</p>
-          <p className="mt-0.5 text-center text-[11px] text-caption dark:text-onDark/55">磁盘已用 · 点击详情</p>
-          <div className="mt-3 flex justify-center">
-            <StorageRing pct={storagePct} />
+      <div className="mt-auto shrink-0 space-y-2 pt-2">
+        <div className="rounded-[12px] border border-white/45 bg-white/25 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.60)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.055] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
+          <div className="flex items-center gap-2">
+            <StorageRing pct={storagePct} size="sm" />
+            <div className="flex-1 min-w-0">
+              <p className="text-[12px] font-medium text-ink dark:text-onDark">存储健康度</p>
+              <p className="text-[10px] text-caption dark:text-onDark/55">{storagePct > 0 ? `已用 ${storagePct}%` : "—"}</p>
+            </div>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={cycleTheme}
-          className="flex h-[58px] w-full items-center gap-3 rounded-[15px] border border-white/44 bg-white/20 px-5 text-left text-[15px] font-medium text-ink transition hover:bg-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#24368f]/30 dark:border-white/10 dark:bg-white/[0.045] dark:text-onDark dark:hover:bg-white/[0.07]"
-        >
-          <ProtoIconSliders className="h-6 w-6" />
-          <span>定制外观</span>
-        </button>
 
         <button
           type="button"

@@ -963,12 +963,17 @@ export function AIHome({
     return () => sc.removeEventListener("scroll", onScroll);
   }, []);
 
-  useLayoutEffect(() => {
-    if (!stickToBottomRef.current) return;
-    bottomRef.current?.scrollIntoView({
-      behavior: streamUiHere ? "auto" : "smooth",
-    });
-  }, [messages, historyScope, streamUiHere]);
+  // 自动滚动已禁用 - 用户完全控制滚动位置
+  // useLayoutEffect(() => {
+  //   const sc = scrollParentRef.current;
+  //   if (!sc) return;
+  //   const gap = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+  //   const shouldScroll = gap <= SCROLL_STICKY_BOTTOM_PX;
+  //   if (!shouldScroll) return;
+  //   bottomRef.current?.scrollIntoView({
+  //     behavior: streamUiHere ? "auto" : "smooth",
+  //   });
+  // }, [messages, historyScope, streamUiHere]);
 
   /** 无可用模型时：用首条用户消息作临时标题 */
   useEffect(() => {
@@ -1584,10 +1589,10 @@ export function AIHome({
   };
 
   const panelShell = showHero
-    ? "relative flex min-h-[calc(100dvh-2rem)] min-w-0 flex-1 flex-col overflow-visible rounded-[24px] border border-white/36 bg-white/[0.12] p-4 shadow-[0_28px_90px_rgba(72,58,104,0.12),inset_0_1px_0_rgba(255,255,255,0.46)] backdrop-blur-xl md:p-7 dark:border-white/10 dark:bg-white/[0.035] dark:shadow-[0_28px_90px_rgba(0,0,0,0.30),inset_0_1px_0_rgba(255,255,255,0.06)]"
-    : "relative flex min-h-[min(72vh,calc(100vh-9rem))] min-w-0 flex-1 flex-col overflow-visible rounded-panel border border-white/44 bg-[rgba(250,249,245,0.72)] p-4 shadow-[0_18px_56px_rgba(80,62,104,0.10),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-xl md:p-6 dark:border-white/10 dark:bg-white/[0.055] dark:shadow-[0_18px_56px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.06)]";
+    ? "relative flex min-h-[calc(100dvh-2rem)] min-w-0 flex-1 flex-col overflow-y-auto rounded-[24px] border border-white/36 bg-white/[0.12] p-4 shadow-[0_28px_90px_rgba(72,58,104,0.12),inset_0_1px_0_rgba(255,255,255,0.46)] backdrop-blur-xl md:p-7 dark:border-white/10 dark:bg-white/[0.035] dark:shadow-[0_28px_90px_rgba(0,0,0,0.30),inset_0_1px_0_rgba(255,255,255,0.06)] scrollbar-transparent"
+    : "relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto rounded-panel border border-white/44 bg-[rgba(250,249,245,0.72)] p-4 shadow-[0_18px_56px_rgba(80,62,104,0.10),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-xl md:p-6 dark:border-white/10 dark:bg-white/[0.055] dark:shadow-[0_18px_56px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.06)] scrollbar-transparent";
   return (
-    <div ref={rootRef} className={showHero ? "mx-auto flex w-full max-w-[1560px] flex-col" : "mx-auto flex w-full max-w-[1400px] flex-col"}>
+    <div ref={rootRef} className={showHero ? "mx-auto flex h-full w-full max-w-[1560px] flex-col" : "mx-auto flex h-full w-full max-w-[1400px] flex-col"}>
       <div
         className={panelShell}
         onDragEnter={handleDragEnter}
@@ -1715,7 +1720,7 @@ export function AIHome({
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
                           执行计划
                         </div>
-                        <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark">
+                        <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark scrollbar-transparent">
                           {msg.executionPlanText}
                         </div>
                       </div>
@@ -1725,7 +1730,7 @@ export function AIHome({
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
                           处理进度
                         </div>
-                        <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark">
+                        <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] text-charcoal dark:border-night-border panel-night dark:text-onDark scrollbar-transparent">
                           {msg.progressText}
                           {streamUiHere && i === messages.length - 1 && (
                             <span
@@ -1741,7 +1746,7 @@ export function AIHome({
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-caption dark:text-onDark/65">
                           思考过程
                         </div>
-                        <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] leading-relaxed text-charcoal dark:border-night-border panel-night dark:text-onDark">
+                        <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-warmBorder bg-cream px-2 py-1.5 font-mono text-[12px] leading-relaxed text-charcoal dark:border-night-border panel-night dark:text-onDark scrollbar-transparent">
                           {msg.thinkingText}
                           {streamUiHere && i === messages.length - 1 && (
                             <span
@@ -1769,7 +1774,7 @@ export function AIHome({
                         <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-normal text-caption hover:text-charcoal dark:text-onDark/65 dark:hover:text-onDark">
                           调用记录（SSE <code className="text-[10px]">data:</code> 帧）
                         </summary>
-                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/78">
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-[10px] leading-snug text-caption dark:text-onDark/78 scrollbar-transparent">
                           {msg.streamRawText}
                         </pre>
                       </details>
@@ -1843,7 +1848,7 @@ export function AIHome({
         className={
           showHero
             ? "relative z-20 mt-5 rounded-[18px] border border-white/46 bg-white/24 p-3 shadow-[0_18px_48px_rgba(80,62,104,0.11),inset_0_1px_0_rgba(255,255,255,0.62)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.05] dark:shadow-[0_18px_48px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.06)]"
-            : "relative sticky bottom-0 z-20 mt-2 border-t border-warmBorder/70 bg-[rgba(250,249,245,0.82)] pb-2 pt-4 backdrop-blur-md dark:border-night-border dark:bg-[rgba(26,24,22,0.75)] dark:backdrop-blur-md"
+            : "relative z-20 mt-4 rounded-[16px] border border-white/40 bg-[rgba(250,249,245,0.90)] p-3 shadow-[0_8px_24px_rgba(80,62,104,0.08),inset_0_1px_0_rgba(255,255,255,0.60)] backdrop-blur-xl dark:border-white/10 dark:bg-[rgba(30,28,26,0.85)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.06)]"
         }
       >
         <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
@@ -1959,7 +1964,7 @@ export function AIHome({
           className={[
             showHero
               ? "flex items-end gap-1 rounded-[14px] border border-white/42 bg-white/28 px-2 py-2 transition dark:border-white/10 dark:bg-white/[0.045]"
-              : "flex items-end gap-1 rounded-btn border border-warmBorder bg-[rgba(250,249,245,0.90)] px-2 py-2 transition dark:border-night-border dark:bg-[rgba(46,44,40,0.90)]",
+              : "flex items-end gap-2 rounded-[12px] border border-white/50 bg-white/40 px-3 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.60)] transition dark:border-white/[0.08] dark:bg-white/[0.06] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
             dragOver ? "border-brand/40 ring-2 ring-brand/20 dark:border-brand/35 dark:ring-brand/25" : "",
           ].join(" ")}
         >
@@ -1975,7 +1980,7 @@ export function AIHome({
           </button>
           <input
             type="text"
-            className="caret-brand dark:caret-onDark min-w-0 flex-1 bg-transparent px-1 py-2 text-base font-normal outline-none placeholder:text-caption dark:text-onDark"
+            className="caret-brand dark:caret-onDark min-w-0 flex-1 bg-transparent px-2 py-1.5 text-base font-normal outline-none placeholder:text-caption dark:text-onDark"
             style={{ caretColor: "var(--uniflo-caret)" }}
             placeholder="Message UniFlo…"
             value={input}
@@ -2080,7 +2085,7 @@ export function AIHome({
                 )}
               </p>
             </div>
-            <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+            <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 scrollbar-transparent">
               <label className="block text-xs font-normal text-caption dark:text-onDark/65" htmlFor="bind-task-select">
                 选择工作台任务
               </label>
