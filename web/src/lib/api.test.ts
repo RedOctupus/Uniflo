@@ -106,6 +106,43 @@ describe("chat workspace folder scope payloads", () => {
     expect(chunks.length).toBeGreaterThan(0);
   });
 
+  it("parses file blocked stream events", async () => {
+    const payload = {
+      choices: [
+        {
+          delta: {
+            uniflo_file_blocked: {
+              event_id: "file_blocked_1",
+              tool_name: "exec",
+              operation: "exec",
+              path: "C:\\Users\\me\\Downloads\\a.docx",
+              reason: "file_locked",
+              message: "文件正在被其他程序占用",
+              retryable: true,
+            },
+          },
+        },
+      ],
+    };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(`data: ${JSON.stringify(payload)}\n\ndata: [DONE]\n\n`, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks = [];
+    for await (const chunk of chatCompletionStream("uniflo", "hello", "s1", {
+      includeRawPayload: false,
+    })) {
+      chunks.push(chunk);
+    }
+
+    expect(chunks[0].fileBlocked?.event_id).toBe("file_blocked_1");
+    expect(chunks[0].fileBlocked?.reason).toBe("file_locked");
+  });
+
   it("adds root and subpath to multipart chat", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {

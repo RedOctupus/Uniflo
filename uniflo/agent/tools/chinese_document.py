@@ -125,7 +125,12 @@ class WriteChineseDocumentTool(_FsTool):
         rel_path = f"{base_dir}/{safe_name}".replace("\\", "/")
 
         try:
-            fp = self._resolve(rel_path)
+            fp = self._resolve(
+                rel_path,
+                "write",
+                grant=kwargs.get("_access_grant"),
+                session_key=kwargs.get("_runtime_session_key"),
+            )
         except PermissionError as e:
             return f"Error: {e}"
 

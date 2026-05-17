@@ -238,6 +238,16 @@ class ExecToolConfig(Base):
     sandbox: str = ""  # sandbox backend: "" (none) or "bwrap"
     allowed_env_keys: list[str] = Field(default_factory=list)  # Env var names to pass through to subprocess (e.g. ["GOPATH", "JAVA_HOME"])
 
+
+class ToolAccessConfig(Base):
+    """Runtime access policy for built-in tools."""
+
+    filesystem_mode: Literal["workspace", "browser_roots", "full"] = "workspace"
+    write_scope: Literal["workspace", "browser_roots", "full"] = "workspace"
+    manage_scope: Literal["workspace", "browser_roots", "full"] = "workspace"
+    exec_scope: Literal["workspace", "full"] = "workspace"
+
+
 class MCPServerConfig(Base):
     """MCP server connection configuration (stdio or HTTP)."""
 
@@ -262,6 +272,7 @@ class ToolsConfig(Base):
 
     web: WebToolsConfig = Field(default_factory=WebToolsConfig)
     exec: ExecToolConfig = Field(default_factory=ExecToolConfig)
+    access: ToolAccessConfig = Field(default_factory=ToolAccessConfig)
     my: MyToolConfig = Field(default_factory=MyToolConfig)
     # When True, write_file/edit_file under skills/second_level/ require a prior workflow render grant in-session.
     guard_second_level_writes: bool = False

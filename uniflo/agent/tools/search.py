@@ -107,7 +107,9 @@ class _SearchTool(_FsTool):
             dirnames[:] = sorted(d for d in dirnames if d not in self._IGNORE_DIRS)
             current = Path(dirpath)
             for filename in sorted(filenames):
-                yield current / filename
+                fp = current / filename
+                if self._policy_allows(fp, "search"):
+                    yield fp
 
     def _iter_entries(
         self,
@@ -126,10 +128,14 @@ class _SearchTool(_FsTool):
             current = Path(dirpath)
             if include_dirs:
                 for dirname in dirnames:
-                    yield current / dirname
+                    dp = current / dirname
+                    if self._policy_allows(dp, "search"):
+                        yield dp
             if include_files:
                 for filename in sorted(filenames):
-                    yield current / filename
+                    fp = current / filename
+                    if self._policy_allows(fp, "search"):
+                        yield fp
 
 
 class GlobTool(_SearchTool):
@@ -203,7 +209,12 @@ class GlobTool(_SearchTool):
         **kwargs: Any,
     ) -> str:
         try:
-            root = self._resolve(path or ".")
+            root = self._resolve(
+                path or ".",
+                "search",
+                grant=kwargs.get("_access_grant"),
+                session_key=kwargs.get("_runtime_session_key"),
+            )
             if not root.exists():
                 return f"Error: Path not found: {path}"
             if not root.is_dir():
@@ -394,7 +405,12 @@ class GrepTool(_SearchTool):
         **kwargs: Any,
     ) -> str:
         try:
-            target = self._resolve(path or ".")
+            target = self._resolve(
+                path or ".",
+                "search",
+                grant=kwargs.get("_access_grant"),
+                session_key=kwargs.get("_runtime_session_key"),
+            )
             if not target.exists():
                 return f"Error: Path not found: {path}"
             if not (target.is_dir() or target.is_file()):

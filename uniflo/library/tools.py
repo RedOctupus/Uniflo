@@ -7,6 +7,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from uniflo.agent.access_policy import ToolAccessPolicy
+from uniflo.agent.tool_access import AccessRequestInterrupt, grant_allows
 from uniflo.agent.tools.base import Tool, tool_parameters
 from uniflo.agent.tools.schema import (
     ArraySchema,
@@ -229,3 +231,96 @@ class LibraryAttachTool(_LibraryTool):
             "Error: The active provider declares this MIME, but Uniflo has no media adapter "
             f"for {record.mime} yet."
         )
+
+
+@tool_parameters(
+    tool_parameters_schema(
+        path=StringSchema("Source file path to import into the Library"),
+        display_name=StringSchema("Optional display name", nullable=True),
+        tags=ArraySchema(StringSchema("Tag"), description="Optional library tags"),
+        category=StringSchema("Optional category", nullable=True),
+        notes=StringSchema("Optional notes", nullable=True),
+        required=["path"],
+    )
+)
+class LibraryImportTool(_LibraryTool):
+    """Import a workspace or authorized local file into the user Library."""
+
+    def __init__(
+        self,
+        service: LibraryService | None = None,
+        *,
+        workspace: Path | None = None,
+        access_policy: ToolAccessPolicy | None = None,
+        tool_access_service: Any = None,
+    ) -> None:
+        super().__init__(service)
+        self._workspace = workspace
+        self._access_policy = access_policy
+        self._tool_access_service = tool_access_service
+
+    @property
+    def name(self) -> str:
+        return "library_import"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Import a file into the user's shared long-term Library. Workspace files can be imported directly; "
+            "local files outside the workspace require explicit user authorization."
+        )
+
+    @property
+    def exclusive(self) -> bool:
+        return True
+
+    async def execute(
+        self,
+        path: str,
+        display_name: str | None = None,
+        tags: list[str] | None = None,
+        category: str | None = None,
+        notes: str | None = None,
+        **kwargs: Any,
+    ) -> str:
+        if not path or not str(path).strip():
+            return "Error: path is required"
+        src = Path(path).expanduser()
+        if not src.is_absolute() and self._workspace is not None:
+            src = self._workspace / src
+        src = src.resolve(strict=False)
+        grant = kwargs.get("_access_grant")
+        if self._access_policy is not None:
+            decision = self._access_policy.check_path("library_import", src)
+            if not decision.allowed:
+                if not grant_allows(grant, tool_name=self.name, operation="library_import", path=src):
+                    if decision.requestable and self._tool_access_service is not None:
+                        request = self._tool_access_service.make_request(
+                            session_key=kwargs.get("_runtime_session_key"),
+                            tool_name=self.name,
+                            operation="library_import",
+                            paths=[src],
+                            reason=decision.reason,
+                            matched_rule=decision.matched_rule,
+                            context={
+                                "source_path": str(src),
+                                "operations": [{"action": "library_import", "source": str(src)}],
+                            },
+                        )
+                        raise AccessRequestInterrupt(request)
+                    return f"Error: {decision.error_message()}"
+        if not src.is_file():
+            return f"Error: Source is not a file: {src}"
+        try:
+            record = self._service.ingest_bytes(
+                filename=src.name,
+                data=src.read_bytes(),
+                tags=tags or [],
+                category=category,
+                source=str(src),
+                notes=notes,
+                display_name=display_name,
+            )
+        except Exception as exc:
+            return f"Error: Library import failed: {exc}"
+        return _json({"ok": True, "file": self._service.get_payload(record.file_id, include_absolute_paths=True)})
