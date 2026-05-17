@@ -13,6 +13,7 @@ from typing import Any
 from loguru import logger
 
 from uniflo.agent.hook import AgentHook, AgentHookContext
+from uniflo.agent.tool_access import AccessRequestInterrupt, FileBlockedInterrupt, ToolAccessDenied
 from uniflo.agent.tools.ask import AskUserInterrupt
 from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.providers.base import LLMProvider, LLMResponse, ToolCallRequest
@@ -82,6 +83,8 @@ class AgentRunSpec:
     provider_retry_mode: str = "standard"
     progress_callback: Any | None = None
     retry_wait_callback: Any | None = None
+    access_request_callback: Any | None = None
+    file_blocked_callback: Any | None = None
     checkpoint_callback: Any | None = None
     injection_callback: Any | None = None
     llm_timeout_s: float | None = None
@@ -559,6 +562,15 @@ class AgentRunner:
                             await hook.on_stream_end(context, resuming=False)
                         await hook.after_iteration(context)
                         break
+                    if isinstance(fatal_error, FileBlockedInterrupt):
+                        final_content = fatal_error.user_message
+                        stop_reason = "file_blocked"
+                        self._append_final_message(messages, final_content)
+                        context.final_content = final_content
+                        context.error = final_content
+                        context.stop_reason = stop_reason
+                        await hook.after_iteration(context)
+                        break
                     error = f"Error: {type(fatal_error).__name__}: {fatal_error}"
                     final_content = error
                     stop_reason = "tool_error"
@@ -979,21 +991,123 @@ class AgentRunner:
                 "detail": prep_error.split(": ", 1)[-1][:120],
             }
             return prep_error + hint, event, RuntimeError(prep_error) if spec.fail_on_tool_error else None
-        if tool is not None and tool_call.name == "file_manage" and getattr(spec, "session_key", None):
+        if tool is not None and getattr(spec, "session_key", None):
             params = dict(params)
             params["_runtime_session_key"] = spec.session_key
-        if tool is not None and getattr(spec, "session_key", None) and tool_call.name in (
-            "write_file",
-            "edit_file",
-            "workflow",
-        ):
-            params = dict(params)
-            params["_runtime_session_key"] = spec.session_key
-        try:
+
+        async def _execute_once(call_params: Any) -> Any:
             if tool is not None:
-                result = await tool.execute(**params)
-            else:
-                result = await spec.tools.execute(tool_call.name, params)
+                return await tool.execute(**call_params)
+            return await spec.tools.execute(tool_call.name, call_params)
+
+        async def _file_blocked_retry_requested(exc: FileBlockedInterrupt) -> bool:
+            callback = getattr(spec, "file_blocked_callback", None)
+            if callback is None:
+                return False
+            try:
+                return bool(await callback(exc.event))
+            except asyncio.CancelledError:
+                raise
+            except BaseException:
+                return False
+
+        try:
+            result = await _execute_once(params)
+        except FileBlockedInterrupt as exc:
+            event = {
+                "name": tool_call.name,
+                "status": "waiting",
+                "detail": "file blocked",
+            }
+            if not await _file_blocked_retry_requested(exc):
+                return exc.user_message, event, exc
+            try:
+                result = await _execute_once(params)
+            except FileBlockedInterrupt as retry_exc:
+                event = {
+                    "name": tool_call.name,
+                    "status": "error",
+                    "detail": "file still blocked",
+                }
+                return retry_exc.user_message, event, retry_exc
+            except asyncio.CancelledError:
+                raise
+            except BaseException as retry_exc:
+                event = {
+                    "name": tool_call.name,
+                    "status": "error",
+                    "detail": str(retry_exc),
+                }
+                if spec.fail_on_tool_error:
+                    return f"Error: {type(retry_exc).__name__}: {retry_exc}", event, retry_exc
+                return f"Error: {type(retry_exc).__name__}: {retry_exc}", event, None
+        except AccessRequestInterrupt as exc:
+            event = {
+                "name": tool_call.name,
+                "status": "waiting",
+                "detail": str(exc),
+            }
+            callback = getattr(spec, "access_request_callback", None)
+            if callback is None:
+                msg = f"Error: User authorization is required for {tool_call.name}, but no authorization channel is available."
+                return msg + hint, event, RuntimeError(msg) if spec.fail_on_tool_error else None
+            try:
+                grant = await callback(exc.request)
+            except ToolAccessDenied as denied:
+                msg = f"Access request denied: {denied}"
+                return msg + hint, event, None
+            except asyncio.CancelledError:
+                raise
+            except BaseException as denied:
+                msg = f"Access request failed: {type(denied).__name__}: {denied}"
+                return msg + hint, event, None
+            approved = bool(getattr(grant, "approved", False))
+            grant_payload = grant.to_dict() if hasattr(grant, "to_dict") else grant
+            if not approved:
+                return "Access request denied by user." + hint, event, None
+            retry_params = dict(params)
+            retry_params["_access_grant"] = grant_payload
+            try:
+                result = await _execute_once(retry_params)
+            except FileBlockedInterrupt as file_blocked:
+                event = {
+                    "name": tool_call.name,
+                    "status": "waiting",
+                    "detail": "file blocked",
+                }
+                if not await _file_blocked_retry_requested(file_blocked):
+                    return file_blocked.user_message, event, file_blocked
+                try:
+                    result = await _execute_once(retry_params)
+                except FileBlockedInterrupt as retry_blocked:
+                    event = {
+                        "name": tool_call.name,
+                        "status": "error",
+                        "detail": "file still blocked",
+                    }
+                    return retry_blocked.user_message, event, retry_blocked
+                except asyncio.CancelledError:
+                    raise
+                except BaseException as retry_exc:
+                    event = {
+                        "name": tool_call.name,
+                        "status": "error",
+                        "detail": str(retry_exc),
+                    }
+                    if spec.fail_on_tool_error:
+                        return f"Error: {type(retry_exc).__name__}: {retry_exc}", event, retry_exc
+                    return f"Error: {type(retry_exc).__name__}: {retry_exc}", event, None
+            except asyncio.CancelledError:
+                raise
+            except BaseException as retry_exc:
+                event = {
+                    "name": tool_call.name,
+                    "status": "error",
+                    "detail": str(retry_exc),
+                }
+                if spec.fail_on_tool_error:
+                    return f"Error: {type(retry_exc).__name__}: {retry_exc}", event, retry_exc
+                return f"Error: {type(retry_exc).__name__}: {retry_exc}", event, None
         except asyncio.CancelledError:
             raise
         except BaseException as exc:

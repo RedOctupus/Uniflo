@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from uniflo.agent.tool_access import is_file_locked_error, make_file_blocked_interrupt
 from uniflo.agent.tools.base import tool_parameters
 from uniflo.agent.tools.filesystem import _FsTool
 from uniflo.agent.tools.schema import BooleanSchema, IntegerSchema, StringSchema, tool_parameters_schema
@@ -297,6 +298,18 @@ def _move_would_overwrite(src: Path, dst: Path) -> bool:
     return False
 
 
+def _copy_destination(src: Path, dst: Path) -> Path:
+    if dst.exists() and dst.is_dir():
+        return dst / src.name
+    return dst
+
+
+def _move_destination(src: Path, dst: Path) -> Path:
+    if dst.exists() and dst.is_dir() and not (dst / src.name).exists():
+        return dst / src.name
+    return dst
+
+
 @tool_parameters(
     tool_parameters_schema(
         action=StringSchema(
@@ -378,6 +391,12 @@ class FileManageTool(_FsTool):
     ) -> str:
         ws = self._workspace
         session_key = kwargs.get("_runtime_session_key")
+        access_grant = kwargs.get("_access_grant")
+        access_grant_id = (
+            access_grant.get("grant_id")
+            if isinstance(access_grant, dict)
+            else getattr(access_grant, "grant_id", None)
+        )
 
         def audit_and_return(result: str, details: str, **extra: Any) -> str:
             src_s = extra.pop("source", None)
@@ -406,8 +425,33 @@ class FileManageTool(_FsTool):
             return audit_and_return("error", "Error: path is required", source=None, destination=None)
 
         dst_res: Path | None = None
+        operation = {
+            "stat": "stat",
+            "mkdir": "mkdir",
+            "copy": "read",
+            "move": "move",
+            "delete": "delete",
+        }.get(action, "stat")
+        request_context = {
+            "action": action,
+            "request_operation": action,
+            "additional_paths": [dest] if dest else [],
+            "operations": [
+                {
+                    "action": action,
+                    "source": path,
+                    **({"dest": dest} if dest else {}),
+                }
+            ],
+        }
         try:
-            src = self._resolve(path)
+            src = self._resolve(
+                path,
+                operation,  # type: ignore[arg-type]
+                grant=access_grant,
+                session_key=session_key,
+                context=request_context,
+            )
         except PermissionError as e:
             return audit_and_return("error", f"Error: {e}", source=str(path), destination=dest)
 
@@ -430,7 +474,13 @@ class FileManageTool(_FsTool):
                     destination=None,
                 )
             try:
-                dst_res = self._resolve(dest)
+                dst_res = self._resolve(
+                    dest,
+                    action,  # type: ignore[arg-type]
+                    grant=access_grant,
+                    session_key=session_key,
+                    context=request_context,
+                )
             except PermissionError as e:
                 return audit_and_return(
                     "error",
@@ -488,6 +538,25 @@ class FileManageTool(_FsTool):
                 )
             return None
 
+        def snapshot_local(action_name: str, *, source: Path | None = None, destination: Path | None = None) -> str | None:
+            if not access_grant or self._tool_access_service is None:
+                return None
+            ops: list[dict[str, Any]] = [{"action": action_name}]
+            if source is not None:
+                ops[0]["source"] = str(source)
+            if destination is not None:
+                ops[0]["dest"] = str(destination)
+            try:
+                payload = self._tool_access_service.snapshots.create_snapshot(
+                    tool_name="file_manage",
+                    operation=action_name,
+                    operations=ops,
+                    grant_id=str(access_grant_id) if access_grant_id else None,
+                )
+                return str(payload.get("snapshot_id") or "")
+            except Exception:
+                return None
+
         # --- stat ---
         if action == "stat":
             if not src.exists():
@@ -525,8 +594,18 @@ class FileManageTool(_FsTool):
                     destination=None,
                 )
             try:
+                snapshot_id = snapshot_local("mkdir", source=src)
                 src.mkdir(parents=True, exist_ok=True)
             except OSError as e:
+                if access_grant and is_file_locked_error(e):
+                    raise make_file_blocked_interrupt(
+                        session_key=session_key,
+                        tool_name="file_manage",
+                        operation="mkdir",
+                        path=src,
+                        error=e,
+                        context=request_context,
+                    )
                 return audit_and_return(
                     "error",
                     f"Error: mkdir failed: {e}",
@@ -538,6 +617,7 @@ class FileManageTool(_FsTool):
                 f"Created directory: {source_audit}",
                 source=source_audit,
                 destination=None,
+                snapshot_id=snapshot_id,
             )
 
         # --- delete ---
@@ -576,7 +656,7 @@ class FileManageTool(_FsTool):
                     operation_subtype=None,
                 )
 
-            needs_confirm = True
+            needs_confirm = not bool(access_grant)
             if dry_run:
                 return audit_and_return(
                     "dry_run",
@@ -645,6 +725,7 @@ class FileManageTool(_FsTool):
                 _consume_pending_token(ws, cid)
             rel = source_audit
             try:
+                snapshot_id = snapshot_local("delete", source=src)
                 if src.is_dir():
                     if recursive:
                         shutil.rmtree(src)
@@ -653,6 +734,15 @@ class FileManageTool(_FsTool):
                 else:
                     src.unlink()
             except OSError as e:
+                if access_grant and is_file_locked_error(e):
+                    raise make_file_blocked_interrupt(
+                        session_key=session_key,
+                        tool_name="file_manage",
+                        operation="delete",
+                        path=src,
+                        error=e,
+                        context=request_context,
+                    )
                 return audit_and_return(
                     "error",
                     f"Error: delete failed: {e}",
@@ -664,6 +754,7 @@ class FileManageTool(_FsTool):
                 f"Deleted: {rel}",
                 source=source_audit,
                 destination=None,
+                snapshot_id=snapshot_id,
             )
 
         if action not in {"copy", "move"}:
@@ -694,7 +785,7 @@ class FileManageTool(_FsTool):
                 operation_subtype=operation_subtype,
             )
 
-        if overwrite:
+        if overwrite and not access_grant:
             if confirmed and cid:
                 block = validate_or_block()
                 if block:
@@ -749,6 +840,7 @@ class FileManageTool(_FsTool):
                 )
             dest_out: Path
             try:
+                snapshot_id = snapshot_local("copy", source=src, destination=_copy_destination(src, dst_res))
                 if src.is_file():
                     if dst_res.exists() and dst_res.is_dir():
                         target = dst_res / src.name
@@ -799,6 +891,15 @@ class FileManageTool(_FsTool):
                         destination=dest_audit,
                     )
             except OSError as e:
+                if access_grant and is_file_locked_error(e):
+                    raise make_file_blocked_interrupt(
+                        session_key=session_key,
+                        tool_name="file_manage",
+                        operation="copy",
+                        path=dst_res,
+                        error=e,
+                        context=request_context,
+                    )
                 return audit_and_return(
                     "error",
                     f"Error: copy failed: {e}",
@@ -810,9 +911,10 @@ class FileManageTool(_FsTool):
                 f"OK copy: {source_audit} -> {_audit_rel(ws, dest_out) if ws else dest_out.as_posix()}",
                 source=source_audit,
                 destination=_audit_rel(ws, dest_out) if ws else dest_out.as_posix(),
+                snapshot_id=snapshot_id,
             )
 
-        if dst_res.exists():
+        if dst_res.exists() and not access_grant:
             if dst_res.is_file():
                 if not confirmed:
                     return audit_and_return(
@@ -834,8 +936,18 @@ class FileManageTool(_FsTool):
 
         try:
             dst_res.parent.mkdir(parents=True, exist_ok=True)
+            snapshot_id = snapshot_local(action or "move", source=src, destination=_move_destination(src, dst_res))
             final = shutil.move(str(src), str(dst_res))
         except OSError as e:
+            if access_grant and is_file_locked_error(e):
+                raise make_file_blocked_interrupt(
+                    session_key=session_key,
+                    tool_name="file_manage",
+                    operation=action or "move",
+                    path=dst_res,
+                    error=e,
+                    context=request_context,
+                )
             return audit_and_return(
                 "error",
                 f"Error: move failed: {e}",
@@ -850,4 +962,5 @@ class FileManageTool(_FsTool):
             source=source_audit,
             destination=_audit_rel(ws, final_p) if ws else final_p.as_posix(),
             operation_subtype=operation_subtype,
+            snapshot_id=snapshot_id,
         )

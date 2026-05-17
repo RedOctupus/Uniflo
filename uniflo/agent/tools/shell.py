@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -11,6 +12,13 @@ from typing import Any
 from loguru import logger
 
 from uniflo.agent.tools.base import Tool, tool_parameters
+from uniflo.agent.access_policy import ToolAccessPolicy
+from uniflo.agent.tool_access import (
+    AccessRequestInterrupt,
+    grant_allows,
+    is_file_locked_error,
+    make_file_blocked_interrupt,
+)
 from uniflo.agent.tools.sandbox import wrap_command
 from uniflo.agent.tools.schema import IntegerSchema, StringSchema, tool_parameters_schema
 from uniflo.config.paths import get_media_dir
@@ -48,6 +56,8 @@ class ExecTool(Tool):
         path_append: str = "",
         allowed_env_keys: list[str] | None = None,
         allow_exec_for_file_ops: bool = True,
+        access_policy: ToolAccessPolicy | None = None,
+        tool_access_service: Any = None,
     ):
         self.timeout = timeout
         self.working_dir = working_dir
@@ -76,6 +86,8 @@ class ExecTool(Tool):
         self.restrict_to_workspace = restrict_to_workspace
         self.path_append = path_append
         self.allowed_env_keys = allowed_env_keys or []
+        self.access_policy = access_policy
+        self.tool_access_service = tool_access_service
 
     @property
     def name(self) -> str:
@@ -83,6 +95,18 @@ class ExecTool(Tool):
 
     _MAX_TIMEOUT = 600
     _MAX_OUTPUT = 10_000
+    _SCRIPT_EXTENSIONS = {
+        ".bat",
+        ".cmd",
+        ".cjs",
+        ".js",
+        ".mjs",
+        ".ps1",
+        ".py",
+        ".rb",
+        ".sh",
+    }
+    _MAX_SCRIPT_SCAN_CHARS = 200_000
 
     @property
     def description(self) -> str:
@@ -103,13 +127,78 @@ class ExecTool(Tool):
         timeout: int | None = None, **kwargs: Any,
     ) -> str:
         cwd = working_dir or self.working_dir or os.getcwd()
+        access_grant = kwargs.get("_access_grant")
+        exec_grant_allowed = False
+        cwd_path = Path(cwd).expanduser().resolve(strict=False)
+        grant_context = {"command": command, "working_dir": str(cwd_path)}
+        blocked_candidate_paths: list[Path] = []
+
+        if self.access_policy is not None:
+            decision = self.access_policy.check_exec(command, cwd)
+            if not decision.allowed:
+                if grant_allows(
+                    access_grant,
+                    tool_name=self.name,
+                    operation="exec",
+                    path=cwd_path,
+                    context=grant_context,
+                ):
+                    exec_grant_allowed = True
+                elif decision.requestable and self.tool_access_service is not None:
+                    request = self.tool_access_service.make_request(
+                        session_key=kwargs.get("_runtime_session_key"),
+                        tool_name=self.name,
+                        operation="exec",
+                        paths=[cwd_path],
+                        reason=decision.reason,
+                        matched_rule=decision.matched_rule,
+                        context=grant_context,
+                    )
+                    raise AccessRequestInterrupt(request)
+                else:
+                    return f"Error: {decision.error_message()}"
+
+            external_exec_paths = self._external_exec_paths(command)
+            blocked_candidate_paths = list(external_exec_paths)
+            if external_exec_paths:
+                missing_grants = [
+                    path
+                    for path in external_exec_paths
+                    if not grant_allows(
+                        access_grant,
+                        tool_name=self.name,
+                        operation="exec",
+                        path=path,
+                        context=grant_context,
+                    )
+                ]
+                if missing_grants:
+                    if self.tool_access_service is not None:
+                        request = self.tool_access_service.make_request(
+                            session_key=kwargs.get("_runtime_session_key"),
+                            tool_name=self.name,
+                            operation="exec",
+                            paths=missing_grants,
+                            reason=(
+                                "This command may directly operate on local files outside "
+                                "the workspace."
+                            ),
+                            matched_rule="deny.exec.command_path_outside_workspace",
+                            context=grant_context,
+                        )
+                        raise AccessRequestInterrupt(request)
+                    return (
+                        "Error: Command may operate on local files outside the workspace. "
+                        "User authorization is required."
+                    )
+                exec_grant_allowed = True
 
         # Prevent an LLM-supplied working_dir from escaping the configured
         # workspace when restrict_to_workspace is enabled (#2826). Without
         # this, a caller can pass working_dir="/etc" and then all absolute
         # paths under /etc would pass the _guard_command check that anchors
         # on cwd.
-        if self.restrict_to_workspace and self.working_dir:
+        if self.restrict_to_workspace and self.working_dir and not exec_grant_allowed:
             try:
                 requested = Path(cwd).expanduser().resolve()
                 workspace_root = Path(self.working_dir).expanduser().resolve()
@@ -118,7 +207,11 @@ class ExecTool(Tool):
             if requested != workspace_root and workspace_root not in requested.parents:
                 return "Error: working_dir is outside the configured workspace"
 
+        original_restrict = self.restrict_to_workspace
+        if exec_grant_allowed:
+            self.restrict_to_workspace = False
         guard_error = self._guard_command(command, cwd)
+        self.restrict_to_workspace = original_restrict
         if guard_error:
             return guard_error
 
@@ -177,6 +270,17 @@ class ExecTool(Tool):
 
             result = "\n".join(output_parts) if output_parts else "(no output)"
 
+            if exec_grant_allowed and is_file_locked_error(result):
+                blocked_path = blocked_candidate_paths[0] if blocked_candidate_paths else cwd_path
+                raise make_file_blocked_interrupt(
+                    session_key=kwargs.get("_runtime_session_key"),
+                    tool_name=self.name,
+                    operation="exec",
+                    path=blocked_path,
+                    error=result,
+                    context=grant_context,
+                )
+
             max_len = self._MAX_OUTPUT
             if len(result) > max_len:
                 half = max_len // 2
@@ -189,6 +293,16 @@ class ExecTool(Tool):
             return result
 
         except Exception as e:
+            if exec_grant_allowed and is_file_locked_error(e):
+                blocked_path = blocked_candidate_paths[0] if blocked_candidate_paths else cwd_path
+                raise make_file_blocked_interrupt(
+                    session_key=kwargs.get("_runtime_session_key"),
+                    tool_name=self.name,
+                    operation="exec",
+                    path=blocked_path,
+                    error=e,
+                    context=grant_context,
+                )
             return f"Error executing command: {str(e)}"
 
     @staticmethod
@@ -278,12 +392,20 @@ class ExecTool(Tool):
         return env
 
     _FILE_OP_BLOCK_PATTERNS = (
+        r"\bcp\b",
+        r"\bcopy\b",
+        r"\bxcopy\b",
+        r"\brobocopy\b",
         r"\brm\b",
         r"\bmv\b",
+        r"\bmkdir\b",
+        r"\bmd\b",
         r"\brmdir\b",
         r"\bdel\b\s+[\\/]",
+        r"\bCopy-Item\b",
         r"\bRemove-Item\b",
         r"\bMove-Item\b",
+        r"\bNew-Item\b",
         r"\bshred\b",
         r"\bunlink\b",
     )
@@ -338,6 +460,80 @@ class ExecTool(Tool):
                     return "Error: Command blocked by safety guard (path outside working dir)"
 
         return None
+
+    def _external_exec_paths(self, command: str) -> list[Path]:
+        """External paths in the command or a workspace script require explicit authorization."""
+        if not (self.restrict_to_workspace and self.working_dir):
+            return []
+        try:
+            workspace_root = Path(self.working_dir).expanduser().resolve(strict=False)
+        except Exception:
+            return []
+        external: list[Path] = []
+        seen: set[str] = set()
+
+        def add_if_external(raw: str) -> None:
+            try:
+                expanded = os.path.expandvars(raw.strip())
+                path = Path(expanded).expanduser().resolve(strict=False)
+            except Exception:
+                return
+            if not path.is_absolute():
+                return
+            if path == workspace_root or workspace_root in path.parents:
+                return
+            key = str(path)
+            if key not in seen:
+                seen.add(key)
+                external.append(path)
+
+        for raw in self._extract_absolute_paths(command):
+            add_if_external(raw)
+
+        for script_path in self._workspace_script_paths(command, workspace_root):
+            try:
+                with script_path.open("r", encoding="utf-8", errors="ignore") as fh:
+                    script_text = fh.read(self._MAX_SCRIPT_SCAN_CHARS)
+            except OSError:
+                continue
+            for raw in self._extract_absolute_paths(script_text):
+                add_if_external(raw)
+
+        return external
+
+    def _workspace_script_paths(self, command: str, workspace_root: Path) -> list[Path]:
+        """Return workspace scripts that a command appears to execute."""
+        cwd = Path(self.working_dir or os.getcwd()).expanduser().resolve(strict=False)
+        try:
+            tokens = shlex.split(command, posix=not _IS_WINDOWS)
+        except ValueError:
+            tokens = re.findall(r'"[^"]+"|\'[^\']+\'|\S+', command)
+
+        scripts: list[Path] = []
+        seen: set[str] = set()
+        for token in tokens:
+            clean = token.strip().strip('"').strip("'")
+            if not clean or clean.startswith("-"):
+                continue
+            suffix = Path(clean).suffix.lower()
+            if suffix not in self._SCRIPT_EXTENSIONS:
+                continue
+            candidate = Path(os.path.expandvars(clean)).expanduser()
+            if not candidate.is_absolute():
+                candidate = cwd / candidate
+            try:
+                resolved = candidate.resolve(strict=False)
+            except OSError:
+                continue
+            if not (resolved == workspace_root or workspace_root in resolved.parents):
+                continue
+            if not resolved.is_file():
+                continue
+            key = str(resolved)
+            if key not in seen:
+                seen.add(key)
+                scripts.append(resolved)
+        return scripts
 
     @staticmethod
     def _extract_absolute_paths(command: str) -> list[str]:

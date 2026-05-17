@@ -11,6 +11,8 @@ from typing import Any
 from uniflo.agent.tools.base import Tool, tool_parameters
 from uniflo.agent.tools.schema import BooleanSchema, IntegerSchema, StringSchema, tool_parameters_schema
 from uniflo.agent.tools import file_state
+from uniflo.agent.access_policy import AccessOperation, ToolAccessPolicy
+from uniflo.agent.tool_access import AccessRequestInterrupt, grant_allows
 from uniflo.utils.helpers import build_image_content_blocks, detect_image_mime
 from uniflo.config.paths import get_media_dir
 from uniflo.utils.macos_user_dirs import (
@@ -115,17 +117,68 @@ class _FsTool(Tool):
         allowed_dir: Path | None = None,
         extra_allowed_dirs: list[Path] | None = None,
         *,
+        access_policy: ToolAccessPolicy | None = None,
+        tool_access_service: Any = None,
         sessions: Any = None,
         guard_second_level_writes: bool = False,
     ):
         self._workspace = workspace
         self._allowed_dir = allowed_dir
         self._extra_allowed_dirs = extra_allowed_dirs
+        self._access_policy = access_policy
+        self._tool_access_service = tool_access_service
         self._sessions = sessions
         self._guard_sl_writes = bool(guard_second_level_writes)
 
-    def _resolve(self, path: str) -> Path:
-        return _resolve_path(path, self._workspace, self._allowed_dir, self._extra_allowed_dirs)
+    def _resolve(
+        self,
+        path: str,
+        operation: AccessOperation = "read",
+        *,
+        grant: Any = None,
+        session_key: str | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> Path:
+        allowed_dir = None if self._access_policy is not None else self._allowed_dir
+        fp = _resolve_path(path, self._workspace, allowed_dir, self._extra_allowed_dirs)
+        if self._access_policy is not None:
+            decision = self._access_policy.check_path(operation, fp)
+            if not decision.allowed:
+                if grant_allows(
+                    grant,
+                    tool_name=self.name,
+                    operation=str(operation),
+                    path=fp,
+                    context=context,
+                ):
+                    return fp
+                if decision.requestable and self._tool_access_service is not None:
+                    req_context = dict(context or {})
+                    paths = [fp]
+                    for extra in req_context.get("additional_paths") or []:
+                        try:
+                            paths.append(_resolve_path(str(extra), self._workspace, None, self._extra_allowed_dirs))
+                        except Exception:
+                            pass
+                    if "paths" not in req_context:
+                        req_context["paths"] = [str(p) for p in paths]
+                    request = self._tool_access_service.make_request(
+                        session_key=session_key,
+                        tool_name=self.name,
+                        operation=str(req_context.get("request_operation") or operation),
+                        paths=paths,
+                        reason=decision.reason,
+                        matched_rule=decision.matched_rule,
+                        context=req_context,
+                    )
+                    raise AccessRequestInterrupt(request)
+                raise PermissionError(decision.error_message())
+        return fp
+
+    def _policy_allows(self, path: Path, operation: AccessOperation = "read") -> bool:
+        if self._access_policy is None:
+            return True
+        return self._access_policy.check_path(operation, path).allowed
 
     def _sl_precheck(self, fp: Path, session_key: str | None) -> str | None:
         if not self._guard_sl_writes or self._workspace is None:
@@ -258,7 +311,12 @@ class ReadFileTool(_FsTool):
             if _is_blocked_device(path):
                 return f"Error: Reading {path} is blocked (device path that could hang or produce infinite output)."
 
-            fp = self._resolve(path)
+            fp = self._resolve(
+                path,
+                "read",
+                grant=kwargs.get("_access_grant"),
+                session_key=kwargs.get("_runtime_session_key"),
+            )
             if _is_blocked_device(fp):
                 return f"Error: Reading {fp} is blocked (device path that could hang or produce infinite output)."
             if not fp.exists():
@@ -452,6 +510,8 @@ class WriteFileTool(_FsTool):
         allowed_dir: Path | None = None,
         extra_allowed_dirs: list[Path] | None = None,
         *,
+        access_policy: ToolAccessPolicy | None = None,
+        tool_access_service: Any = None,
         sessions: Any = None,
         guard_second_level_writes: bool = False,
     ) -> None:
@@ -459,6 +519,8 @@ class WriteFileTool(_FsTool):
             workspace,
             allowed_dir,
             extra_allowed_dirs,
+            access_policy=access_policy,
+            tool_access_service=tool_access_service,
             sessions=sessions,
             guard_second_level_writes=guard_second_level_writes,
         )
@@ -477,12 +539,13 @@ class WriteFileTool(_FsTool):
 
     async def execute(self, path: str | None = None, content: str | None = None, **kwargs: Any) -> str:
         session_key = kwargs.pop("_runtime_session_key", None)
+        grant = kwargs.pop("_access_grant", None)
         try:
             if not path:
                 raise ValueError("Unknown path")
             if content is None:
                 raise ValueError("Unknown content")
-            fp = self._resolve(path)
+            fp = self._resolve(path, "write", grant=grant, session_key=session_key)
             blocked = self._sl_precheck(fp, session_key)
             if blocked:
                 return blocked
@@ -787,6 +850,8 @@ class EditFileTool(_FsTool):
         allowed_dir: Path | None = None,
         extra_allowed_dirs: list[Path] | None = None,
         *,
+        access_policy: ToolAccessPolicy | None = None,
+        tool_access_service: Any = None,
         sessions: Any = None,
         guard_second_level_writes: bool = False,
     ) -> None:
@@ -794,6 +859,8 @@ class EditFileTool(_FsTool):
             workspace,
             allowed_dir,
             extra_allowed_dirs,
+            access_policy=access_policy,
+            tool_access_service=tool_access_service,
             sessions=sessions,
             guard_second_level_writes=guard_second_level_writes,
         )
@@ -822,6 +889,7 @@ class EditFileTool(_FsTool):
         replace_all: bool = False, **kwargs: Any,
     ) -> str:
         session_key = kwargs.pop("_runtime_session_key", None)
+        grant = kwargs.pop("_access_grant", None)
         try:
             if not path:
                 raise ValueError("Unknown path")
@@ -834,7 +902,7 @@ class EditFileTool(_FsTool):
             if path.endswith(".ipynb"):
                 return "Error: This is a Jupyter notebook. Use the notebook_edit tool instead of edit_file."
 
-            fp = self._resolve(path)
+            fp = self._resolve(path, "edit", grant=grant, session_key=session_key)
             blocked = self._sl_precheck(fp, session_key)
             if blocked:
                 return blocked
@@ -1018,7 +1086,12 @@ class ListDirTool(_FsTool):
         try:
             if path is None:
                 raise ValueError("Unknown path")
-            dp = self._resolve(path)
+            dp = self._resolve(
+                path,
+                "search",
+                grant=kwargs.get("_access_grant"),
+                session_key=kwargs.get("_runtime_session_key"),
+            )
             if not dp.exists():
                 return f"Error: Directory not found: {path}"
             if not dp.is_dir():
@@ -1032,6 +1105,8 @@ class ListDirTool(_FsTool):
                 for item in sorted(dp.rglob("*")):
                     if any(p in self._IGNORE_DIRS for p in item.parts):
                         continue
+                    if not self._policy_allows(item, "search"):
+                        continue
                     total += 1
                     if len(items) < cap:
                         rel = item.relative_to(dp)
@@ -1039,6 +1114,8 @@ class ListDirTool(_FsTool):
             else:
                 for item in sorted(dp.iterdir()):
                     if item.name in self._IGNORE_DIRS:
+                        continue
+                    if not self._policy_allows(item, "search"):
                         continue
                     total += 1
                     if len(items) < cap:

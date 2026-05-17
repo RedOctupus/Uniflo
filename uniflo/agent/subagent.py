@@ -10,6 +10,7 @@ from typing import Any
 
 from loguru import logger
 
+from uniflo.agent.access_policy import ToolAccessPolicy
 from uniflo.agent.hook import AgentHook, AgentHookContext
 from uniflo.utils.prompt_templates import render_template
 from uniflo.agent.runner import AgentRunSpec, AgentRunner
@@ -21,7 +22,7 @@ from uniflo.agent.tools.shell import ExecTool
 from uniflo.agent.tools.web import WebFetchTool, WebSearchTool
 from uniflo.bus.events import InboundMessage
 from uniflo.bus.queue import MessageBus
-from uniflo.config.schema import ExecToolConfig, WebToolsConfig
+from uniflo.config.schema import ExecToolConfig, ToolAccessConfig, WebToolsConfig
 from uniflo.library.service import LibraryService
 from uniflo.library.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.providers.base import LLMProvider
@@ -84,6 +85,7 @@ class SubagentManager:
         restrict_to_workspace: bool = False,
         disabled_skills: list[str] | None = None,
         guard_second_level_writes: bool = False,
+        access_config: "ToolAccessConfig | None" = None,
     ):
         self.provider = provider
         self.workspace = workspace
@@ -95,6 +97,7 @@ class SubagentManager:
         self.restrict_to_workspace = restrict_to_workspace
         self.disabled_skills = set(disabled_skills or [])
         self._guard_sl = bool(guard_second_level_writes)
+        self.access_config = ToolAccessConfig() if restrict_to_workspace else (access_config or ToolAccessConfig())
         self.runner = AgentRunner(provider)
         self.library = LibraryService()
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
@@ -165,16 +168,17 @@ class SubagentManager:
         try:
             # Build subagent tools (no message tool, no spawn tool)
             tools = ToolRegistry()
-            enforce_workspace_boundary = True
-            allowed_dir = self.workspace if (
-                self.restrict_to_workspace or self.exec_config.sandbox or enforce_workspace_boundary
-            ) else None
-            extra_read = [BUILTIN_SKILLS_DIR, self.library.root] if allowed_dir else None
-            tools.register(ReadFileTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
+            policy = ToolAccessPolicy.build(
+                workspace=self.workspace,
+                config=self.access_config,
+                library_root=self.library.root,
+                builtin_skills_root=BUILTIN_SKILLS_DIR,
+            )
+            tools.register(ReadFileTool(workspace=self.workspace, access_policy=policy))
             tools.register(
                 WriteFileTool(
                     workspace=self.workspace,
-                    allowed_dir=allowed_dir,
+                    access_policy=policy,
                     sessions=None,
                     guard_second_level_writes=self._guard_sl,
                 )
@@ -182,7 +186,7 @@ class SubagentManager:
             tools.register(
                 EditFileTool(
                     workspace=self.workspace,
-                    allowed_dir=allowed_dir,
+                    access_policy=policy,
                     sessions=None,
                     guard_second_level_writes=self._guard_sl,
                 )
@@ -190,12 +194,11 @@ class SubagentManager:
             tools.register(
                 ListDirTool(
                     workspace=self.workspace,
-                    allowed_dir=allowed_dir,
-                    extra_allowed_dirs=extra_read,
+                    access_policy=policy,
                 )
             )
-            tools.register(GlobTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
-            tools.register(GrepTool(workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read))
+            tools.register(GlobTool(workspace=self.workspace, access_policy=policy))
+            tools.register(GrepTool(workspace=self.workspace, access_policy=policy))
             tools.register(LibraryIndexTool(service=self.library))
             tools.register(LibrarySearchTool(service=self.library))
             tools.register(
@@ -208,11 +211,12 @@ class SubagentManager:
                 tools.register(ExecTool(
                     working_dir=str(self.workspace),
                     timeout=self.exec_config.timeout,
-                    restrict_to_workspace=self.restrict_to_workspace or enforce_workspace_boundary,
+                    restrict_to_workspace=policy.exec_scope != "full" or bool(self.exec_config.sandbox),
                     sandbox=self.exec_config.sandbox,
                     path_append=self.exec_config.path_append,
                     allowed_env_keys=self.exec_config.allowed_env_keys,
                     allow_exec_for_file_ops=self.exec_config.allow_exec_for_file_ops,
+                    access_policy=policy,
                 ))
             if self.web_config.enable:
                 tools.register(WebSearchTool(config=self.web_config.search, proxy=self.web_config.proxy))

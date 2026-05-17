@@ -348,10 +348,41 @@ export type StreamDelta = {
   progress?: string;
   thinking?: string;
   taskWorkspaceId?: string;
+  accessRequest?: ToolAccessRequest;
+  fileBlocked?: FileBlockedEvent;
   /** 后端 keep-alive；用于刷新加载动画，避免界面静止 */
   heartbeat?: boolean | string;
   finishReason?: string | null;
   rawPayload?: string;
+};
+
+export type ToolAccessRequest = {
+  request_id: string;
+  session_key?: string | null;
+  tool_name: string;
+  operation: string;
+  paths: string[];
+  reason: string;
+  matched_rule: string;
+  risk_level?: "low" | "medium" | "high" | string;
+  context?: Record<string, unknown>;
+  requested_at?: string;
+  expires_at?: string | null;
+  status?: string;
+  plan_hash?: string | null;
+};
+
+export type FileBlockedEvent = {
+  event_id: string;
+  session_key?: string | null;
+  tool_name: string;
+  operation: string;
+  path: string;
+  reason: "file_locked" | string;
+  message: string;
+  retryable?: boolean;
+  context?: Record<string, unknown>;
+  created_at?: string;
 };
 
 const _SSE_RAW_MAX = 12_000;
@@ -376,6 +407,8 @@ function* yieldSseDataLine(
           uniflo_thinking?: string;
           uniflo_heartbeat?: boolean | string;
           uniflo_task_workspace_id?: string;
+          uniflo_access_request?: ToolAccessRequest;
+          uniflo_file_blocked?: FileBlockedEvent;
         };
         finish_reason?: string | null;
       }>;
@@ -408,6 +441,12 @@ function* yieldSseDataLine(
       if (typeof delta.uniflo_task_workspace_id === "string" && delta.uniflo_task_workspace_id.trim()) {
         out.taskWorkspaceId = delta.uniflo_task_workspace_id.trim();
       }
+      if (delta.uniflo_access_request && typeof delta.uniflo_access_request === "object") {
+        out.accessRequest = delta.uniflo_access_request;
+      }
+      if (delta.uniflo_file_blocked && typeof delta.uniflo_file_blocked === "object") {
+        out.fileBlocked = delta.uniflo_file_blocked;
+      }
       if ("uniflo_heartbeat" in delta && delta.uniflo_heartbeat !== undefined && delta.uniflo_heartbeat !== null) {
         const hb = delta.uniflo_heartbeat;
         out.heartbeat = typeof hb === "boolean" ? hb : hb;
@@ -419,6 +458,8 @@ function* yieldSseDataLine(
       out.progress ||
       out.thinking ||
       out.taskWorkspaceId ||
+      out.accessRequest ||
+      out.fileBlocked ||
       out.heartbeat !== undefined ||
       (out.finishReason != null && out.finishReason !== "");
 
@@ -2900,6 +2941,102 @@ export async function runCronTask(taskId: string, _async: boolean): Promise<{ su
     const j = await r.json() as { ok?: boolean; success?: boolean; error?: string };
     return j.ok ? { success: j.success ?? true, error: j.error } : null;
   } catch { return null; }
+}
+
+export type ToolAccessSnapshotOperation = {
+  action?: string;
+  source?: string | null;
+  dest?: string | null;
+  source_exists?: boolean;
+  dest_exists?: boolean;
+  source_before?: Record<string, unknown> | null;
+  dest_before?: Record<string, unknown> | null;
+};
+
+export type ToolAccessSnapshot = {
+  snapshot_id: string;
+  tool_name?: string;
+  operation?: string;
+  created_at?: string;
+  restored_at?: string | null;
+  plan_hash?: string;
+  operation_count?: number;
+  folder_root?: string | null;
+  is_folder_organize?: boolean;
+  actions?: string[];
+  preview_paths?: string[];
+  operations?: ToolAccessSnapshotOperation[];
+};
+
+export async function decideToolAccessRequest(
+  requestId: string,
+  approved: boolean,
+): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/requests/${encodeURIComponent(requestId)}/decision`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({ approved }),
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
+}
+
+export async function decideFileBlockedEvent(
+  eventId: string,
+  retry: boolean,
+): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/file-blocked/${encodeURIComponent(eventId)}/decision`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({ retry }),
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
+}
+
+export async function fetchToolAccessSnapshots(): Promise<ToolAccessSnapshot[]> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return [];
+  const j = await r.json() as { ok?: boolean; snapshots?: ToolAccessSnapshot[] };
+  return j.ok ? j.snapshots ?? [] : [];
+}
+
+export async function fetchToolAccessSnapshot(snapshotId: string): Promise<ToolAccessSnapshot | null> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots/${encodeURIComponent(snapshotId)}`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return null;
+  const j = await r.json() as { ok?: boolean; snapshot?: ToolAccessSnapshot };
+  return j.ok ? j.snapshot ?? null : null;
+}
+
+export async function restoreToolAccessSnapshot(snapshotId: string): Promise<{ ok: boolean; conflicts?: unknown[] }> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots/${encodeURIComponent(snapshotId)}/restore`, {
+    method: "POST",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  const j = await r.json().catch(() => ({})) as { ok?: boolean; conflicts?: unknown[] };
+  return { ok: r.ok && j.ok === true, conflicts: j.conflicts };
+}
+
+export async function deleteToolAccessSnapshot(snapshotId: string): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots/${encodeURIComponent(snapshotId)}`, {
+    method: "DELETE",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
 }
 
 // ===== MCP Server API (Task 20) =====
