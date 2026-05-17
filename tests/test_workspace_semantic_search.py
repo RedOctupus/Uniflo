@@ -8,13 +8,40 @@ import re
 import pytest
 
 from uniflo.providers.base import LLMResponse
-from uniflo.utils.semantic_rerank import rerank_candidates_by_llm, select_shallow_path_candidates
+from uniflo.utils.semantic_rerank import (
+    _parse_rerank_array,
+    heuristic_rank_candidates,
+    rerank_candidates_by_llm,
+    select_shallow_path_candidates,
+)
 from uniflo.utils.workspace_search_candidates import (
+    coarse_query_tokens,
     collect_candidates,
     parse_semantic_exts_query,
     read_file_preview,
     read_file_preview_head,
 )
+
+
+def test_coarse_query_tokens_cjk_bigrams() -> None:
+    toks = coarse_query_tokens("数据库学习资料")
+    assert "数据库学习资料" in toks or "数据库" in toks
+    assert any(len(t) == 2 for t in toks)
+
+
+def test_collect_mtime_fallback_without_name_match(tmp_path) -> None:
+    root = tmp_path / "r"
+    (root / "misc").mkdir(parents=True)
+    (root / "misc" / "a1b2c3.md").write_text("unrelated body", encoding="utf-8")
+    cands, _, _ = collect_candidates(
+        root,
+        "zz_nonexistent_token_xyz",
+        max_candidates=50,
+        mtime_fallback=True,
+        mtime_fallback_min=1,
+    )
+    rels = {c["rel_posix"].replace("\\", "/") for c in cands}
+    assert "misc/a1b2c3.md" in rels
 
 
 def test_collect_candidates_or_token_and_extension(tmp_path) -> None:
@@ -121,6 +148,12 @@ class _MockProviderRerank:
         return LLMResponse(content=body, finish_reason="stop")
 
 
+class _MockProviderRerankReasoningOnly:
+    async def chat_with_retry(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+        body = '[{"index": 0, "relevance_score": 8, "reason": "ok"}]'
+        return LLMResponse(content=None, reasoning_content=body, finish_reason="stop")
+
+
 @pytest.mark.asyncio
 async def test_rerank_candidates_by_llm_orders_by_score() -> None:
     cands = [
@@ -148,6 +181,24 @@ async def test_rerank_candidates_by_llm_orders_by_score() -> None:
     assert out["items"][0]["path"] == "z/1.md"
     assert out["items"][0]["relevance_score"] == 9
     assert out["items"][1]["path"] == "a/b/c/0.log"
+
+
+@pytest.mark.asyncio
+async def test_rerank_uses_reasoning_content_when_content_empty() -> None:
+    cands = [
+        {
+            "abs_path": "/a/1.md",
+            "rel_posix": "1.md",
+            "name": "1.md",
+            "size": 1,
+            "mtime": 1,
+            "preview": "notes",
+        },
+    ]
+    out = await rerank_candidates_by_llm(_MockProviderRerankReasoningOnly(), "m", "notes", cands, top_k=5)
+    assert out["warning"] is None
+    assert len(out["items"]) == 1
+    assert out["items"][0]["relevance_score"] == 8
 
 
 @pytest.mark.asyncio
@@ -199,5 +250,37 @@ async def test_rerank_fallback_on_bad_json() -> None:
             "preview": "",
         }
     ]
-    out = await rerank_candidates_by_llm(prov, None, "q", cands)
-    assert out["warning"] == "json_parse_failed"
+    out = await rerank_candidates_by_llm(prov, None, "数据库笔记", cands)
+    assert out["warning"] is None
+    assert len(out["items"]) == 1
+    assert out["items"][0].get("relevance_score") is not None
+
+
+def test_parse_rerank_wrapped_object() -> None:
+    raw = '{"results":[{"index":1,"relevance_score":7,"reason":"ok"}]}'
+    parsed = _parse_rerank_array(raw)
+    assert parsed is not None
+    assert parsed[0]["index"] == 1
+
+
+def test_heuristic_rank_prefers_path_match() -> None:
+    cands = [
+        {
+            "abs_path": "/a/old.log",
+            "rel_posix": "logs/old.log",
+            "name": "old.log",
+            "size": 1,
+            "mtime": 1,
+            "preview": "error traceback",
+        },
+        {
+            "abs_path": "/a/数据库学习笔记.md",
+            "rel_posix": "学习/数据库学习笔记.md",
+            "name": "数据库学习笔记.md",
+            "size": 1,
+            "mtime": 2,
+            "preview": "# 第一章",
+        },
+    ]
+    items = heuristic_rank_candidates("数据库学习资料", cands, top_k=2)
+    assert items[0]["name"] == "数据库学习笔记.md"

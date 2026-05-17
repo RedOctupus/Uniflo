@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useWorkspaceRoots } from "@/hooks/useWorkspaceRoots";
+import { runWorkspaceSemanticSearch } from "@/lib/workspaceSemanticSearch";
 import {
   archiveLibraryFile,
   createLibrarySnapshot,
@@ -11,7 +12,6 @@ import {
   fetchLibraryFiles,
   fetchLibrarySnapshots,
   fetchWorkspaceList,
-  fetchWorkspaceSearch,
   importLibrarySourceFile,
   restoreLibrarySnapshot,
   searchLibraryFiles,
@@ -459,17 +459,25 @@ export function Library({
   const runSourceSearch = async () => {
     const trimmed = sourceSearchQuery.trim();
     if (!trimmed) {
-      setSourceSearchError("Enter file name keywords");
+      setSourceSearchError("请输入搜索描述或关键词");
       return;
     }
     setSourceSearchLoading(true);
     setSourceSearchError(null);
     setSourceSearchRan(true);
     try {
-      const response = await fetchWorkspaceSearch(trimmed, sourceSearchRootId);
-      setSourceSearchHits(response.data);
-      setSourceSearchScanned(response.scanned);
-      setSourceSearchTruncated(response.truncated);
+      const result = await runWorkspaceSemanticSearch(trimmed, sourceSearchRootId, {
+        scope: "path",
+        semanticLiteral: false,
+      });
+      setSourceSearchHits(result.hits);
+      setSourceSearchScanned(result.scanned);
+      setSourceSearchTruncated(result.truncated);
+      if (result.semanticWarning === "no_llm") {
+        setSourceSearchError(
+          "未配置大模型，仅做了文件名/路径关键词粗筛。请在 serve 配置 API 密钥后重启，或使用 File Hub → Search 页开启完整语义搜索。",
+        );
+      }
     } catch (error) {
       setSourceSearchError(error instanceof Error ? error.message : String(error));
       setSourceSearchHits([]);
@@ -998,7 +1006,7 @@ export function Library({
         <section className="space-y-5">
           <div className="rounded-2xl border border-surface-border bg-white p-4 shadow-sm dark:bg-ink">
             <p className="text-sm text-ink-muted">
-              Source Search only searches file names inside allowed import roots. Matches can be copied into the library without moving or modifying the original files.
+              在允许的导入根目录内做<strong className="text-ink dark:text-slate-200">语义搜索</strong>：先用大模型把自然语言描述发散成可能出现在路径/文件名里的词并粗筛，再按文件头片段做 AI 排序（需 serve 已配置模型）。结果可导入资料库，不会移动原文件。
             </p>
           </div>
 
@@ -1035,7 +1043,7 @@ export function Library({
                   value={sourceSearchQuery}
                   onChange={(event) => setSourceSearchQuery(event.target.value)}
                   onKeyDown={(event) => event.key === "Enter" && void runSourceSearch()}
-                  placeholder="Enter source file name keywords"
+                  placeholder="用自然语言描述，例如：上学期数据库笔记 pdf"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none dark:text-white"
                 />
                 <button
@@ -1058,7 +1066,7 @@ export function Library({
           <p className="text-sm text-ink-muted">
             {sourceSearchRan && !sourceSearchLoading
               ? `Found ${sourceSearchHits.length} files, scanned about ${sourceSearchScanned} files${sourceSearchTruncated ? " (scan limit reached)" : ""}`
-              : "Search source directories by file name."}
+              : "输入描述后搜索本地源目录（语义 + AI 排序）。"}
           </p>
 
           {sourceSearchLoading ? (

@@ -38,8 +38,9 @@ from uniflo.utils.helpers import safe_filename
 from uniflo.utils.semantic_query_expand import expand_workspace_search_coarse_query
 from uniflo.utils.semantic_rerank import (
     attach_previews_to_candidates,
+    heuristic_rank_candidates,
     rerank_candidates_by_llm,
-    select_shallow_path_candidates,
+    select_rank_pool,
     stable_fallback_items,
 )
 from uniflo.utils.workspace_search import workspace_search_matches
@@ -1900,6 +1901,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
             include_large=include_large,
             common_dirs_only=common_dirs_only,
             allowed_suffixes=exts_allowed,
+            mtime_fallback=True,
         )
         empty_semantic: dict[str, Any] = {
             "data": [],
@@ -1922,6 +1924,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
 
         if semantic_quick:
             data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+            can_rank = provider is not None
             quick_body: dict[str, Any] = {
                 "data": data,
                 "candidates": candidates,
@@ -1933,16 +1936,18 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
                 "semantic": True,
                 "ranked_by_ai": False,
                 "candidate_count": len(candidates),
-                "rank_pending": True,
+                "rank_pending": can_rank and len(candidates) > 0,
             }
+            if not can_rank:
+                quick_body["semantic_warning"] = "no_llm"
             if expansion_terms:
                 quick_body["semantic_expansion"] = expansion_terms
             if expansion_warn:
                 quick_body["semantic_expansion_warning"] = expansion_warn
             return web.json_response(quick_body)
 
-        shallow = select_shallow_path_candidates(candidates, limit=30)
-        enriched = await attach_previews_to_candidates(shallow)
+        rank_pool = select_rank_pool(candidates, q, limit=30)
+        enriched = await attach_previews_to_candidates(rank_pool)
         model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
         rer = await rerank_candidates_by_llm(
             provider,
@@ -1954,12 +1959,22 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
         )
         ranked_by_ai = False
         semantic_warning: str | None = None
-        if rer.get("warning") or not rer.get("items"):
-            data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
-            semantic_warning = rer.get("warning") or "fallback"
+        rer_items = rer.get("items") or []
+        if rer_items:
+            data = rer_items
+            ranked_by_ai = any(
+                isinstance(row, dict) and row.get("relevance_score") is not None for row in rer_items
+            )
+            semantic_warning = rer.get("warning")
         else:
-            data = rer["items"]
-            ranked_by_ai = True
+            h = heuristic_rank_candidates(q, enriched or rank_pool, top_k=20)
+            if h:
+                data = h
+                ranked_by_ai = True
+                semantic_warning = rer.get("warning")
+            else:
+                data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+                semantic_warning = rer.get("warning") or "fallback"
         body: dict[str, Any] = {
             "data": data,
             "truncated": cand_truncated,
@@ -2092,8 +2107,8 @@ async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
     rerank_model_override = rm.strip() if isinstance(rm, str) and rm.strip() else None
     _, rerank_to_s = _semantic_search_llm_timeouts()
 
-    shallow = select_shallow_path_candidates(normalized, limit=30)
-    enriched = await attach_previews_to_candidates(shallow)
+    rank_pool = select_rank_pool(normalized, q, limit=30)
+    enriched = await attach_previews_to_candidates(rank_pool)
     model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
     rer = await rerank_candidates_by_llm(
         provider,
@@ -2105,12 +2120,22 @@ async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
     )
     ranked_by_ai = False
     semantic_warning: str | None = None
-    if rer.get("warning") or not rer.get("items"):
-        data = stable_fallback_items(normalized, top_k=min(200, len(normalized)))
-        semantic_warning = rer.get("warning") or "fallback"
+    rer_items = rer.get("items") or []
+    if rer_items:
+        data = rer_items
+        ranked_by_ai = any(
+            isinstance(row, dict) and row.get("relevance_score") is not None for row in rer_items
+        )
+        semantic_warning = rer.get("warning")
     else:
-        data = rer["items"]
-        ranked_by_ai = True
+        h = heuristic_rank_candidates(q, enriched or rank_pool, top_k=20)
+        if h:
+            data = h
+            ranked_by_ai = True
+            semantic_warning = rer.get("warning")
+        else:
+            data = stable_fallback_items(normalized, top_k=min(200, len(normalized)))
+            semantic_warning = rer.get("warning") or "fallback"
     out_body: dict[str, Any] = {
         "data": data,
         "truncated": False,
