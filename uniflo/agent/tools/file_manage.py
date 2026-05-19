@@ -367,7 +367,10 @@ class FileManageTool(_FsTool):
     def description(self) -> str:
         return (
             "Manage files by metadata only (mkdir, copy, move, delete, stat, audit_tail). "
-            "Prefer this over shell rm/mv for workspace safety and audit logs. "
+            "Preferred tool for organizing local folders: create category directories, "
+            "copy files, move files, rename files, and delete files after authorization. "
+            "Prefer this over exec/shell rm/mv/cp so Uniflo can apply policy checks, "
+            "create snapshots, and write audit logs. "
             "Destructive actions return a structured confirmation block; retry with "
             "confirmation_id and confirmed=true after ask_user."
         )
@@ -497,6 +500,23 @@ class FileManageTool(_FsTool):
                 )
 
         dest_audit = _audit_rel(ws, dst_res) if (ws and dst_res) else (dst_res.as_posix() if dst_res else None)
+
+        if access_grant is None and self._tool_access_service is not None:
+            candidates = [src]
+            if dst_res is not None:
+                candidates.append(dst_res)
+            for candidate in candidates:
+                active_grant = self._tool_access_service.active_grant_for(
+                    session_key=session_key,
+                    tool_name=self.name,
+                    operation=action,
+                    path=candidate,
+                    context=request_context,
+                )
+                if active_grant:
+                    access_grant = active_grant
+                    access_grant_id = active_grant.get("grant_id")
+                    break
 
         operation_subtype: str | None = None
         if action == "move" and dst_res is not None:

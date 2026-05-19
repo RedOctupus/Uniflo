@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { ToolAccessRequest } from "@/lib/api";
+import type { ToolAccessRequest, ToolAccessSessionGrantPayload } from "@/lib/api";
 
 type Props = {
   request: ToolAccessRequest | null;
-  onApprove: () => void | Promise<void>;
+  onApprove: (options?: { sessionGrant?: ToolAccessSessionGrantPayload | null }) => void | Promise<void>;
   onReject: () => void | Promise<void>;
 };
 
@@ -34,8 +34,37 @@ function pathLabel(path: string): string {
   return `${path.slice(0, 34)}...${path.slice(-46)}`;
 }
 
+function parentPath(path: string): string {
+  const normalized = path.replace(/\\/g, "/");
+  const parts = normalized.split("/").filter(Boolean);
+  if (parts.length <= 1) return path;
+  const last = parts[parts.length - 1] || "";
+  const looksFile = /\.[A-Za-z0-9]{1,12}$/.test(last);
+  if (!looksFile) return path;
+  const prefix = normalized.startsWith("/") ? "/" : "";
+  const drive = /^[A-Za-z]:/.test(parts[0] || "") ? `${parts.shift()}/` : "";
+  parts.pop();
+  return `${drive}${prefix}${parts.join("/")}`.replace(/\//g, path.includes("\\") ? "\\" : "/");
+}
+
+function uniqueRoots(paths: string[]): string[] {
+  return Array.from(new Set(paths.map(parentPath).filter(Boolean)));
+}
+
+function defaultOperations(request: ToolAccessRequest, isCommandExecution: boolean): string[] {
+  if (isCommandExecution) return ["exec", "write", "copy", "move", "delete", "mkdir"];
+  const op = request.operation;
+  if (op === "replace" || op === "append" || op === "save_as") return [op, "write", "edit"];
+  if (op === "copy") return ["copy", "read"];
+  if (op === "move" || op === "rename") return ["move"];
+  if (op === "delete") return ["delete"];
+  if (op === "mkdir") return ["mkdir"];
+  return ["copy", "move", "mkdir", "delete", "replace", "append", "save_as", "write", "edit"];
+}
+
 export function ToolAccessRequestModal({ request, onApprove, onReject }: Props) {
   const [confirmed, setConfirmed] = useState(false);
+  const [allowSession, setAllowSession] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const rejectRef = useRef<HTMLButtonElement | null>(null);
   const isCommandExecution = request?.tool_name === "exec" || request?.operation === "exec";
@@ -46,6 +75,7 @@ export function ToolAccessRequestModal({ request, onApprove, onReject }: Props) 
   useEffect(() => {
     if (!request) return;
     setConfirmed(false);
+    setAllowSession(false);
     const t = window.setTimeout(() => rejectRef.current?.focus(), 0);
     return () => window.clearTimeout(t);
   }, [request?.request_id]);
@@ -65,12 +95,22 @@ export function ToolAccessRequestModal({ request, onApprove, onReject }: Props) 
   if (!request) return null;
 
   const approveDisabled = submitting || (isCommandExecution && !confirmed);
+  const canCreateSessionGrant = Boolean(request.session_key);
+  const sessionGrant: ToolAccessSessionGrantPayload | null =
+    request && allowSession && canCreateSessionGrant
+      ? {
+          kind: isCommandExecution ? "local_exec" : "local_file_tools",
+          session_key: request.session_key ?? null,
+          roots: uniqueRoots(request.paths),
+          operations: defaultOperations(request, isCommandExecution),
+        }
+      : null;
 
   async function decide(approved: boolean) {
     if (submitting) return;
     setSubmitting(true);
     try {
-      if (approved) await onApprove();
+      if (approved) await onApprove({ sessionGrant });
       else await onReject();
     } finally {
       setSubmitting(false);
@@ -140,6 +180,20 @@ export function ToolAccessRequestModal({ request, onApprove, onReject }: Props) 
               <span>我已确认命令内容和执行目录，并理解它可能直接操作我的本地文件。</span>
             </label>
 
+            {canCreateSessionGrant ? (
+              <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-red-300/30 bg-red-500/10 p-4 text-sm text-red-50/88">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 accent-red-500"
+                checked={allowSession}
+                onChange={(event) => setAllowSession(event.target.checked)}
+              />
+              <span>
+                本会话内允许这类本地命令在上述文件夹内操作本地文件。仍会受路径守卫限制，超出这些文件夹会再次拦截。
+              </span>
+              </label>
+            ) : null}
+
             <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button
                 ref={rejectRef}
@@ -155,7 +209,7 @@ export function ToolAccessRequestModal({ request, onApprove, onReject }: Props) 
                 className="rounded-full border border-red-400 bg-red-500 px-5 py-2.5 text-sm font-semibold text-white shadow-[0_14px_32px_rgba(239,68,68,0.35)] transition hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-45"
                 onClick={() => void decide(true)}
               >
-                我理解风险，只执行这一次
+                {allowSession && canCreateSessionGrant ? "我理解风险，本会话允许" : "我理解风险，只执行这一次"}
               </button>
             </div>
           </div>
@@ -220,6 +274,20 @@ export function ToolAccessRequestModal({ request, onApprove, onReject }: Props) 
             </div>
           ) : null}
 
+          {canCreateSessionGrant ? (
+            <label className="flex cursor-pointer items-start gap-3 rounded-3xl border border-brand/20 bg-brand/[0.06] p-4 text-sm leading-relaxed text-caption dark:border-brand/25 dark:bg-brand/10 dark:text-onDark/78">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 accent-[#2436bd]"
+                checked={allowSession}
+                onChange={(event) => setAllowSession(event.target.checked)}
+              />
+              <span>
+                本会话内允许这些路径所在文件夹的受控文件操作。Uniflo 仍会创建快照和审计；该授权不包含本地命令执行。
+              </span>
+            </label>
+          ) : null}
+
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
             <button
               ref={rejectRef}
@@ -235,7 +303,7 @@ export function ToolAccessRequestModal({ request, onApprove, onReject }: Props) 
               className="rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-white shadow-[0_16px_36px_rgba(43,60,178,0.26)] transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
               onClick={() => void decide(true)}
             >
-              允许本次操作
+              {allowSession && canCreateSessionGrant ? "允许并记住本会话" : "允许本次操作"}
             </button>
           </div>
         </div>

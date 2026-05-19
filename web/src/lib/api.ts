@@ -2968,9 +2968,33 @@ export type ToolAccessSnapshot = {
   operations?: ToolAccessSnapshotOperation[];
 };
 
+export type ToolAccessGrantKind = "local_file_tools" | "local_exec";
+
+export type ToolAccessSessionGrant = {
+  grant_id: string;
+  kind: ToolAccessGrantKind | string;
+  session_key?: string | null;
+  roots: string[];
+  operations: string[];
+  risk_level?: "low" | "medium" | "high" | string;
+  created_by?: string | null;
+  created_at?: string;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  status?: string;
+};
+
+export type ToolAccessSessionGrantPayload = {
+  kind: ToolAccessGrantKind;
+  session_key?: string | null;
+  roots: string[];
+  operations?: string[];
+};
+
 export async function decideToolAccessRequest(
   requestId: string,
   approved: boolean,
+  options?: { sessionGrant?: ToolAccessSessionGrantPayload | null },
 ): Promise<boolean> {
   const r = await fetch(`${API_PREFIX}/api/tool-access/requests/${encodeURIComponent(requestId)}/decision`, {
     method: "POST",
@@ -2978,11 +3002,63 @@ export async function decideToolAccessRequest(
       "Content-Type": "application/json",
       ...sessionDbmsAuthHeaders(),
     },
-    body: JSON.stringify({ approved }),
+    body: JSON.stringify({
+      approved,
+      ...(options?.sessionGrant ? { session_grant: options.sessionGrant } : {}),
+    }),
   });
   if (!r.ok) return false;
   const j = await r.json() as { ok?: boolean };
   return j.ok === true;
+}
+
+export async function fetchToolAccessGrants(sessionKey?: string | null): Promise<ToolAccessSessionGrant[]> {
+  const q = new URLSearchParams();
+  if (sessionKey) q.set("session_key", sessionKey);
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants${q.toString() ? `?${q.toString()}` : ""}`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return [];
+  const j = await r.json() as { ok?: boolean; grants?: ToolAccessSessionGrant[] };
+  return j.ok ? j.grants ?? [] : [];
+}
+
+export async function createToolAccessGrant(payload: ToolAccessSessionGrantPayload): Promise<ToolAccessSessionGrant | null> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) return null;
+  const j = await r.json() as { ok?: boolean; grant?: ToolAccessSessionGrant };
+  return j.ok ? j.grant ?? null : null;
+}
+
+export async function deleteToolAccessGrant(grantId: string): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants/${encodeURIComponent(grantId)}`, {
+    method: "DELETE",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
+}
+
+export async function revokeToolAccessSessionGrants(sessionKey?: string | null): Promise<number> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants/revoke-session`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({ session_key: sessionKey || null }),
+  });
+  if (!r.ok) return 0;
+  const j = await r.json() as { ok?: boolean; revoked?: number };
+  return j.ok ? j.revoked ?? 0 : 0;
 }
 
 export async function decideFileBlockedEvent(

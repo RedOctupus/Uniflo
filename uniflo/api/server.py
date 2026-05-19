@@ -1675,16 +1675,98 @@ async def handle_tool_access_decision(request: web.Request) -> web.Response:
     if isinstance(user, dict):
         approved_by = str(user.get("id") or user.get("username") or "") or None
     try:
-        grant = _get_tool_access_service(request).decide(
+        svc = _get_tool_access_service(request)
+        session_grant_payload = body.get("session_grant")
+        session_grant = None
+        if approved and isinstance(session_grant_payload, dict):
+            session_grant = svc.create_session_grant_for_request(
+                request_id,
+                kind=str(session_grant_payload.get("kind") or ""),
+                roots=[
+                    str(path)
+                    for path in (session_grant_payload.get("roots") or [])
+                    if str(path).strip()
+                ],
+                operations=[
+                    str(op)
+                    for op in (session_grant_payload.get("operations") or [])
+                    if str(op).strip()
+                ],
+                created_by=approved_by,
+            )
+        grant = svc.decide(
             request_id,
             approved=approved,
             approved_by=approved_by,
         )
     except KeyError:
         return _error_json(404, "Tool access request not found")
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response(
+        {
+            "ok": True,
+            "grant": grant.to_dict(),
+            "session_grant": session_grant.to_dict() if session_grant is not None else None,
+        }
+    )
+
+
+async def handle_tool_access_grants(request: web.Request) -> web.Response:
+    session_key = request.query.get("session_key")
+    try:
+        grants = _get_tool_access_service(request).list_session_grants(session_key=session_key)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grants": grants})
+
+
+async def handle_tool_access_grant_create(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    user = request.get("dbms_user")
+    created_by = None
+    if isinstance(user, dict):
+        created_by = str(user.get("id") or user.get("username") or "") or None
+    try:
+        grant = _get_tool_access_service(request).create_session_grant(
+            kind=str(body.get("kind") or ""),
+            session_key=str(body.get("session_key") or "") or None,
+            roots=[str(path) for path in (body.get("roots") or []) if str(path).strip()],
+            operations=[str(op) for op in (body.get("operations") or []) if str(op).strip()],
+            created_by=created_by,
+        )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
     except RuntimeError as exc:
         return _error_json(503, str(exc))
     return web.json_response({"ok": True, "grant": grant.to_dict()})
+
+
+async def handle_tool_access_grant_delete(request: web.Request) -> web.Response:
+    grant_id = request.match_info.get("grant_id", "").strip()
+    try:
+        grant = _get_tool_access_service(request).delete_session_grant(grant_id)
+    except KeyError:
+        return _error_json(404, "Tool access grant not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grant": grant})
+
+
+async def handle_tool_access_grants_revoke_session(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    session_key = str(body.get("session_key") or "").strip() or None
+    try:
+        count = _get_tool_access_service(request).revoke_session_grants(session_key=session_key)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "revoked": count})
 
 
 async def handle_tool_access_file_blocked_decision(request: web.Request) -> web.Response:
@@ -4608,6 +4690,10 @@ def create_app(
     register_library_routes(app)
     app.router.add_get("/api/tool-access/requests/{request_id}", handle_tool_access_request_get)
     app.router.add_post("/api/tool-access/requests/{request_id}/decision", handle_tool_access_decision)
+    app.router.add_get("/api/tool-access/grants", handle_tool_access_grants)
+    app.router.add_post("/api/tool-access/grants", handle_tool_access_grant_create)
+    app.router.add_delete("/api/tool-access/grants/{grant_id}", handle_tool_access_grant_delete)
+    app.router.add_post("/api/tool-access/grants/revoke-session", handle_tool_access_grants_revoke_session)
     app.router.add_post("/api/tool-access/file-blocked/{event_id}/decision", handle_tool_access_file_blocked_decision)
     app.router.add_get("/api/tool-access/snapshots", handle_tool_access_snapshots)
     app.router.add_get("/api/tool-access/snapshots/{snapshot_id}", handle_tool_access_snapshot_get)

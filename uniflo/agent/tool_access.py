@@ -105,6 +105,36 @@ class ToolAccessGrant:
 
 
 @dataclass(slots=True)
+class SessionToolAccessGrant:
+    grant_id: str
+    kind: str
+    session_key: str | None
+    roots: list[str]
+    operations: list[str]
+    risk_level: str = "medium"
+    created_by: str | None = None
+    created_at: str = field(default_factory=utc_now)
+    expires_at: str | None = None
+    last_used_at: str | None = None
+    status: str = "active"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "grant_id": self.grant_id,
+            "kind": self.kind,
+            "session_key": self.session_key,
+            "roots": list(self.roots),
+            "operations": list(self.operations),
+            "risk_level": self.risk_level,
+            "created_by": self.created_by,
+            "created_at": self.created_at,
+            "expires_at": self.expires_at,
+            "last_used_at": self.last_used_at,
+            "status": self.status,
+        }
+
+
+@dataclass(slots=True)
 class FileBlockedEvent:
     event_id: str
     session_key: str | None
@@ -207,6 +237,92 @@ def grant_allows(
             and str(_resolve(ctx.get("working_dir") or path)) == str(_resolve(provided.get("working_dir") or path))
         )
     return True
+
+
+_SESSION_GRANT_KINDS = {"local_file_tools", "local_exec"}
+_LOCAL_FILE_TOOL_NAMES = {"file_manage", "local_document_apply"}
+_LOCAL_FILE_DEFAULT_OPS = {
+    "read",
+    "write",
+    "edit",
+    "mkdir",
+    "copy",
+    "move",
+    "rename",
+    "delete",
+    "replace",
+    "append",
+    "save_as",
+}
+_LOCAL_EXEC_DEFAULT_OPS = {"exec", "write", "copy", "move", "delete", "mkdir"}
+
+
+def _is_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _normalize_session_grant_ops(kind: str, operations: list[str] | tuple[str, ...] | None) -> list[str]:
+    defaults = _LOCAL_EXEC_DEFAULT_OPS if kind == "local_exec" else _LOCAL_FILE_DEFAULT_OPS
+    values = [str(op).strip().lower() for op in (operations or []) if str(op).strip()]
+    allowed = values or sorted(defaults)
+    out: list[str] = []
+    for op in allowed:
+        if op == "rename":
+            op = "move"
+        if op not in out:
+            out.append(op)
+    return out
+
+
+def _operation_aliases(operation: str, context: dict[str, Any] | None = None) -> set[str]:
+    op = str(operation or "").strip().lower()
+    aliases = {op} if op else set()
+    ctx = context or {}
+    for key in ("operation", "request_operation", "runtime_operation", "mode", "action"):
+        value = str(ctx.get(key) or "").strip().lower()
+        if value:
+            aliases.add("move" if value == "rename" else value)
+    if aliases.intersection({"replace", "append", "save_as"}):
+        aliases.update({"write", "edit"})
+    if aliases.intersection({"copy", "move"}):
+        aliases.add("read")
+    if "rename" in aliases:
+        aliases.add("move")
+    if "exec" in aliases:
+        aliases.update({"write", "copy", "move", "delete", "mkdir"})
+    return aliases
+
+
+def _session_grant_matches(
+    grant: SessionToolAccessGrant,
+    *,
+    session_key: str | None,
+    tool_name: str,
+    operation: str,
+    path: Path,
+    context: dict[str, Any] | None = None,
+) -> bool:
+    if grant.status != "active":
+        return False
+    if grant.session_key and grant.session_key != session_key:
+        return False
+    if grant.kind == "local_file_tools" and tool_name not in _LOCAL_FILE_TOOL_NAMES:
+        return False
+    if grant.kind == "local_exec" and tool_name != "exec":
+        return False
+    granted_ops = set(_normalize_session_grant_ops(grant.kind, grant.operations))
+    if not (_operation_aliases(operation, context) & granted_ops):
+        return False
+    resolved = path.expanduser().resolve(strict=False)
+    for raw_root in grant.roots:
+        root = _resolve(raw_root)
+        if _is_under(resolved, root):
+            return True
+    return False
 
 
 _FILE_LOCK_PATTERNS = (
@@ -540,6 +656,7 @@ class ToolAccessService:
         self.file_blocked_events: dict[str, FileBlockedEvent] = {}
         self._file_blocked_futures: dict[str, asyncio.Future[bool]] = {}
         self.snapshots = snapshot_service or LocalFileSnapshotService()
+        self.session_grants: dict[str, SessionToolAccessGrant] = {}
 
     def make_request(
         self,
@@ -638,6 +755,135 @@ class ToolAccessService:
             future.set_result(grant)
         return grant
 
+    def create_session_grant(
+        self,
+        *,
+        kind: str,
+        session_key: str | None,
+        roots: list[str | Path],
+        operations: list[str] | tuple[str, ...] | None = None,
+        created_by: str | None = None,
+        risk_level: str | None = None,
+    ) -> SessionToolAccessGrant:
+        kind = str(kind or "").strip()
+        if kind not in _SESSION_GRANT_KINDS:
+            raise ValueError("kind must be local_file_tools or local_exec")
+        if not session_key:
+            raise ValueError("session_key is required for session grants")
+        normalized_roots = [str(_resolve(root)) for root in roots if str(root).strip()]
+        if not normalized_roots:
+            raise ValueError("at least one root is required")
+        grant = SessionToolAccessGrant(
+            grant_id=_new_id("session_grant"),
+            kind=kind,
+            session_key=session_key,
+            roots=normalized_roots,
+            operations=_normalize_session_grant_ops(kind, operations),
+            risk_level=risk_level or ("high" if kind == "local_exec" else "medium"),
+            created_by=created_by,
+        )
+        self.session_grants[grant.grant_id] = grant
+        return grant
+
+    def create_session_grant_for_request(
+        self,
+        request_id: str,
+        *,
+        kind: str,
+        roots: list[str | Path] | None = None,
+        operations: list[str] | tuple[str, ...] | None = None,
+        created_by: str | None = None,
+    ) -> SessionToolAccessGrant:
+        request = self.requests.get(request_id)
+        if request is None:
+            raise KeyError(request_id)
+        grant_roots = list(roots or [])
+        if not grant_roots:
+            grant_roots = [_grant_root_for_path(path) for path in request.paths]
+        return self.create_session_grant(
+            kind=kind,
+            session_key=request.session_key,
+            roots=grant_roots,
+            operations=operations or _operations_for_request(request),
+            created_by=created_by,
+        )
+
+    def list_session_grants(self, *, session_key: str | None = None) -> list[dict[str, Any]]:
+        items: list[SessionToolAccessGrant] = []
+        for grant in self.session_grants.values():
+            if grant.status != "active":
+                continue
+            if session_key is not None and grant.session_key not in {None, session_key}:
+                continue
+            items.append(grant)
+        items.sort(key=lambda item: item.created_at, reverse=True)
+        return [item.to_dict() for item in items]
+
+    def delete_session_grant(self, grant_id: str) -> dict[str, Any]:
+        grant = self.session_grants.get(grant_id)
+        if grant is None:
+            raise KeyError(grant_id)
+        grant.status = "revoked"
+        return grant.to_dict()
+
+    def revoke_session_grants(self, *, session_key: str | None = None) -> int:
+        count = 0
+        for grant in self.session_grants.values():
+            if grant.status != "active":
+                continue
+            if session_key is not None and grant.session_key != session_key:
+                continue
+            grant.status = "revoked"
+            count += 1
+        return count
+
+    def active_grant_for(
+        self,
+        *,
+        session_key: str | None,
+        tool_name: str,
+        operation: str,
+        path: str | Path,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        resolved = _resolve(path)
+        for grant in self.session_grants.values():
+            if _session_grant_matches(
+                grant,
+                session_key=session_key,
+                tool_name=tool_name,
+                operation=operation,
+                path=resolved,
+                context=context,
+            ):
+                grant.last_used_at = utc_now()
+                return grant.to_dict()
+        return None
+
+    def active_exec_grant_roots(self, *, session_key: str | None) -> list[str]:
+        roots: list[str] = []
+        for grant in self.session_grants.values():
+            if grant.status != "active" or grant.kind != "local_exec":
+                continue
+            if grant.session_key and grant.session_key != session_key:
+                continue
+            for root in grant.roots:
+                if root not in roots:
+                    roots.append(root)
+        return roots
+
+    def active_exec_grant_operations(self, *, session_key: str | None) -> list[str]:
+        ops: list[str] = []
+        for grant in self.session_grants.values():
+            if grant.status != "active" or grant.kind != "local_exec":
+                continue
+            if grant.session_key and grant.session_key != session_key:
+                continue
+            for op in _normalize_session_grant_ops(grant.kind, grant.operations):
+                if op not in ops:
+                    ops.append(op)
+        return ops
+
     def get_request(self, request_id: str) -> dict[str, Any]:
         request = self.requests.get(request_id)
         if request is None:
@@ -646,3 +892,21 @@ class ToolAccessService:
 
     def list_requests(self) -> list[dict[str, Any]]:
         return [req.to_dict() for req in self.requests.values()]
+
+
+def _grant_root_for_path(path: str | Path) -> str:
+    resolved = _resolve(path)
+    if resolved.exists() and resolved.is_dir():
+        return str(resolved)
+    if resolved.suffix:
+        return str(resolved.parent)
+    return str(resolved)
+
+
+def _operations_for_request(request: ToolAccessRequest) -> list[str]:
+    if request.tool_name == "exec":
+        return sorted(_LOCAL_EXEC_DEFAULT_OPS)
+    aliases = _operation_aliases(request.operation, request.context)
+    if not aliases:
+        return sorted(_LOCAL_FILE_DEFAULT_OPS)
+    return sorted(op for op in aliases if op in _LOCAL_FILE_DEFAULT_OPS)

@@ -233,6 +233,7 @@ class ExecToolConfig(Base):
 
     enable: bool = True
     allow_exec_for_file_ops: bool = True  # When False, block common rm/mv/del-style shell file ops (use file_manage).
+    python_runtime_guard: bool = True  # Inject a Python runtime guard that blocks dynamic writes outside the workspace.
     timeout: int = 60
     path_append: str = ""
     sandbox: str = ""  # sandbox backend: "" (none) or "bwrap"

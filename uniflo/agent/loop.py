@@ -574,6 +574,7 @@ class AgentLoop:
                     path_append=self.exec_config.path_append,
                     allowed_env_keys=self.exec_config.allowed_env_keys,
                     allow_exec_for_file_ops=self.exec_config.allow_exec_for_file_ops,
+                    python_runtime_guard=self.exec_config.python_runtime_guard,
                     access_policy=policy,
                     tool_access_service=self.tool_access,
                 )

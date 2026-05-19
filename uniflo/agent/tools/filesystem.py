@@ -144,16 +144,29 @@ class _FsTool(Tool):
         if self._access_policy is not None:
             decision = self._access_policy.check_path(operation, fp)
             if not decision.allowed:
+                req_context = dict(context or {})
+                request_operation = str(req_context.get("request_operation") or operation)
                 if grant_allows(
                     grant,
                     tool_name=self.name,
-                    operation=str(operation),
+                    operation=request_operation,
                     path=fp,
                     context=context,
                 ):
                     return fp
+                if (
+                    decision.requestable
+                    and self._tool_access_service is not None
+                    and self._tool_access_service.active_grant_for(
+                        session_key=session_key,
+                        tool_name=self.name,
+                        operation=request_operation,
+                        path=fp,
+                        context=req_context,
+                    )
+                ):
+                    return fp
                 if decision.requestable and self._tool_access_service is not None:
-                    req_context = dict(context or {})
                     paths = [fp]
                     for extra in req_context.get("additional_paths") or []:
                         try:

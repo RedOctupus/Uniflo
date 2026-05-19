@@ -173,6 +173,46 @@ def test_external_file_manage_requires_grant_then_creates_restorable_snapshot(tm
     assert not dst.exists()
 
 
+def test_session_file_tool_grant_allows_external_file_manage_without_prompt(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    ext = tmp_path / "external"
+    ws.mkdir()
+    ext.mkdir()
+    src = ext / "draft.txt"
+    dst = ext / "sorted.txt"
+    src.write_text("local", encoding="utf-8")
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    service.create_session_grant(
+        kind="local_file_tools",
+        session_key="tool-access-test",
+        roots=[ext],
+        operations=["move"],
+    )
+    tool = FileManageTool(workspace=ws, access_policy=_policy(ws), tool_access_service=service)
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="move_session_grant",
+                name="file_manage",
+                arguments={"action": "move", "path": str(src), "dest": str(dst)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=False,
+        )
+    )
+
+    assert final == "done"
+    assert requests == []
+    assert not src.exists()
+    assert dst.read_text(encoding="utf-8") == "local"
+    snapshots = service.snapshots.list_snapshots()
+    assert len(snapshots) == 1
+    assert snapshots[0]["tool_name"] == "file_manage"
+
+
 def test_secret_local_read_is_not_requestable(tmp_path: Path):
     ws = tmp_path / "workspace"
     ext = tmp_path / "external"
@@ -198,6 +238,46 @@ def test_secret_local_read_is_not_requestable(tmp_path: Path):
 
     assert final == "done"
     assert requests == []
+
+
+def test_session_file_tool_grant_does_not_authorize_exec(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    ext = tmp_path / "external"
+    ws.mkdir()
+    ext.mkdir()
+    target = ext / "report.txt"
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    service.create_session_grant(
+        kind="local_file_tools",
+        session_key="tool-access-test",
+        roots=[ext],
+        operations=["write", "copy", "move"],
+    )
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="exec_not_covered_by_file_grant",
+                name="exec",
+                arguments={"command": f"echo ok > {target}", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=False,
+        )
+    )
+
+    assert final == "done"
+    assert requests and requests[0]["operation"] == "exec"
+    assert not target.exists()
 
 
 def test_exec_authorization_does_not_bypass_shell_file_op_guard(tmp_path: Path):
@@ -337,6 +417,342 @@ def test_exec_workspace_script_with_external_path_requests_authorization(tmp_pat
     assert requests and requests[0]["operation"] == "exec"
     assert requests[0]["risk_level"] == "high"
     assert str(target.resolve()) in requests[0]["paths"]
+    assert target.read_text(encoding="utf-8") == "original"
+
+
+def test_exec_python_runtime_dynamic_home_path_requests_authorization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ws = tmp_path / "workspace"
+    home = tmp_path / "home"
+    desktop = home / "Desktop"
+    ws.mkdir()
+    desktop.mkdir(parents=True)
+    (ws / "report.pdf").write_text("pdf", encoding="utf-8")
+    target = desktop / "runtime.pdf"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+    script = ws / "runtime_copy.py"
+    script.write_text(
+        "import os\n"
+        "import shutil\n"
+        "dst = os.path.join(os.path.expanduser('~'), 'Desktop', 'runtime.pdf')\n"
+        "shutil.copy('report.pdf', dst)\n",
+        encoding="utf-8",
+    )
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="exec_runtime_dynamic_path",
+                name="exec",
+                arguments={"command": "python runtime_copy.py", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=False,
+        )
+    )
+
+    assert final == "done"
+    assert requests and requests[0]["operation"] == "exec"
+    assert requests[0]["matched_rule"] == "deny.exec.runtime_external_path"
+    assert requests[0]["risk_level"] == "high"
+    assert requests[0]["context"]["runtime_guard"] is True
+    assert requests[0]["context"]["operation"] == "copy"
+    assert str(target.resolve()) in requests[0]["paths"]
+    assert not target.exists()
+
+
+def test_exec_python_runtime_dynamic_home_path_approved_once_writes_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ws = tmp_path / "workspace"
+    home = tmp_path / "home"
+    desktop = home / "Desktop"
+    ws.mkdir()
+    desktop.mkdir(parents=True)
+    (ws / "report.pdf").write_text("pdf", encoding="utf-8")
+    target = desktop / "runtime.pdf"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+    script = ws / "runtime_write.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "dst = Path.home() / 'Desktop' / 'runtime.pdf'\n"
+        "dst.write_text('pdf', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="exec_runtime_dynamic_path_approved",
+                name="exec",
+                arguments={"command": "python runtime_write.py", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=True,
+        )
+    )
+
+    assert final == "done"
+    assert requests and requests[0]["matched_rule"] == "deny.exec.runtime_external_path"
+    assert target.read_text(encoding="utf-8") == "pdf"
+
+
+def test_session_local_exec_grant_allows_runtime_guard_root_without_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    ws = tmp_path / "workspace"
+    home = tmp_path / "home"
+    desktop = home / "Desktop"
+    ws.mkdir()
+    desktop.mkdir(parents=True)
+    (ws / "report.pdf").write_text("pdf", encoding="utf-8")
+    target = desktop / "runtime.pdf"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    service.create_session_grant(
+        kind="local_exec",
+        session_key="tool-access-test",
+        roots=[desktop],
+        operations=["copy", "write", "exec"],
+    )
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+    script = ws / "runtime_copy_allowed.py"
+    script.write_text(
+        "import shutil\n"
+        "from pathlib import Path\n"
+        "dst = Path.home() / 'Desktop' / 'runtime.pdf'\n"
+        "shutil.copy('report.pdf', dst)\n",
+        encoding="utf-8",
+    )
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="exec_runtime_dynamic_path_session_grant",
+                name="exec",
+                arguments={"command": "python runtime_copy_allowed.py", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=False,
+        )
+    )
+
+    assert final == "done"
+    assert requests == []
+    assert target.read_text(encoding="utf-8") == "pdf"
+
+
+def test_session_local_exec_grant_does_not_allow_paths_outside_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    ws = tmp_path / "workspace"
+    home = tmp_path / "home"
+    desktop = home / "Desktop"
+    documents = home / "Documents"
+    ws.mkdir()
+    desktop.mkdir(parents=True)
+    documents.mkdir(parents=True)
+    target = documents / "runtime.txt"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    service.create_session_grant(
+        kind="local_exec",
+        session_key="tool-access-test",
+        roots=[desktop],
+        operations=["write", "exec"],
+    )
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+    script = ws / "runtime_write_documents.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "target = Path.home() / 'Documents' / 'runtime.txt'\n"
+        "target.write_text('blocked', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="exec_runtime_dynamic_path_outside_session_grant",
+                name="exec",
+                arguments={"command": "python runtime_write_documents.py", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=False,
+        )
+    )
+
+    assert final == "done"
+    assert requests and requests[0]["matched_rule"] == "deny.exec.runtime_external_path"
+    assert str(target.resolve()) in requests[0]["paths"]
+    assert not target.exists()
+
+
+def test_exec_python_runtime_workspace_write_does_not_request_authorization(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    target = ws / "out.txt"
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+    script = ws / "workspace_write.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "Path('out.txt').write_text('ok', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="exec_runtime_workspace_write",
+                name="exec",
+                arguments={"command": "python workspace_write.py", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=False,
+        )
+    )
+
+    assert final == "done"
+    assert requests == []
+    assert target.read_text(encoding="utf-8") == "ok"
+
+
+def test_exec_python_runtime_tempfile_write_does_not_request_authorization(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+    script = ws / "tempfile_write.py"
+    script.write_text(
+        "import tempfile\n"
+        "f = tempfile.NamedTemporaryFile('w', delete=False)\n"
+        "f.write('ok')\n"
+        "f.close()\n",
+        encoding="utf-8",
+    )
+
+    final, requests = asyncio.run(
+        _run_one_tool(
+            tool,
+            ToolCallRequest(
+                id="exec_runtime_tempfile_write",
+                name="exec",
+                arguments={"command": "python tempfile_write.py", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=False,
+        )
+    )
+
+    assert final == "done"
+    assert requests == []
+
+
+def test_authorized_runtime_guard_exec_file_lock_returns_file_blocked_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ws = tmp_path / "workspace"
+    home = tmp_path / "home"
+    desktop = home / "Desktop"
+    ws.mkdir()
+    desktop.mkdir(parents=True)
+    target = desktop / "locked.txt"
+    target.write_text("original", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    script = ws / "runtime_locked.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "import os, sys\n"
+        "target = Path.home() / 'Desktop' / 'locked.txt'\n"
+        "if os.environ.get('UNIFLO_EXEC_GRANT_PATHS') not in (None, '[]'):\n"
+        "    sys.stderr.write(f'PermissionError: [WinError 32] being used by another process: {target}')\n"
+        "    raise SystemExit(1)\n"
+        "target.write_text('changed', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    service = ToolAccessService(snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"))
+    tool = ExecTool(
+        working_dir=str(ws),
+        restrict_to_workspace=True,
+        allow_exec_for_file_ops=False,
+        access_policy=_policy(ws),
+        tool_access_service=service,
+    )
+
+    final, requests, blocked = asyncio.run(
+        _run_one_tool_with_file_blocked(
+            tool,
+            ToolCallRequest(
+                id="exec_runtime_locked_path",
+                name="exec",
+                arguments={"command": "python runtime_locked.py", "working_dir": str(ws)},
+            ),
+            workspace=ws,
+            service=service,
+            approve=True,
+            retry_file_blocked=False,
+        )
+    )
+
+    assert requests and requests[0]["matched_rule"] == "deny.exec.runtime_external_path"
+    assert len(blocked) == 1
+    assert blocked[0]["reason"] == "file_locked"
+    assert blocked[0]["path"] == str(target.resolve())
+    assert final and "locked.txt" in final
     assert target.read_text(encoding="utf-8") == "original"
 
 

@@ -9,6 +9,10 @@ This file documents non-obvious constraints and usage patterns.
 - Dangerous commands are blocked (rm -rf, format, dd, shutdown, etc.)
 - Output is truncated at 10,000 characters
 - `restrictToWorkspace` config can limit file access to the workspace
+- Do not use `exec` as the normal way to copy, move, delete, or save local files.
+- Use `local_document_apply` to place a workspace result back into Desktop/Documents/Downloads.
+- Use `file_manage` or organize tools for local folder organization so Uniflo can authorize, snapshot, and audit the change.
+- Python exec commands are guarded at runtime: dynamic writes outside the workspace require explicit high-risk authorization.
 
 ## glob — File Discovery
 

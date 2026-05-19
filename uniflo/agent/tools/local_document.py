@@ -38,8 +38,10 @@ class LocalDocumentApplyTool(_FsTool):
     @property
     def description(self) -> str:
         return (
-            "Apply a file produced in the workspace back to a local destination. "
-            "Use this for local document edits after the workspace copy has been edited. "
+            "Preferred tool for saving, replacing, or appending a workspace-generated result "
+            "back to Desktop, Documents, Downloads, or another local destination. "
+            "Use this instead of exec/shell commands when a generated PDF, DOCX, report, "
+            "or edited document needs to be placed back on the user's computer. "
             "Modes: replace overwrites an existing local file, append appends bytes, save_as creates a new file."
         )
 
@@ -79,23 +81,37 @@ class LocalDocumentApplyTool(_FsTool):
             decision = self._access_policy.check_path("write", target)
             if not decision.allowed:
                 if not grant_allows(grant, tool_name=self.name, operation="write", path=target):
-                    if decision.requestable and self._tool_access_service is not None:
-                        request = self._tool_access_service.make_request(
+                    active_grant = (
+                        self._tool_access_service.active_grant_for(
                             session_key=session_key,
                             tool_name=self.name,
                             operation=mode,
-                            paths=[target],
-                            reason=decision.reason,
-                            matched_rule=decision.matched_rule,
-                            context={
-                                "mode": mode,
-                                "source_path": str(src),
-                                "target_path": str(target),
-                                "operations": [{"action": mode, "source": str(target), "dest": str(src)}],
-                            },
+                            path=target,
+                            context={"mode": mode, "source_path": str(src), "target_path": str(target)},
                         )
-                        raise AccessRequestInterrupt(request)
-                    return f"Error: {decision.error_message()}"
+                        if decision.requestable and self._tool_access_service is not None
+                        else None
+                    )
+                    if active_grant:
+                        grant = active_grant
+                    else:
+                        if decision.requestable and self._tool_access_service is not None:
+                            request = self._tool_access_service.make_request(
+                                session_key=session_key,
+                                tool_name=self.name,
+                                operation=mode,
+                                paths=[target],
+                                reason=decision.reason,
+                                matched_rule=decision.matched_rule,
+                                context={
+                                    "mode": mode,
+                                    "source_path": str(src),
+                                    "target_path": str(target),
+                                    "operations": [{"action": mode, "source": str(target), "dest": str(src)}],
+                                },
+                            )
+                            raise AccessRequestInterrupt(request)
+                        return f"Error: {decision.error_message()}"
 
         if mode == "save_as" and target.exists():
             return "Error: save_as target already exists; use replace to overwrite"

@@ -31,13 +31,17 @@ import {
   chatMultipart,
   decideFileBlockedEvent,
   decideToolAccessRequest,
+  deleteToolAccessGrant,
   fetchModelId,
   fetchTaskWorkspaces,
+  fetchToolAccessGrants,
   generateSessionTitle,
   renderMarkdownToHtml,
   type TaskWorkspaceRecord,
   type FileBlockedEvent,
   type ToolAccessRequest,
+  type ToolAccessSessionGrant,
+  type ToolAccessSessionGrantPayload,
 } from "@/lib/api";
 import { useChatSession } from "@/context/ChatSessionContext";
 import { useAppState } from "@/context/AppState";
@@ -308,6 +312,35 @@ function compactWorkspaceId(id: string): string {
   const t = id.trim();
   if (t.length <= 14) return t;
   return `${t.slice(0, 8)}…${t.slice(-4)}`;
+}
+
+function compactLocalPath(path: string): string {
+  const clean = path.trim();
+  if (clean.length <= 48) return clean;
+  return `${clean.slice(0, 22)}...${clean.slice(-22)}`;
+}
+
+function toolGrantKindLabel(kind: string): string {
+  return kind === "local_exec" ? "本地命令" : "受控文件工具";
+}
+
+function toolGrantOpsLabel(ops: string[]): string {
+  if (!ops.length) return "默认操作";
+  const labelMap: Record<string, string> = {
+    append: "追加",
+    copy: "复制",
+    delete: "删除",
+    edit: "编辑",
+    exec: "命令",
+    mkdir: "新建",
+    move: "移动",
+    read: "读取",
+    replace: "替换",
+    save_as: "另存为",
+    write: "写入",
+  };
+  const labels = ops.slice(0, 4).map((op) => labelMap[op] || op);
+  return ops.length > 4 ? `${labels.join(" / ")} +${ops.length - 4}` : labels.join(" / ");
 }
 
 function isFetchAbortError(e: unknown): boolean {
@@ -876,19 +909,47 @@ export function AIHome({
   const [busy, setBusy] = useState(false);
   const [toolAccessRequest, setToolAccessRequest] = useState<ToolAccessRequest | null>(null);
   const [fileBlockedEvent, setFileBlockedEvent] = useState<FileBlockedEvent | null>(null);
+  const [toolAccessGrants, setToolAccessGrants] = useState<ToolAccessSessionGrant[]>([]);
+  const [toolAccessGrantsLoading, setToolAccessGrantsLoading] = useState(false);
+  const refreshToolAccessGrants = useCallback(async () => {
+    if (!sessionId) {
+      setToolAccessGrants([]);
+      return;
+    }
+    setToolAccessGrantsLoading(true);
+    try {
+      setToolAccessGrants(await fetchToolAccessGrants(sessionId));
+    } catch {
+      setToolAccessGrants([]);
+    } finally {
+      setToolAccessGrantsLoading(false);
+    }
+  }, [sessionId]);
+  useEffect(() => {
+    void refreshToolAccessGrants();
+  }, [refreshToolAccessGrants]);
+  const revokeToolAccessGrant = useCallback(
+    async (grantId: string) => {
+      const ok = await deleteToolAccessGrant(grantId);
+      toast(ok ? "已撤销本会话授权" : "撤销授权失败，请检查登录状态或后端连接。", ok ? "ok" : "err");
+      await refreshToolAccessGrants();
+    },
+    [refreshToolAccessGrants, toast],
+  );
   const handleToolAccessDecision = useCallback(
-    async (approved: boolean) => {
+    async (approved: boolean, options?: { sessionGrant?: ToolAccessSessionGrantPayload | null }) => {
       const req = toolAccessRequest;
       if (!req) return;
-      const ok = await decideToolAccessRequest(req.request_id, approved);
+      const ok = await decideToolAccessRequest(req.request_id, approved, options);
       if (!ok) {
         toast("授权决策提交失败，请检查登录状态或后端连接。", "err");
         return;
       }
       setToolAccessRequest(null);
+      await refreshToolAccessGrants();
       toast(approved ? "已授权本次操作" : "已拒绝本次操作", approved ? "ok" : "info");
     },
-    [toolAccessRequest, toast],
+    [refreshToolAccessGrants, toolAccessRequest, toast],
   );
   const handleFileBlockedDecision = useCallback(
     async (retry: boolean) => {
@@ -2042,6 +2103,68 @@ export function AIHome({
             </>
           ) : null}
         </div>
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-[14px] border border-white/40 bg-white/26 px-3 py-2 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.48)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.045] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+          <span className="font-medium text-caption dark:text-onDark/70">本地授权</span>
+          {toolAccessGrantsLoading ? (
+            <span className="rounded-full border border-warmBorder/70 bg-white/52 px-3 py-1 text-caption dark:border-white/10 dark:bg-white/[0.06] dark:text-onDark/68">
+              正在读取...
+            </span>
+          ) : toolAccessGrants.length ? (
+            toolAccessGrants.map((grant) => {
+              const isExecGrant = grant.kind === "local_exec";
+              const rootLabel = grant.roots.length
+                ? compactLocalPath(grant.roots[0])
+                : "未指定目录";
+              const extraRoots = Math.max(0, grant.roots.length - 1);
+              const recent = grant.last_used_at
+                ? new Date(grant.last_used_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                : "未使用";
+              return (
+                <span
+                  key={grant.grant_id}
+                  className={[
+                    "inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 shadow-[0_10px_24px_rgba(80,62,104,0.08)] backdrop-blur-xl",
+                    isExecGrant
+                      ? "border-red-300/50 bg-red-500/10 text-red-900 dark:border-red-300/25 dark:bg-red-500/12 dark:text-red-100"
+                      : "border-brand/25 bg-brand/[0.07] text-brand dark:border-brand/25 dark:bg-brand/10 dark:text-brand",
+                  ].join(" ")}
+                  title={`${toolGrantKindLabel(grant.kind)}\n目录：${grant.roots.join("\n")}\n操作：${grant.operations.join(", ")}\n最近使用：${recent}`}
+                >
+                  <span className="font-semibold">{toolGrantKindLabel(grant.kind)}</span>
+                  <span className="max-w-[220px] truncate text-caption dark:text-onDark/72">
+                    {rootLabel}{extraRoots ? ` +${extraRoots}` : ""}
+                  </span>
+                  <span className="hidden text-caption sm:inline dark:text-onDark/60">
+                    {toolGrantOpsLabel(grant.operations)}
+                  </span>
+                  <button
+                    type="button"
+                    className={[
+                      "ml-1 rounded-full border px-2 py-0.5 text-[11px] transition focus-visible:outline-none focus-visible:ring-2",
+                      isExecGrant
+                        ? "border-red-300/40 text-red-900 hover:bg-red-500/12 focus-visible:ring-red-300/35 dark:text-red-100"
+                        : "border-brand/25 text-brand hover:bg-brand/10 focus-visible:ring-brand/30",
+                    ].join(" ")}
+                    onClick={() => void revokeToolAccessGrant(grant.grant_id)}
+                    title="撤销这条本会话授权"
+                  >
+                    撤销
+                  </button>
+                </span>
+              );
+            })
+          ) : (
+            <span className="rounded-full border border-warmBorder/70 bg-white/52 px-3 py-1 text-caption dark:border-white/10 dark:bg-white/[0.06] dark:text-onDark/68">
+              未开放本地修改权限
+            </span>
+          )}
+          <Link
+            to="/settings/local-permissions"
+            className="ml-auto rounded-full border border-charcoal/30 bg-transparent px-3 py-1 text-xs text-caption transition hover:bg-surfaceSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-warmBorder/45 dark:text-onDark/70 dark:hover:bg-onDark/[0.06]"
+          >
+            管理
+          </Link>
+        </div>
         <div
           className={[
             showHero
@@ -2136,7 +2259,7 @@ export function AIHome({
       />
       <ToolAccessRequestModal
         request={toolAccessRequest}
-        onApprove={() => handleToolAccessDecision(true)}
+        onApprove={(options) => handleToolAccessDecision(true, options)}
         onReject={() => handleToolAccessDecision(false)}
       />
       <FileBlockedModal

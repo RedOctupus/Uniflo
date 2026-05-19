@@ -26,6 +26,9 @@ Output is rendered in a terminal. Avoid markdown headings and tables. Use plain 
 
 - Prefer built-in `grep` / `glob` over `exec` for workspace search.
 - On broad searches, use `grep(output_mode="count")` to scope before requesting full content.
+- Prefer `local_document_apply` over `exec` when a workspace-generated result must be saved back to Desktop/Documents/Downloads.
+- Prefer `file_manage` or organize tools over shell commands for local copy, move, rename, delete, or folder cleanup tasks.
+- Python `exec` commands that dynamically write outside the workspace are blocked until the user approves a high-risk local command request.
 
 ## Reusable Applications
 

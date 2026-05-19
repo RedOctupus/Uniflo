@@ -6,6 +6,10 @@
 
 ### Added
 
+- 新增本地文件权限设置页与会话级一键授权，支持受控文件工具和本地命令权限分开管理。
+- 对话页新增当前本地授权状态条，展示本会话已开放的受控文件工具/本地命令权限、目录范围、操作类型，并支持直接撤销。
+- 新增工具访问模拟报告 `docs/enhancements/tool-access-simulation-report.md`，记录本地写回、文件整理和 `exec` runtime guard 的验证基线。
+- 模拟结果已记录：`local_document_apply` 与 `file_manage` 在修改 workspace 外路径前会请求授权，静态外部路径与 Python 动态外部路径写入会触发高危命令授权，workspace 内写入不会弹高危授权。
 - 新增 GitHub Issue 模板和 PR 模板。
 - 新增团队协作文档 `CONTRIBUTING.md`。
 - 新增架构目录文档 `ARCHITECTURE.md`。
@@ -28,11 +32,13 @@
 ### Fixed
 
 - 修复授权后文件被 Word/WPS/预览器等占用时反复请求授权的问题，改为返回明确占用提示与重试/取消交互。
+- 修复直接运行 `apps/api/main.py` 时可能导入本机旧版 `uniflo` 包、导致 provider 识别为 `None` 的问题；入口现在优先加载当前仓库源码。
 
 ### Security
 
 - `config/tool_access/` 和 `output/` 已加入忽略列表，避免本地快照、文档输出或运行数据误提交。
 - 后续运行期隔离能力已记录为 GitHub Issue #33，明确当前外部路径过滤仍属于静态启发式检测，不视为完整沙箱。
+- 当前实现已补充 Python runtime guard，可覆盖 `Path.home()`、`expanduser("~")` 等 Python 动态外部路径写入；非 Python/native 子进程的完整运行期隔离仍建议后续通过 OS-level broker 方案推进。
 
 ## [0.1.5.post2]
 

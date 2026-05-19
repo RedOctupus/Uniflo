@@ -338,6 +338,58 @@ async def _test_tool_access_snapshot_detail_endpoint_hides_backup_paths(tmp_path
     assert "dest_backup_path" not in public_snapshot["operations"][0]
 
 
+def test_tool_access_session_grant_api_lifecycle(tmp_path) -> None:
+    asyncio.run(_test_tool_access_session_grant_api_lifecycle(tmp_path))
+
+
+async def _test_tool_access_session_grant_api_lifecycle(tmp_path) -> None:
+    root = tmp_path / "ws"
+    external = tmp_path / "external"
+    root.mkdir()
+    external.mkdir()
+    loop = _FakeAgentLoop(root)
+    loop.tool_access = ToolAccessService(
+        snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"),
+    )
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        base = f"http://127.0.0.1:{port}/api/tool-access/grants"
+        async with ClientSession() as session:
+            async with session.post(
+                base,
+                json={
+                    "kind": "local_file_tools",
+                    "session_key": "session-a",
+                    "roots": [str(external)],
+                    "operations": ["move"],
+                },
+            ) as resp:
+                assert resp.status == 200
+                created = await resp.json()
+            grant_id = created["grant"]["grant_id"]
+
+            async with session.get(f"{base}?session_key=session-a") as resp:
+                assert resp.status == 200
+                listed = await resp.json()
+            assert [item["grant_id"] for item in listed["grants"]] == [grant_id]
+
+            async with session.delete(f"{base}/{grant_id}") as resp:
+                assert resp.status == 200
+
+            async with session.get(f"{base}?session_key=session-a") as resp:
+                assert resp.status == 200
+                after_delete = await resp.json()
+    finally:
+        await runner.cleanup()
+
+    assert after_delete["grants"] == []
+
+
 def test_chat_completions_applies_storage_root_to_read_tools(tmp_path, monkeypatch) -> None:
     asyncio.run(_test_chat_completions_applies_storage_root_to_read_tools(tmp_path, monkeypatch))
 

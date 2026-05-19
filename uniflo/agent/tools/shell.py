@@ -1,6 +1,7 @@
 """Shell execution tool."""
 
 import asyncio
+import json
 import os
 import re
 import shlex
@@ -56,6 +57,7 @@ class ExecTool(Tool):
         path_append: str = "",
         allowed_env_keys: list[str] | None = None,
         allow_exec_for_file_ops: bool = True,
+        python_runtime_guard: bool = True,
         access_policy: ToolAccessPolicy | None = None,
         tool_access_service: Any = None,
     ):
@@ -63,6 +65,7 @@ class ExecTool(Tool):
         self.working_dir = working_dir
         self.sandbox = sandbox
         self.allow_exec_for_file_ops = allow_exec_for_file_ops
+        self.python_runtime_guard = python_runtime_guard
         self.deny_patterns = deny_patterns or [
             r"\brm\s+-[rf]{1,2}\b",          # rm -r, rm -rf, rm -fr
             r"\bdel\s+/[fq]\b",              # del /f, del /q
@@ -95,6 +98,7 @@ class ExecTool(Tool):
 
     _MAX_TIMEOUT = 600
     _MAX_OUTPUT = 10_000
+    _RUNTIME_GUARD_SENTINEL = "__UNIFLO_RUNTIME_GUARD__"
     _SCRIPT_EXTENSIONS = {
         ".bat",
         ".cmd",
@@ -114,6 +118,10 @@ class ExecTool(Tool):
             "Execute a shell command and return its output. "
             "Prefer read_file/write_file/edit_file over cat/echo/sed, "
             "and grep/glob over shell find/grep. "
+            "Do not use this as the normal way to save generated files to Desktop/Documents/Downloads "
+            "or to copy/move/delete local files; use local_document_apply or file_manage so Uniflo "
+            "can authorize, snapshot, and audit local file changes. "
+            "Only use exec for local files when the user explicitly asks for local command execution. "
             "Use -y or --yes flags to avoid interactive prompts. "
             "Output is truncated at 10 000 chars; timeout defaults to 60s."
         )
@@ -127,16 +135,36 @@ class ExecTool(Tool):
         timeout: int | None = None, **kwargs: Any,
     ) -> str:
         cwd = working_dir or self.working_dir or os.getcwd()
+        session_key = kwargs.get("_runtime_session_key")
         access_grant = kwargs.get("_access_grant")
         exec_grant_allowed = False
         cwd_path = Path(cwd).expanduser().resolve(strict=False)
         grant_context = {"command": command, "working_dir": str(cwd_path)}
         blocked_candidate_paths: list[Path] = []
+        approved_exec_grant_paths = self._approved_exec_grant_paths(access_grant, grant_context)
+        active_exec_roots = (
+            self.tool_access_service.active_exec_grant_roots(session_key=session_key)
+            if self.tool_access_service is not None
+            else []
+        )
 
         if self.access_policy is not None:
             decision = self.access_policy.check_exec(command, cwd)
             if not decision.allowed:
-                if grant_allows(
+                active_grant = (
+                    self.tool_access_service.active_grant_for(
+                        session_key=session_key,
+                        tool_name=self.name,
+                        operation="exec",
+                        path=cwd_path,
+                        context=grant_context,
+                    )
+                    if decision.requestable and self.tool_access_service is not None
+                    else None
+                )
+                if active_grant:
+                    exec_grant_allowed = True
+                elif grant_allows(
                     access_grant,
                     tool_name=self.name,
                     operation="exec",
@@ -146,7 +174,7 @@ class ExecTool(Tool):
                     exec_grant_allowed = True
                 elif decision.requestable and self.tool_access_service is not None:
                     request = self.tool_access_service.make_request(
-                        session_key=kwargs.get("_runtime_session_key"),
+                        session_key=session_key,
                         tool_name=self.name,
                         operation="exec",
                         paths=[cwd_path],
@@ -171,11 +199,21 @@ class ExecTool(Tool):
                         path=path,
                         context=grant_context,
                     )
+                    and not (
+                        self.tool_access_service is not None
+                        and self.tool_access_service.active_grant_for(
+                            session_key=session_key,
+                            tool_name=self.name,
+                            operation="exec",
+                            path=path,
+                            context=grant_context,
+                        )
+                    )
                 ]
                 if missing_grants:
                     if self.tool_access_service is not None:
                         request = self.tool_access_service.make_request(
-                            session_key=kwargs.get("_runtime_session_key"),
+                            session_key=session_key,
                             tool_name=self.name,
                             operation="exec",
                             paths=missing_grants,
@@ -192,6 +230,8 @@ class ExecTool(Tool):
                         "User authorization is required."
                     )
                 exec_grant_allowed = True
+
+        has_exec_grant = exec_grant_allowed or bool(approved_exec_grant_paths) or bool(active_exec_roots)
 
         # Prevent an LLM-supplied working_dir from escaping the configured
         # workspace when restrict_to_workspace is enabled (#2826). Without
@@ -233,6 +273,14 @@ class ExecTool(Tool):
 
         effective_timeout = min(timeout or self.timeout, self._MAX_TIMEOUT)
         env = self._build_env()
+        if self.python_runtime_guard:
+            self._apply_python_runtime_guard_env(
+                env,
+                cwd_path=cwd_path,
+                access_grant=access_grant,
+                grant_context=grant_context,
+                session_key=session_key,
+            )
 
         if self.path_append:
             if _IS_WINDOWS:
@@ -270,10 +318,25 @@ class ExecTool(Tool):
 
             result = "\n".join(output_parts) if output_parts else "(no output)"
 
-            if exec_grant_allowed and is_file_locked_error(result):
-                blocked_path = blocked_candidate_paths[0] if blocked_candidate_paths else cwd_path
+            runtime_event = self._parse_runtime_guard_event(result)
+            if runtime_event is not None:
+                self._raise_or_return_runtime_guard_event(
+                    runtime_event,
+                    session_key=session_key,
+                    command=command,
+                    cwd_path=cwd_path,
+                    grant_context=grant_context,
+                    access_grant=access_grant,
+                )
+
+            if has_exec_grant and is_file_locked_error(result):
+                blocked_path = self._file_blocked_path(
+                    blocked_candidate_paths=blocked_candidate_paths,
+                    approved_exec_grant_paths=approved_exec_grant_paths,
+                    fallback=cwd_path,
+                )
                 raise make_file_blocked_interrupt(
-                    session_key=kwargs.get("_runtime_session_key"),
+                    session_key=session_key,
                     tool_name=self.name,
                     operation="exec",
                     path=blocked_path,
@@ -293,10 +356,14 @@ class ExecTool(Tool):
             return result
 
         except Exception as e:
-            if exec_grant_allowed and is_file_locked_error(e):
-                blocked_path = blocked_candidate_paths[0] if blocked_candidate_paths else cwd_path
+            if has_exec_grant and is_file_locked_error(e):
+                blocked_path = self._file_blocked_path(
+                    blocked_candidate_paths=blocked_candidate_paths,
+                    approved_exec_grant_paths=approved_exec_grant_paths,
+                    fallback=cwd_path,
+                )
                 raise make_file_blocked_interrupt(
-                    session_key=kwargs.get("_runtime_session_key"),
+                    session_key=session_key,
                     tool_name=self.name,
                     operation="exec",
                     path=blocked_path,
@@ -304,6 +371,169 @@ class ExecTool(Tool):
                     context=grant_context,
                 )
             return f"Error executing command: {str(e)}"
+
+    def _approved_exec_grant_paths(
+        self,
+        access_grant: Any,
+        grant_context: dict[str, Any],
+    ) -> list[Path]:
+        if access_grant is None:
+            return []
+        data = access_grant.to_dict() if hasattr(access_grant, "to_dict") else access_grant
+        if not isinstance(data, dict) or not data.get("approved"):
+            return []
+        paths: list[Path] = []
+        for raw in data.get("paths") or []:
+            try:
+                path = Path(raw).expanduser().resolve(strict=False)
+            except Exception:
+                continue
+            if grant_allows(
+                data,
+                tool_name=self.name,
+                operation="exec",
+                path=path,
+                context=grant_context,
+            ):
+                paths.append(path)
+        return paths
+
+    def _apply_python_runtime_guard_env(
+        self,
+        env: dict[str, str],
+        *,
+        cwd_path: Path,
+        access_grant: Any,
+        grant_context: dict[str, Any],
+        session_key: str | None,
+    ) -> None:
+        if not (self.restrict_to_workspace and self.working_dir):
+            return
+        try:
+            workspace_root = Path(self.working_dir).expanduser().resolve(strict=False)
+        except Exception:
+            return
+        guard_dir = Path(__file__).with_name("runtime_guard").resolve(strict=False)
+        existing_pythonpath = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = (
+            str(guard_dir)
+            if not existing_pythonpath
+            else str(guard_dir) + os.pathsep + existing_pythonpath
+        )
+        runtime_tmp = workspace_root / ".uniflo" / "exec_tmp"
+        try:
+            runtime_tmp.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            runtime_tmp = workspace_root
+        env["UNIFLO_RUNTIME_GUARD"] = "1"
+        env["UNIFLO_WORKSPACE_ROOT"] = str(workspace_root)
+        env["UNIFLO_RUNTIME_ALLOW_ROOTS"] = json.dumps([str(runtime_tmp)])
+        env["UNIFLO_LIBRARY_ROOT"] = (
+            str(self.access_policy.library_root)
+            if self.access_policy is not None and self.access_policy.library_root is not None
+            else ""
+        )
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["TMPDIR"] = str(runtime_tmp)
+        env["TEMP"] = str(runtime_tmp)
+        env["TMP"] = str(runtime_tmp)
+
+        approved_paths = self._approved_exec_grant_paths(access_grant, grant_context)
+        env["UNIFLO_EXEC_GRANT_PATHS"] = json.dumps([str(path) for path in approved_paths])
+        active_roots = (
+            self.tool_access_service.active_exec_grant_roots(session_key=session_key)
+            if self.tool_access_service is not None
+            else []
+        )
+        env["UNIFLO_EXEC_GRANT_ROOTS"] = json.dumps(active_roots)
+        grant_data = access_grant.to_dict() if hasattr(access_grant, "to_dict") else access_grant
+        runtime_op = ""
+        if isinstance(grant_data, dict):
+            context = grant_data.get("context")
+            if isinstance(context, dict):
+                runtime_op = str(context.get("operation") or context.get("runtime_operation") or "")
+        active_ops = (
+            self.tool_access_service.active_exec_grant_operations(session_key=session_key)
+            if self.tool_access_service is not None
+            else []
+        )
+        env["UNIFLO_EXEC_GRANT_OPS"] = json.dumps([runtime_op] if runtime_op else active_ops)
+
+    @classmethod
+    def _parse_runtime_guard_event(cls, text: str) -> dict[str, Any] | None:
+        if cls._RUNTIME_GUARD_SENTINEL not in text:
+            return None
+        for line in text.splitlines():
+            if cls._RUNTIME_GUARD_SENTINEL not in line:
+                continue
+            _, _, raw = line.partition(cls._RUNTIME_GUARD_SENTINEL)
+            try:
+                event = json.loads(raw.strip())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict):
+                return event
+        return None
+
+    def _raise_or_return_runtime_guard_event(
+        self,
+        event: dict[str, Any],
+        *,
+        session_key: str | None,
+        command: str,
+        cwd_path: Path,
+        grant_context: dict[str, Any],
+        access_grant: Any,
+    ) -> None:
+        raw_path = event.get("path")
+        try:
+            path = Path(str(raw_path)).expanduser().resolve(strict=False)
+        except Exception:
+            path = cwd_path
+        if grant_allows(
+            access_grant,
+            tool_name=self.name,
+            operation="exec",
+            path=path,
+            context=grant_context,
+        ):
+            return
+        requestable = bool(event.get("requestable", True))
+        reason = str(event.get("reason") or "Python code may operate on local files outside the workspace.")
+        matched_rule = str(event.get("matched_rule") or "deny.exec.runtime_external_path")
+        if requestable and self.tool_access_service is not None:
+            request = self.tool_access_service.make_request(
+                session_key=session_key,
+                tool_name=self.name,
+                operation="exec",
+                paths=[path],
+                reason=reason,
+                matched_rule=matched_rule,
+                context={
+                    **grant_context,
+                    "runtime_guard": True,
+                    "operation": str(event.get("operation") or "write"),
+                    "runtime_operation": str(event.get("operation") or "write"),
+                    "runtime_path": str(path),
+                    "command": command,
+                    "working_dir": str(cwd_path),
+                },
+            )
+            raise AccessRequestInterrupt(request)
+        raise RuntimeError(f"Python runtime guard blocked {path}: {reason}")
+
+    @staticmethod
+    def _file_blocked_path(
+        *,
+        blocked_candidate_paths: list[Path],
+        approved_exec_grant_paths: list[Path],
+        fallback: Path,
+    ) -> Path:
+        if blocked_candidate_paths:
+            return blocked_candidate_paths[0]
+        if approved_exec_grant_paths:
+            return approved_exec_grant_paths[0]
+        return fallback
 
     @staticmethod
     async def _spawn(
@@ -541,5 +771,8 @@ class ExecTool(Tool):
         # NOTE: `*` is required so `C:\` (nothing after the slash) is still extracted.
         win_paths = re.findall(r"[A-Za-z]:\\[^\s\"'|><;]*", command)
         posix_paths = re.findall(r"(?:^|[\s|>'\"])(/[^\s\"'>;|<]+)", command) # POSIX: /absolute only
-        home_paths = re.findall(r"(?:^|[\s|>'\"])(~[^\s\"'>;|<]*)", command) # POSIX/Windows home shortcut: ~
+        # Match real home-relative paths such as ~/Desktop/file, but avoid
+        # treating a bare "~" inside Python code (expanduser("~")) as the final
+        # filesystem target; runtime guard handles that dynamic path.
+        home_paths = re.findall(r"(?:^|[\s|>'\"])(~(?:[/\\][^\s\"'>;|<),\]]+|[A-Za-z0-9._-]+[/\\][^\s\"'>;|<),\]]+))", command)
         return win_paths + posix_paths + home_paths
