@@ -935,6 +935,21 @@ export type WorkflowStep = {
   teaching_note?: string | null;
 };
 
+export type WorkflowPlanCanvas = {
+  nodes?: Array<{
+    id: string;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }>;
+  edges?: Array<{
+    id?: string;
+    from: string;
+    to: string;
+  }>;
+};
+
 export type WorkflowPlan = {
   id: string;
   workflow_id?: string;
@@ -946,6 +961,7 @@ export type WorkflowPlan = {
   created_from?: Record<string, unknown>;
   status: string;
   steps: WorkflowStep[];
+  canvas?: WorkflowPlanCanvas;
 };
 
 export type WorkflowStepRun = {
@@ -971,6 +987,14 @@ export type WorkflowRun = {
   error?: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type WorkflowTraceEvent = {
+  id?: string;
+  type?: string;
+  timestamp?: string;
+  data?: unknown;
+  details?: unknown;
 };
 
 export async function createWorkflowPlan(payload: {
@@ -1004,6 +1028,19 @@ export async function fetchWorkflowPlans(params: { workspace_id?: string } = {})
 export async function confirmWorkflowPlan(planId: string): Promise<WorkflowPlan> {
   const r = await fetch(`${API_PREFIX}/api/workflows/plans/${encodeURIComponent(planId)}/confirm`, {
     method: "POST",
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowPlan;
+}
+
+export async function updateWorkflowPlan(
+  planId: string,
+  payload: Partial<WorkflowPlan>,
+): Promise<WorkflowPlan> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans/${encodeURIComponent(planId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
   if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
   return (await r.json()) as WorkflowPlan;
@@ -1059,14 +1096,14 @@ export async function resumeWorkflowRun(runId: string, payload: { user_input?: s
 export async function fetchWorkflowRun(runId: string): Promise<{
   run: WorkflowRun;
   plan?: WorkflowPlan | null;
-  trace?: Array<{ id?: string; type?: string; timestamp?: string; data?: unknown }>;
+  trace?: WorkflowTraceEvent[];
 }> {
   const r = await fetch(`${API_PREFIX}/api/workflows/runs/${encodeURIComponent(runId)}`);
   if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
   return (await r.json()) as {
     run: WorkflowRun;
     plan?: WorkflowPlan | null;
-    trace?: Array<{ id?: string; type?: string; timestamp?: string; data?: unknown }>;
+    trace?: WorkflowTraceEvent[];
   };
 }
 

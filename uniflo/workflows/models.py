@@ -53,6 +53,7 @@ class WorkflowPlan:
     scenario: str = "general"
     variables: dict[str, Any] = field(default_factory=dict)
     created_from: dict[str, Any] = field(default_factory=dict)
+    canvas: dict[str, Any] = field(default_factory=dict)
     status: str = "draft"
     result_summary: str | None = None
 
@@ -188,6 +189,7 @@ def validate_workflow_plan(plan: Any) -> tuple[WorkflowPlan | None, list[str]]:
     )
     variables = plan.get("variables") if isinstance(plan.get("variables"), dict) else {}
     created_from = plan.get("created_from") if isinstance(plan.get("created_from"), dict) else {}
+    canvas = plan.get("canvas") if isinstance(plan.get("canvas"), dict) else {}
 
     if not plan_id:
         errors.append("id is required")
@@ -270,6 +272,7 @@ def validate_workflow_plan(plan: Any) -> tuple[WorkflowPlan | None, list[str]]:
         scenario=scenario,
         variables=dict(variables),
         created_from=dict(created_from),
+        canvas=dict(canvas),
         steps=steps,
         status=status,
         result_summary=(

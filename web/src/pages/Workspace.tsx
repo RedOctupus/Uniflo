@@ -51,14 +51,12 @@ import {
   ledgerTodoProgress,
 } from "@/lib/workspaceLedgerMirrorUtils";
 
-type WorkspaceTab = "overview" | "context" | "plan" | "workflow" | "runs" | "files";
+type WorkspaceTab = "overview" | "context" | "workflow" | "runs" | "files";
 
 const TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: "overview", label: "Overview" },
+  { id: "workflow", label: "Studio" },
   { id: "context", label: "Context" },
-  { id: "plan", label: "Plan" },
-  { id: "workflow", label: "Workflow" },
-  { id: "runs", label: "Runs" },
   { id: "files", label: "Files" },
 ];
 
@@ -68,6 +66,7 @@ const WS_CARD_PAD = "p-4";
 const WS_CARD = `typeless-panel ${WS_CARD_PAD}`;
 const WS_ASIDE = "typeless-panel p-3";
 const WS_CARD_LOOSE = "typeless-panel p-8";
+const WORKSPACE_TASKS_COLLAPSED_KEY = "uniflo.workspaceTasksCollapsed";
 /** 任务列表单行卡片（无内边距，由内部 button 负责 padding） */
 const WS_LIST_ROW_IDLE = "typeless-row p-0 overflow-hidden";
 
@@ -76,6 +75,22 @@ function loadCurrentWorkspaceId(): string {
     return localStorage.getItem(CURRENT_TASK_WORKSPACE_KEY) || "";
   } catch {
     return "";
+  }
+}
+
+function loadWorkspaceTasksCollapsed(): boolean {
+  try {
+    return localStorage.getItem(WORKSPACE_TASKS_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function persistWorkspaceTasksCollapsed(collapsed: boolean): void {
+  try {
+    localStorage.setItem(WORKSPACE_TASKS_COLLAPSED_KEY, collapsed ? "true" : "false");
+  } catch {
+    // ignore unavailable storage
   }
 }
 
@@ -1670,6 +1685,9 @@ function PlanPanel({
   onGeneratePlan,
   onRefresh,
   toast,
+  variant = "page",
+  activeStepId,
+  onFocusPlanStep,
 }: {
   workspace: TaskWorkspaceRecord;
   onToggleTodo: (todo: TaskWorkspaceTodo) => void;
@@ -1685,6 +1703,9 @@ function PlanPanel({
   onGeneratePlan: () => void;
   onRefresh: () => Promise<void>;
   toast: (m: string, t?: "ok" | "err" | "info") => void;
+  variant?: "page" | "canvasLayer";
+  activeStepId?: string;
+  onFocusPlanStep?: (step: { id: string; title: string }) => void;
 }) {
   const [expandedStepIds, setExpandedStepIds] = useState<Set<string>>(new Set());
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
@@ -1944,7 +1965,7 @@ function PlanPanel({
     }
   };
 
-  const renderPlanStepCard = (step: Record<string, unknown>, bucket: "todo" | "finish") => {
+	  const renderPlanStepCard = (step: Record<string, unknown>, bucket: "todo" | "finish") => {
     const index = steps.indexOf(step);
     const stepId = String(step.id ?? index);
     const inTodoBucket = bucket === "todo";
@@ -1969,8 +1990,16 @@ function PlanPanel({
             .find((s) => s.length > 0) ?? "";
     const stepTodoDone = primaryTodo ? todoDoneStatus(primaryTodo.status) : false;
     const canOneClickRun = inTodoBucket && !stepTodoDone;
+    const stepTitle = String(step.name ?? step.id ?? "Step");
+    const isActiveStep = activeStepId === stepId;
+    const focusPlanStep = () => onFocusPlanStep?.({ id: stepId, title: stepTitle });
     return (
-      <article key={stepId} className="overflow-hidden rounded-lg border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] dark:bg-night-soft">
+      <article
+        key={stepId}
+        className={`overflow-hidden rounded-lg border bg-[rgba(255,250,246,0.26)] transition dark:bg-night-soft ${
+          isActiveStep ? "border-[#24368f]/55 ring-2 ring-[#24368f]/12" : "border-warmBorder/80"
+        }`}
+      >
         <div className="flex w-full items-start gap-2 p-3 hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night transition-colors">
           {primaryTodo ? (
             <button
@@ -1988,7 +2017,10 @@ function PlanPanel({
           )}
           <button
             type="button"
-            onClick={() => toggleStep(stepId)}
+            onClick={() => {
+              focusPlanStep();
+              toggleStep(stepId);
+            }}
             className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-brand">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[rgba(255,250,246,0.30)] text-xs font-bold text-[#24368f] dark:bg-night-soft">
               {index + 1}
@@ -1996,7 +2028,7 @@ function PlanPanel({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="min-w-0 flex-1 text-sm font-semibold text-ink dark:text-onDark truncate">
-                  {String(step.name ?? step.id ?? "Step")}
+                  {stepTitle}
                 </p>
                 {checklist.length > 0 ? (
                   <span className="shrink-0 rounded-full border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] px-2 py-0.5 text-[10px] text-ink-muted dark:bg-night-soft">
@@ -2276,8 +2308,214 @@ function PlanPanel({
           </div>
         )}
       </article>
+	    );
+	  };
+
+  const completedStepCount = partitionedSteps.finishBucket.length;
+  const planProgress = steps.length > 0 ? Math.round((completedStepCount / steps.length) * 100) : 0;
+
+  const compactStepPreview = (step: Record<string, unknown>, done: boolean): string => {
+    const raw =
+      [
+        done ? step.last_run_output : null,
+        step.expected_output,
+        step.description,
+        step.last_run_error,
+      ]
+        .map((item) => String(item ?? "").trim())
+        .find(Boolean) ?? "";
+    if (!raw) return done ? "已完成，暂无输出摘要。" : "等待补充执行说明。";
+    const oneLine = raw.replace(/\s+/g, " ");
+    return oneLine.length > 108 ? `${oneLine.slice(0, 107)}…` : oneLine;
+  };
+
+  const compactStatusLabel = (status: string, done: boolean): string => {
+    const normalized = status.toLowerCase();
+    if (done || normalized === "completed" || normalized === "done" || normalized === "success") return "完成";
+    if (normalized === "in_progress" || normalized === "running") return "执行中";
+    if (normalized === "waiting_user") return "待输入";
+    if (normalized === "failed" || normalized === "blocked") return "需处理";
+    return "待执行";
+  };
+
+  const compactStatusClass = (status: string, done: boolean): string => {
+    const normalized = status.toLowerCase();
+    if (done || normalized === "completed" || normalized === "done" || normalized === "success") {
+      return "border-success/30 bg-success/10 text-success";
+    }
+    if (normalized === "failed" || normalized === "blocked" || normalized === "waiting_user") {
+      return "border-danger/30 bg-danger/10 text-danger";
+    }
+    if (normalized === "in_progress" || normalized === "running") {
+      return "border-[#24368f]/30 bg-[rgba(36,54,143,0.08)] text-[#24368f]";
+    }
+    return "border-warmBorder/80 bg-[rgba(255,250,246,0.30)] text-ink-muted";
+  };
+
+  const renderCompactPlanStep = (step: Record<string, unknown>, index: number) => {
+    const stepId = String(step.id ?? index);
+    const stepTitle = String(step.name ?? step.id ?? `步骤 ${index + 1}`);
+    const primaryTodo = primaryTodoForPlanStep(stepId, todosByStep);
+    const linkedTodos = todosByStep.get(stepId) ?? [];
+    const workflowStatus = String(step.workflow_status ?? primaryTodo?.status ?? "");
+    const done = primaryTodo ? todoDoneStatus(primaryTodo.status) : workflowStatus.toLowerCase() === "completed";
+    const checklist = stepChecklist(step);
+    const checklistDone = checklist.filter((item) => item.done).length;
+    const isActiveStep = activeStepId === stepId;
+    const preview = compactStepPreview(step, done);
+
+    return (
+      <button
+        key={stepId}
+        type="button"
+        onClick={() => onFocusPlanStep?.({ id: stepId, title: stepTitle })}
+        className={`group w-full rounded-[12px] border px-3 py-2.5 text-left transition hover:-translate-y-[1px] hover:bg-white/45 active:translate-y-0 dark:bg-night-soft ${
+          isActiveStep
+            ? "border-[#24368f]/55 bg-[rgba(36,54,143,0.08)] ring-2 ring-[#24368f]/12"
+            : "border-warmBorder/75 bg-[rgba(255,250,246,0.24)]"
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] border border-warmBorder/70 bg-white/30 text-[11px] font-semibold tabular-nums text-[#24368f] dark:bg-white/[0.04]">
+            {String(index + 1).padStart(2, "0")}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-ink dark:text-onDark">{stepTitle}</p>
+              <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${compactStatusClass(workflowStatus, done)}`}>
+                {compactStatusLabel(workflowStatus, done)}
+              </span>
+            </div>
+            <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-ink-muted">{preview}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+              {checklist.length > 0 ? (
+                <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+                  细项 {checklistDone}/{checklist.length}
+                </span>
+              ) : null}
+              {linkedTodos.length > 0 ? (
+                <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+                  待办 {linkedTodos.length}
+                </span>
+              ) : null}
+              {step.kind ? (
+                <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+                  {String(step.kind)}
+                </span>
+              ) : null}
+            </div>
+            {checklist.length > 0 ? (
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[rgba(36,54,143,0.08)]">
+                <div
+                  className="h-full rounded-full bg-[#24368f] transition-[width]"
+                  style={{ width: `${Math.round((checklistDone / checklist.length) * 100)}%` }}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </button>
     );
   };
+
+	  if (variant === "canvasLayer") {
+	    return (
+	      <div className="space-y-3">
+	        <div className="rounded-[14px] border border-warmBorder/75 bg-[rgba(255,250,246,0.24)] p-3 dark:bg-night-soft">
+	          <div className="flex items-start justify-between gap-3">
+	            <div className="min-w-0">
+	              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Execution Workflow</p>
+	              <h3 className="mt-0.5 text-lg font-semibold text-ink dark:text-onDark">
+	                {completedStepCount}/{steps.length} steps
+	              </h3>
+	            </div>
+	            <span
+	              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+	                planConfirmed
+	                  ? "border-success/30 bg-success/10 text-success"
+	                  : "border-warmBorder bg-white/30 text-ink-muted"
+	              }`}>
+	              {planConfirmed ? "Confirmed" : "Draft"}
+	            </span>
+	          </div>
+	          <div className="mt-3 h-2 overflow-hidden rounded-full bg-[rgba(36,54,143,0.08)]">
+	            <div className="h-full rounded-full bg-[#24368f] transition-[width]" style={{ width: `${planProgress}%` }} />
+	          </div>
+	          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+	            <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+	              Pending {partitionedSteps.todoBucket.length}
+	            </span>
+	            <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+	              Done {partitionedSteps.finishBucket.length}
+	            </span>
+	            {workflowRunId ? (
+	              <span className="max-w-[12rem] truncate rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+	                Run {workflowRunId}
+	              </span>
+	            ) : null}
+	          </div>
+	        </div>
+
+	        <div className="grid grid-cols-3 gap-2">
+	          <button
+	            type="button"
+	            disabled={generatingPlan || runningWholePlan || steps.length === 0 || confirmingPlan || planConfirmed}
+	            onClick={() => void handleConfirmPlan()}
+	            className="rounded-[10px] border border-[#24368f]/30 bg-[rgba(36,54,143,0.08)] px-2 py-1.5 text-xs font-semibold text-[#24368f] disabled:opacity-50">
+	            {confirmingPlan ? "Confirming" : planConfirmed ? "Confirmed" : "Confirm"}
+	          </button>
+	          <button
+	            type="button"
+	            disabled={generatingPlan || runningWholePlan || steps.length === 0 || runningStepId !== null || !planConfirmed}
+	            onClick={() => void handleRunWholePlan()}
+	            className="rounded-[10px] border border-success/35 bg-success/10 px-2 py-1.5 text-xs font-semibold text-success disabled:opacity-50">
+	            {runningWholePlan ? "Running" : "Run"}
+	          </button>
+	          <button
+	            type="button"
+	            disabled={generatingPlan || runningWholePlan}
+	            onClick={onGeneratePlan}
+	            className="rounded-[10px] bg-[#2436bd] px-2 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+	            {generatingPlan ? "Generating" : steps.length > 0 ? "Regenerate" : "Generate"}
+	          </button>
+	        </div>
+
+	        {steps.length === 0 ? (
+	          <div className="rounded-[12px] border border-dashed border-warmBorder/80 bg-[rgba(255,250,246,0.24)] px-3 py-4 text-sm text-ink-muted">
+	            No plan steps yet. Generate a plan to create readable execution steps.
+	          </div>
+	        ) : (
+	          <div className="space-y-2">
+	            {steps.map((step, index) => renderCompactPlanStep(step, index))}
+	          </div>
+	        )}
+
+	        <details className="rounded-[12px] border border-warmBorder/70 bg-[rgba(255,250,246,0.18)] px-3 py-2 dark:bg-night-soft">
+	          <summary className="cursor-pointer text-xs font-semibold text-ink-muted">Add step</summary>
+	          <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+	            <input
+	              type="text"
+	              value={newManualStepName}
+	              onChange={(e) => setNewManualStepName(e.target.value)}
+	              onKeyDown={(e) => {
+	                if (e.key === "Enter") void handleAppendManualStep();
+	              }}
+	              placeholder="New step name"
+	              className="min-w-0 flex-1 rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
+	            />
+	            <button
+	              type="button"
+	              disabled={appendingStep || !newManualStepName.trim()}
+	              onClick={() => void handleAppendManualStep()}
+	              className="shrink-0 rounded-lg bg-[#2436bd] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+	              {appendingStep ? "Adding" : "Add"}
+	            </button>
+	          </div>
+	        </details>
+	      </div>
+	    );
+	  }
+
   return (
     <div className="space-y-4">
       {/* ── Plan: To Do / 已完成 ── */}
@@ -2372,7 +2610,7 @@ function PlanPanel({
       {/* ── Right: Todos with sub-items & execute ── */}
       <section className={WS_CARD}>
         <div className="mb-1">
-          <h3 className="text-sm font-semibold text-ink dark:text-onDark">Other Todos</h3>
+          <h3 className="text-sm font-semibold text-ink dark:text-onDark">Other To Do Items</h3>
           <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
             These todos are not linked to a specific plan step (for example extracted from chat). Plan execution is handled above in "To Do / Done"; here you can still expand, add notes, or check items manually.
           </p>
@@ -2841,6 +3079,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const [loading, setLoading] = useState(true);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [workspaceTasksCollapsed, setWorkspaceTasksCollapsed] = useState(loadWorkspaceTasksCollapsed);
   const [createBusy, setCreateBusy] = useState(false);
   const [busyRefId, setBusyRefId] = useState<string | null>(null);
   const [busyTodoId, setBusyTodoId] = useState<string | null>(null);
@@ -2863,13 +3102,23 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const [summarizeTitleModel, setSummarizeTitleModel] = useState<string | null>(null);
   const [workspaceTitleGenBusy, setWorkspaceTitleGenBusy] = useState(false);
   const workspaceTitleGenBusyRef = useRef(false);
+  const [activePlanStep, setActivePlanStep] = useState<{ id: string; title: string } | null>(null);
 
-  const currentTab = selectedId ? (tabByWorkspaceId[selectedId] ?? "overview") : "overview";
+  const rawCurrentTab = selectedId ? (tabByWorkspaceId[selectedId] ?? "overview") : "overview";
+  const currentTab: WorkspaceTab = rawCurrentTab === "runs" ? "workflow" : rawCurrentTab;
   const setCurrentTab = (newTab: WorkspaceTab) => {
     if (selectedId) {
       setTabByWorkspaceId((prev) => ({ ...prev, [selectedId]: newTab }));
     }
   };
+  const setTasksCollapsed = useCallback((collapsed: boolean) => {
+    setWorkspaceTasksCollapsed(collapsed);
+    persistWorkspaceTasksCollapsed(collapsed);
+  }, []);
+
+  useEffect(() => {
+    setActivePlanStep(null);
+  }, [selectedId]);
 
   const refreshWorkspaces = useCallback(async () => {
     setLoading(true);
@@ -3259,14 +3508,44 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       ) : workspaces.length === 0 ? (
         <WorkspaceEmptyState onCreate={() => setShowCreate(true)} />
       ) : (
-        <div className="grid min-h-[620px] gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className={WS_ASIDE}>
-            <div className="mb-3 flex items-center justify-between gap-2 px-1">
-              <h2 className="text-sm font-semibold text-ink dark:text-onDark">Tasks</h2>
-              <button type="button" className="text-xs font-semibold text-[#24368f] hover:underline" onClick={() => void refreshWorkspaces()}>
-                Refresh
+        <div
+          className={[
+            "grid min-h-[620px] gap-4 transition-[grid-template-columns] duration-200",
+            workspaceTasksCollapsed
+              ? "lg:grid-cols-[56px_minmax(0,1fr)]"
+              : "lg:grid-cols-[280px_minmax(0,1fr)]",
+          ].join(" ")}
+        >
+          <aside className={workspaceTasksCollapsed ? "typeless-panel flex items-start justify-center p-2" : WS_ASIDE}>
+            {workspaceTasksCollapsed ? (
+              <button
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-warmBorder/80 text-base font-semibold text-[#24368f] transition hover:border-[#24368f]/45 hover:bg-[#24368f]/5 dark:border-warmBorder/25 dark:text-goldNight-bright"
+                onClick={() => setTasksCollapsed(false)}
+                title="Expand tasks sidebar"
+                aria-label="Expand tasks sidebar"
+              >
+                ▶
               </button>
-            </div>
+            ) : (
+              <>
+                <div className="mb-3 flex items-center justify-between gap-2 px-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-[#24368f] transition hover:bg-[#24368f]/5 dark:text-goldNight-bright"
+                      onClick={() => setTasksCollapsed(true)}
+                      title="Collapse tasks sidebar"
+                      aria-label="Collapse tasks sidebar"
+                    >
+                      ◀
+                    </button>
+                    <h2 className="text-sm font-semibold text-ink dark:text-onDark">Tasks</h2>
+                  </div>
+                  <button type="button" className="text-xs font-semibold text-[#24368f] hover:underline" onClick={() => void refreshWorkspaces()}>
+                    Refresh
+                  </button>
+                </div>
               <WorkspaceList
                 workspaces={workspaces}
                 selectedId={selectedId}
@@ -3275,6 +3554,8 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 deletingId={deletingWorkspaceId}
                 onRename={(wId, t) => void handlePatchTitle(t, { workspaceId: wId })}
               />
+              </>
+            )}
           </aside>
 
           <main className="min-w-0">
@@ -3450,28 +3731,60 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                         toast={toast}
                       />
                     )}
-                    {currentTab === "plan" && (
-                      <PlanPanel
-                        workspace={ledger.workspace}
-                        busyTodoId={busyTodoId}
-                        editingTodoId={editingTodoId}
-                        editTitle={editTitle}
-                        setEditTitle={setEditTitle}
-                        onToggleTodo={(todo) => void handleToggleTodo(todo)}
-                        onDeleteTodo={(id) => void handleDeleteTodo(id)}
-                        onStartEditTodo={startEditTodo}
-                        onSaveEditTodo={(todo) => void saveEditTodo(todo)}
-                        onCancelEditTodo={cancelEditTodo}
-                        generatingPlan={generatingPlan}
-                        onGeneratePlan={() => void handleGeneratePlan()}
-                        onRefresh={() => refreshSelected()}
-                        toast={toast}
-                      />
-                    )}
                     {currentTab === "workflow" && (
-                      <WorkflowPanel workspaceId={ledger.workspace.id} toast={toast} />
+                      <div className="space-y-4">
+                        <WorkflowPanel
+                          workspaceId={ledger.workspace.id}
+                          toast={toast}
+                          studioSummary={{
+                            todoCount: ledger.workspace.todos.length,
+                            workflowCount: planSteps(ledger.workspace).length,
+                            runCount: ledger.runs.length,
+                          }}
+                          activePlanStep={activePlanStep}
+                          planStepRefs={planSteps(ledger.workspace).map((step, index) => ({
+                            id: String(step.id ?? index),
+                            title: String(step.name ?? step.id ?? `Step ${index + 1}`),
+                            status: String(step.workflow_status ?? ""),
+                            kind: String(step.kind ?? ""),
+                            expectedOutput: String(step.expected_output ?? step.description ?? ""),
+                          }))}
+                          planLayer={
+                            <PlanPanel
+                              variant="canvasLayer"
+                              workspace={ledger.workspace}
+                              activeStepId={activePlanStep?.id}
+                              onFocusPlanStep={setActivePlanStep}
+                              busyTodoId={busyTodoId}
+                              editingTodoId={editingTodoId}
+                              editTitle={editTitle}
+                              setEditTitle={setEditTitle}
+                              onToggleTodo={(todo) => void handleToggleTodo(todo)}
+                              onDeleteTodo={(id) => void handleDeleteTodo(id)}
+                              onStartEditTodo={startEditTodo}
+                              onSaveEditTodo={(todo) => void saveEditTodo(todo)}
+                              onCancelEditTodo={cancelEditTodo}
+                              generatingPlan={generatingPlan}
+                              onGeneratePlan={() => void handleGeneratePlan()}
+                              onRefresh={() => refreshSelected()}
+                              toast={toast}
+                            />
+                          }
+                        />
+
+                        <details className="typeless-panel p-4">
+                          <summary className="cursor-pointer text-sm font-semibold text-ink dark:text-onDark">
+                            Run History
+                            <span className="ml-2 text-xs font-normal text-ink-muted">
+                              {ledger.runs.length} records
+                            </span>
+                          </summary>
+                          <div className="mt-4">
+                            <RunsPanel ledger={ledger} />
+                          </div>
+                        </details>
+                      </div>
                     )}
-                    {currentTab === "runs" && <RunsPanel ledger={ledger} />}
                     {currentTab === "files" && (
                       <FilesPanel
                         workspaceId={ledger.workspace.id}

@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -32,13 +33,14 @@ _IS_WINDOWS = sys.platform == "win32"
         command=StringSchema("The shell command to execute"),
         working_dir=StringSchema("Optional working directory for the command"),
         timeout=IntegerSchema(
-            60,
+            300,
             description=(
-                "Timeout in seconds. Increase for long-running commands "
-                "like compilation or installation (default 60, max 600)."
+                "Idle timeout in seconds. The timer resets whenever stdout/stderr "
+                "emits output; increase for quiet long-running commands "
+                "(default 300, max 3600)."
             ),
             minimum=1,
-            maximum=600,
+            maximum=3600,
         ),
         required=["command"],
     )
@@ -48,7 +50,7 @@ class ExecTool(Tool):
 
     def __init__(
         self,
-        timeout: int = 60,
+        timeout: int = 300,
         working_dir: str | None = None,
         deny_patterns: list[str] | None = None,
         allow_patterns: list[str] | None = None,
@@ -96,7 +98,7 @@ class ExecTool(Tool):
     def name(self) -> str:
         return "exec"
 
-    _MAX_TIMEOUT = 600
+    _MAX_TIMEOUT = 3600
     _MAX_OUTPUT = 10_000
     _RUNTIME_GUARD_SENTINEL = "__UNIFLO_RUNTIME_GUARD__"
     _SCRIPT_EXTENSIONS = {
@@ -123,7 +125,8 @@ class ExecTool(Tool):
             "can authorize, snapshot, and audit local file changes. "
             "Only use exec for local files when the user explicitly asks for local command execution. "
             "Use -y or --yes flags to avoid interactive prompts. "
-            "Output is truncated at 10 000 chars; timeout defaults to 60s."
+            "Output is truncated at 10 000 chars; idle timeout defaults to 300s "
+            "and resets whenever the command emits stdout/stderr."
         )
 
     @property
@@ -132,7 +135,9 @@ class ExecTool(Tool):
 
     async def execute(
         self, command: str, working_dir: str | None = None,
-        timeout: int | None = None, **kwargs: Any,
+        timeout: int | None = None,
+        _progress_callback: Any | None = None,
+        **kwargs: Any,
     ) -> str:
         cwd = working_dir or self.working_dir or os.getcwd()
         session_key = kwargs.get("_runtime_session_key")
@@ -291,26 +296,73 @@ class ExecTool(Tool):
 
         try:
             process = await self._spawn(command, cwd, env)
+            stdout_parts: list[str] = []
+            stderr_parts: list[str] = []
+            last_output_at = time.monotonic()
+
+            def _mark_output() -> None:
+                nonlocal last_output_at
+                last_output_at = time.monotonic()
+
+            readers = [
+                asyncio.create_task(
+                    self._collect_pipe(
+                        process.stdout,
+                        stdout_parts,
+                        label="STDOUT",
+                        on_output=_mark_output,
+                        progress_callback=_progress_callback,
+                    )
+                ),
+                asyncio.create_task(
+                    self._collect_pipe(
+                        process.stderr,
+                        stderr_parts,
+                        label="STDERR",
+                        on_output=_mark_output,
+                        progress_callback=_progress_callback,
+                    )
+                ),
+            ]
+            wait_task = asyncio.create_task(process.wait())
 
             try:
-                stdout, stderr = await asyncio.wait_for(
-                    process.communicate(),
-                    timeout=effective_timeout,
-                )
-            except asyncio.TimeoutError:
-                await self._kill_process(process)
-                return f"Error: Command timed out after {effective_timeout} seconds"
+                while not wait_task.done():
+                    idle_for = time.monotonic() - last_output_at
+                    remaining = max(0.0, float(effective_timeout) - idle_for)
+                    if remaining <= 0:
+                        await self._kill_process(process)
+                        return (
+                            f"Error: Command timed out after {effective_timeout} seconds "
+                            "without output"
+                        )
+                    try:
+                        await asyncio.wait_for(asyncio.shield(wait_task), timeout=min(1.0, remaining))
+                    except asyncio.TimeoutError:
+                        continue
+                await asyncio.gather(*readers, return_exceptions=True)
             except asyncio.CancelledError:
                 await self._kill_process(process)
                 raise
+            finally:
+                for reader in readers:
+                    if not reader.done():
+                        reader.cancel()
+                await asyncio.gather(*readers, return_exceptions=True)
+                if not wait_task.done():
+                    wait_task.cancel()
+                    await asyncio.gather(wait_task, return_exceptions=True)
 
             output_parts = []
 
+            stdout = "".join(stdout_parts)
+            stderr = "".join(stderr_parts)
+
             if stdout:
-                output_parts.append(stdout.decode("utf-8", errors="replace"))
+                output_parts.append(stdout)
 
             if stderr:
-                stderr_text = stderr.decode("utf-8", errors="replace")
+                stderr_text = stderr
                 if stderr_text.strip():
                     output_parts.append(f"STDERR:\n{stderr_text}")
 
@@ -534,6 +586,38 @@ class ExecTool(Tool):
         if approved_exec_grant_paths:
             return approved_exec_grant_paths[0]
         return fallback
+
+    @staticmethod
+    async def _collect_pipe(
+        pipe: asyncio.StreamReader | None,
+        out: list[str],
+        *,
+        label: str,
+        on_output: Any,
+        progress_callback: Any | None,
+    ) -> None:
+        if pipe is None:
+            return
+        while True:
+            chunk = await pipe.read(4096)
+            if not chunk:
+                break
+            text = chunk.decode("utf-8", errors="replace")
+            out.append(text)
+            on_output()
+            if progress_callback is None:
+                continue
+            preview = text.strip()
+            if not preview:
+                continue
+            if len(preview) > 1200:
+                preview = preview[:1200] + "\n...[truncated live output]..."
+            try:
+                await progress_callback(f"{label}:\n{preview}")
+            except TypeError:
+                await progress_callback(f"{label}:\n{preview}", tool_hint=False)
+            except Exception as exc:
+                logger.debug("Exec progress callback failed: {}", exc)
 
     @staticmethod
     async def _spawn(

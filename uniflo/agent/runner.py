@@ -994,6 +994,16 @@ class AgentRunner:
         if tool is not None and getattr(spec, "session_key", None):
             params = dict(params)
             params["_runtime_session_key"] = spec.session_key
+        if tool is not None and getattr(spec, "session_key", None) and tool_call.name in (
+            "write_file",
+            "edit_file",
+            "workflow",
+        ):
+            params = dict(params)
+            params["_runtime_session_key"] = spec.session_key
+        if tool is not None and tool_call.name == "exec" and spec.progress_callback is not None:
+            params = dict(params)
+            params["_progress_callback"] = spec.progress_callback
 
         async def _execute_once(call_params: Any) -> Any:
             if tool is not None:

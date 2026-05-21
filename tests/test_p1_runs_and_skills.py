@@ -354,6 +354,49 @@ def test_exec_tool_path_append_supplements_parent_path(
     assert "Exit code: 0" in result
 
 
+def test_exec_tool_timeout_is_idle_timeout(tmp_path: Path):
+    tool = ExecTool(working_dir=str(tmp_path))
+
+    result = asyncio.run(
+        tool.execute(
+            "for i in 1 2 3 4 5; do printf \"tick-$i\\n\"; sleep 0.35; done",
+            timeout=1,
+        )
+    )
+
+    assert "tick-1" in result
+    assert "tick-5" in result
+    assert "Exit code: 0" in result
+
+
+def test_exec_tool_idle_timeout_without_output(tmp_path: Path):
+    tool = ExecTool(working_dir=str(tmp_path))
+
+    result = asyncio.run(tool.execute("sleep 1.2; printf late", timeout=1))
+
+    assert result == "Error: Command timed out after 1 seconds without output"
+
+
+def test_exec_tool_streams_live_progress(tmp_path: Path):
+    tool = ExecTool(working_dir=str(tmp_path))
+    progress: list[str] = []
+
+    async def on_progress(content: str, **_: object) -> None:
+        progress.append(content)
+
+    result = asyncio.run(
+        tool.execute(
+            "printf 'hello-progress\\n'; printf 'warn-progress\\n' >&2",
+            _progress_callback=on_progress,
+        )
+    )
+
+    assert "hello-progress" in result
+    assert "warn-progress" in result
+    assert any("STDOUT" in item and "hello-progress" in item for item in progress)
+    assert any("STDERR" in item and "warn-progress" in item for item in progress)
+
+
 def test_workspace_skill_overrides_same_name_builtin(tmp_path: Path):
     workspace = tmp_path / "workspace"
     builtin = tmp_path / "builtin"

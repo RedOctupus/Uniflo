@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -214,7 +215,7 @@ class WorkflowService:
         run_id: str,
         step_id: str,
         agent_loop: Any,
-        timeout_s: float = 300.0,
+        timeout_s: float = 900.0,
         user_input: str | None = None,
     ) -> WorkflowRun:
         run = self.run_store.get(run_id)
@@ -241,18 +242,57 @@ class WorkflowService:
         current = self.run_store.get(run.id) or run
         self._trace(run.id, "workflow_step_started", {"step_id": step.id, "kind": step.kind, "name": step.name})
         prompt = self._step_prompt(plan, current, step, user_input=user_input)
-        try:
-            outbound = await asyncio.wait_for(
-                agent_loop.process_direct(
-                    prompt,
-                    session_key=f"workflow:{run.id}",
-                    workspace_id=run.workspace_id,
-                ),
-                timeout=timeout_s,
+        last_activity_at = time.monotonic()
+
+        def _touch_activity() -> None:
+            nonlocal last_activity_at
+            last_activity_at = time.monotonic()
+
+        async def _on_step_progress(*_args: Any, **_kwargs: Any) -> None:
+            _touch_activity()
+
+        async def _on_step_stream(_delta: str) -> None:
+            _touch_activity()
+
+        async def _on_step_stream_end(*_args: Any, **_kwargs: Any) -> None:
+            _touch_activity()
+
+        task = asyncio.create_task(
+            agent_loop.process_direct(
+                prompt,
+                session_key=f"workflow:{run.id}",
+                workspace_id=run.workspace_id,
+                on_progress=_on_step_progress,
+                on_stream=_on_step_stream,
+                on_stream_end=_on_step_stream_end,
             )
-        except asyncio.TimeoutError as exc:
-            logger.warning("workflow step {} timed out after {}s", step.id, timeout_s)
-            return self._mark_step_terminal(run.id, step.id, status="failed", error=f"Timeout after {timeout_s:g}s")
+        )
+        try:
+            while True:
+                if task.done():
+                    outbound = await task
+                    break
+                idle_for = time.monotonic() - last_activity_at
+                remaining = max(0.0, float(timeout_s) - idle_for)
+                if remaining <= 0:
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    raise asyncio.TimeoutError
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=min(1.0, remaining))
+                except asyncio.TimeoutError:
+                    continue
+        except asyncio.TimeoutError:
+            logger.warning("workflow step {} idle timed out after {}s", step.id, timeout_s)
+            return self._mark_step_terminal(
+                run.id,
+                step.id,
+                status="failed",
+                error=f"Idle timeout after {timeout_s:g}s without progress",
+            )
         except Exception as exc:  # noqa: BLE001 - store error for retry UX.
             logger.exception("workflow step {} failed", step.id)
             return self._mark_step_terminal(run.id, step.id, status="failed", error=f"{type(exc).__name__}: {exc}")
@@ -265,7 +305,7 @@ class WorkflowService:
         *,
         run_id: str,
         agent_loop: Any,
-        timeout_s: float = 300.0,
+        timeout_s: float = 900.0,
         user_input: str | None = None,
     ) -> WorkflowRun:
         run = self.run_store.get(run_id)

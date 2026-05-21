@@ -234,7 +234,7 @@ class ExecToolConfig(Base):
     enable: bool = True
     allow_exec_for_file_ops: bool = True  # When False, block common rm/mv/del-style shell file ops (use file_manage).
     python_runtime_guard: bool = True  # Inject a Python runtime guard that blocks dynamic writes outside the workspace.
-    timeout: int = 60
+    timeout: int = 300  # Idle timeout; resets whenever stdout/stderr emits output.
     path_append: str = ""
     sandbox: str = ""  # sandbox backend: "" (none) or "bwrap"
     allowed_env_keys: list[str] = Field(default_factory=list)  # Env var names to pass through to subprocess (e.g. ["GOPATH", "JAVA_HOME"])
