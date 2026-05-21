@@ -34,6 +34,14 @@ export function CustomCursor() {
   const rafId = useRef(0);
 
   useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("uniflo-custom-cursor-enabled");
+    return () => {
+      root.classList.remove("uniflo-custom-cursor-enabled");
+    };
+  }, []);
+
+  useEffect(() => {
     const loop = () => {
       const mx = mouse.current.x;
       const my = mouse.current.y;

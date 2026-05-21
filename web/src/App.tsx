@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ChatSessionProvider, useChatSession } from "@/context/ChatSessionContext";
 import { ChatStreamProvider } from "@/context/ChatStreamContext";
 import { AppStateProvider, useAppState } from "@/context/AppState";
@@ -17,17 +17,18 @@ import { fetchRuntimeStatus } from "@/lib/api";
 import { resolveDbmsUiAuthScope } from "@/lib/dbmsUiScope";
 import type { DbmsUiAuthScope } from "@/types/dbms";
 import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
-import { Library } from "@/pages/Library";
 import { Workspace } from "@/pages/Workspace";
 import { Storage } from "@/pages/Storage";
-import { SmartSearch } from "@/pages/SmartSearch";
 import { Organize } from "@/pages/Organize";
 import { Summarize } from "@/pages/Summarize";
 import { SafeEdit } from "@/pages/SafeEdit";
+import { LocalPermissions } from "@/pages/LocalPermissions";
 import { DriveHealth } from "@/pages/DriveHealth";
 import { Memory } from "@/pages/Memory";
 import { SettingsLayout } from "@/pages/SettingsLayout";
 import { SettingsIndex } from "@/pages/SettingsIndex";
+import { SettingsRuntime } from "@/pages/SettingsRuntime";
+import { CronTasks } from "@/pages/CronTasks";
 import { Integrations } from "@/pages/Integrations";
 import { Register } from "@/pages/Register";
 import { SessionDetail } from "@/pages/SessionDetail";
@@ -36,7 +37,9 @@ import { SettingsAccount } from "@/pages/SettingsAccount";
 import { StorageDevices } from "@/pages/StorageDevices";
 import { Login } from "@/pages/Login";
 import { LogoPreview } from "@/pages/LogoPreview";
-import { Welcome } from "@/pages/Welcome";
+import { AppMarket } from "@/pages/AppMarket";
+import { SkillsManage } from "@/pages/SkillsManage";
+import { MCPManage } from "@/pages/MCPManage";
 import { CustomCursor } from "@/components/CustomCursor";
 
 /** Index route：`AIHome` 由 `Layout` 常驻挂载；此处仅占位以使 `<Outlet />` 合法。 */
@@ -44,9 +47,17 @@ function ChatOutletAnchor() {
   return null;
 }
 
+/** 旧版资料库入口重定向到 Storage 内的馆藏子视图。 */
+function LegacyLibraryRedirect() {
+  const { pathname, search, hash } = useLocation();
+  const prefix = pathname.startsWith("/settings/library") ? "/settings/library" : "/library";
+  const tail = pathname === prefix ? "" : pathname.slice(prefix.length);
+  return <Navigate to={`/storage/library${tail}${search}${hash}`} replace />;
+}
+
 function Shell() {
   const toast = useToast();
-  const push = (m: string, t?: "ok" | "err" | "info") => toast.push(m, t);
+  const push = toast.push;
   const { workspaceLedgerAlerts, desktopAlerts } = useAppState();
   const { sessionId } = useChatSession();
   const sessionTaskWorkspaceId = useMemo(() => getTaskWorkspaceBinding(sessionId), [sessionId]);
@@ -89,13 +100,6 @@ function Shell() {
 
   const layout = <Layout onNotify={push} />;
   const layoutEl = uiScope === "full" ? <ProtectedRoute>{layout}</ProtectedRoute> : layout;
-  const libraryEl = dbmsEnabled ? (
-    <ProtectedRoute>
-      <Library toast={push} />
-    </ProtectedRoute>
-  ) : (
-    <Library toast={push} />
-  );
   const organizeEl =
     uiScope === "settings" || dbmsEnabled ? (
       <ProtectedRoute>
@@ -103,6 +107,14 @@ function Shell() {
       </ProtectedRoute>
     ) : (
       <Organize />
+    );
+  const localPermissionsEl =
+    uiScope === "settings" || dbmsEnabled ? (
+      <ProtectedRoute>
+        <LocalPermissions />
+      </ProtectedRoute>
+    ) : (
+      <LocalPermissions />
     );
 
   return (
@@ -113,16 +125,21 @@ function Shell() {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route element={layoutEl}>
-            <Route index element={<ChatOutletAnchor />} />
-            <Route path="/library/*" element={libraryEl} />
+            <Route index element={<Navigate to="/welcome" replace />} />
+            <Route path="/chat" element={<ChatOutletAnchor />} />
+            <Route path="/welcome" element={<ChatOutletAnchor />} />
+            <Route path="/library/*" element={<LegacyLibraryRedirect />} />
             <Route path="/workspace" element={<Workspace toast={push} />} />
-            <Route path="/storage" element={<Storage toast={push} />} />
+            <Route path="/storage/*" element={<Storage toast={push} />} />
             <Route path="/drive" element={<Navigate to="/storage" replace />} />
             <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />
-            <Route path="/search" element={<SmartSearch />} />
+            <Route path="/search" element={<Navigate to="/storage/search" replace />} />
+            <Route path="/market" element={<AppMarket toast={push} />} />
             <Route path="/summarize" element={<Summarize toast={push} />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>
               <Route index element={<SettingsIndex />} />
+              <Route path="runtime" element={<SettingsRuntime />} />
+              <Route path="cron" element={<CronTasks />} />
               <Route
                 path="account"
                 element={
@@ -136,10 +153,14 @@ function Shell() {
                 }
               />
               <Route path="edit" element={<SafeEdit />} />
+              <Route path="local-permissions" element={localPermissionsEl} />
               <Route path="health" element={<DriveHealth />} />
               <Route path="organize" element={organizeEl} />
               <Route path="memory" element={<Memory />} />
+              <Route path="skills" element={<SkillsManage />} />
+              <Route path="mcp" element={<MCPManage toast={push} />} />
               <Route path="integrations" element={<Integrations />} />
+              <Route path="library/*" element={<LegacyLibraryRedirect />} />
               <Route
                 path="devices"
                 element={
@@ -182,7 +203,6 @@ function Shell() {
             <Route path="/memory" element={<Navigate to="/settings/memory" replace />} />
             <Route path="/integrations" element={<Navigate to="/settings/integrations" replace />} />
             <Route path="/logo-preview" element={<LogoPreview />} />
-            <Route path="/welcome" element={<Welcome />} />
           </Route>
         </Routes>
       </div>

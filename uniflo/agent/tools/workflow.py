@@ -40,8 +40,16 @@ from uniflo.agent.workflow import (
 class WorkflowTool(Tool):
     """Validate temporary workflows and render second-level workflow Applications."""
 
-    def __init__(self, workspace: Path) -> None:
+    def __init__(
+        self,
+        workspace: Path,
+        *,
+        sessions: Any = None,
+        guard_second_level_writes: bool = False,
+    ) -> None:
         self.workspace = workspace
+        self._sessions = sessions
+        self._guard_sl = bool(guard_second_level_writes)
 
     @property
     def name(self) -> str:
@@ -65,6 +73,7 @@ class WorkflowTool(Tool):
         result_summary: str | None = None,
         **kwargs: Any,
     ) -> str:
+        session_key = kwargs.pop("_runtime_session_key", None)
         if action == "plan_capabilities":
             capability_plan, errors = self._plan_capabilities(plan)
             return json.dumps(
@@ -109,6 +118,11 @@ class WorkflowTool(Tool):
                 app_description,
                 summary,
             )
+            if self._guard_sl and self._sessions is not None and session_key:
+                from uniflo.agent.tools.second_level_guard import grant_second_level_write_path
+
+                sess = self._sessions.get_or_create(session_key)
+                grant_second_level_write_path(sess, self.workspace, str(path))
             return json.dumps(
                 {
                     "ok": True,

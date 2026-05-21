@@ -85,6 +85,9 @@ type AppStateValue = {
   /** 轮询当前任务工作区账本，任意字段变化时用弹框提示 */
   workspaceLedgerAlerts: boolean;
   setWorkspaceLedgerAlerts: (v: boolean) => void;
+  /** 从欢迎封面带入 /chat 的首条待发送消息，仅保存在当前 React 会话中。 */
+  pendingChatDraft: string;
+  setPendingChatDraft: (v: string) => void;
 };
 
 const Ctx = createContext<AppStateValue | null>(null);
@@ -150,6 +153,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [workspaceLedgerAlerts, setWorkspaceLedgerAlertsState] = useState(
     () => localStorage.getItem(LS.workspaceLedgerAlerts) !== "false",
   );
+  const [pendingChatDraft, setPendingChatDraft] = useState("");
 
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -312,6 +316,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setTaskWorkspaceMode,
       workspaceLedgerAlerts,
       setWorkspaceLedgerAlerts,
+      pendingChatDraft,
+      setPendingChatDraft,
     }),
     [
       theme,
@@ -346,6 +352,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setTaskWorkspaceMode,
       workspaceLedgerAlerts,
       setWorkspaceLedgerAlerts,
+      pendingChatDraft,
+      setPendingChatDraft,
     ],
   );
 

@@ -4,6 +4,10 @@ import { Toggle } from "@/components/Toggle";
 import { fetchHealth, type HealthInfo } from "@/lib/api";
 import { useSettingsOutlet } from "@/hooks/useSettingsOutlet";
 
+const SECTION = "typeless-panel p-5 md:p-6";
+const SETTING_ROW =
+  "typeless-row flex w-full items-center justify-between gap-4 px-4 py-3 text-left";
+
 /** 设置 → 常规 */
 export function SettingsIndex() {
   const { toast } = useSettingsOutlet();
@@ -16,10 +20,6 @@ export function SettingsIndex() {
     setVoiceInput,
     desktopAlerts,
     setDesktopAlerts,
-    sidebarCollapsed,
-    setSidebarCollapsed,
-    rightSidebarCollapsed,
-    setRightSidebarCollapsed,
   } = useAppState();
 
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -36,110 +36,92 @@ export function SettingsIndex() {
   }, []);
 
   return (
-    <div className="space-y-8">
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">外观</h2>
+    <div className="space-y-5">
+      <section className={SECTION}>
+        <p className="typeless-kicker">Appearance</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">Appearance</h2>
         <button
           type="button"
-          className="mt-3 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
+          className={`${SETTING_ROW} mt-4`}
           onClick={() => {
             const order: Array<"system" | "light" | "dark"> = ["system", "light", "dark"];
             const i = order.indexOf(
               theme === "system" || theme === "light" || theme === "dark" ? theme : "system",
             );
             setTheme(order[(i + 1) % order.length]);
-            toast("已切换主题模式", "ok");
+            toast("Theme mode updated", "ok");
           }}
         >
-          <span className="font-medium text-ink dark:text-white">深色模式</span>
-          <span className="text-sm text-ink-muted">
-            {theme === "system" ? "跟随系统" : theme === "dark" ? "始终开启" : "始终关闭"} →
+          <span className="font-medium text-ink dark:text-onDark">Theme</span>
+          <span className="typeless-muted text-sm">
+            {theme === "system" ? "Follow System" : theme === "dark" ? "Always On" : "Always Off"} →
           </span>
-        </button>
-        <button
-          type="button"
-          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
-          onClick={() => {
-            setSidebarCollapsed(!sidebarCollapsed);
-            toast(sidebarCollapsed ? "侧栏已展开（宽屏）" : "侧栏已收起", "ok");
-          }}
-        >
-          <span className="font-medium text-ink dark:text-white">侧栏折叠</span>
-          <span className="text-sm text-ink-muted">{sidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
-        </button>
-        <button
-          type="button"
-          className="mt-2 flex w-full items-center justify-between rounded-xl border border-surface-border px-4 py-3 text-left hover:border-brand/40"
-          onClick={() => {
-            setRightSidebarCollapsed(!rightSidebarCollapsed);
-            toast(rightSidebarCollapsed ? "右侧会话栏已展开" : "右侧会话栏已收起", "ok");
-          }}
-        >
-          <span className="font-medium text-ink dark:text-white">会话栏折叠</span>
-          <span className="text-sm text-ink-muted">{rightSidebarCollapsed ? "已收起 →" : "展开中 →"}</span>
         </button>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">后端与工作区</h2>
-        <p className="mt-2 text-sm text-ink-muted">
-          以下信息来自 <code className="text-ink">GET /health</code>，与 Agent 使用同一 API 进程。
+      <section className={SECTION}>
+        <p className="typeless-kicker">Runtime</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">Backend and Workspace</h2>
+        <p className="typeless-muted mt-2 text-sm leading-6">
+          This information comes from <code className="text-ink">GET /health</code> and uses the same API process as the agent.
         </p>
         {health?.status === "ok" ? (
-          <div className="mt-3 space-y-2 rounded-xl border border-surface-border px-4 py-3 text-sm">
-            <p className="text-ink dark:text-slate-100">
-              <span className="text-ink-muted">模型：</span> {health.model ?? "—"}
+          <div className="typeless-panel-soft mt-4 space-y-2 px-4 py-3 text-sm">
+            <p className="text-ink dark:text-onDark">
+              <span className="typeless-muted">Model:</span> {health.model ?? "—"}
             </p>
-            <p className="break-all text-ink dark:text-slate-100">
-              <span className="text-ink-muted">工作区：</span> {health.workspace ?? "—"}
+            <p className="break-all text-ink dark:text-onDark">
+              <span className="typeless-muted">Workspace:</span> {health.workspace ?? "—"}
             </p>
           </div>
         ) : (
-          <p className="mt-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-ink">
-            未连接 API。请运行 <code className="rounded bg-surface-card px-1">uniflo serve</code>{" "}
-            （默认端口 8900），并确保本页通过 Vite 代理访问后端。
+          <p className="mt-4 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-ink dark:text-onDark">
+            API is not connected. Run <code className="rounded bg-[rgba(255,250,246,0.26)] px-1">uniflo serve</code>{" "}
+            (default port 8900) and make sure this page reaches the backend through the Vite proxy.
           </p>
         )}
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">AI 选项</h2>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+      <section className={SECTION}>
+        <p className="typeless-kicker">AI</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">AI Options</h2>
+        <div className={`${SETTING_ROW} mt-4`}>
           <div className="min-w-0 flex-1">
-            <p className="font-medium text-ink dark:text-white">主动建议</p>
-            <p className="text-xs text-ink-muted">AI 建议快捷短语</p>
+            <p className="font-medium text-ink dark:text-onDark">Proactive Suggestions</p>
+            <p className="typeless-muted text-xs">Show AI-suggested quick prompts</p>
           </div>
           <div className="flex shrink-0 items-center">
             <Toggle
               checked={proactiveSuggestions}
               onChange={setProactiveSuggestions}
-              ariaLabel="主动建议"
+              ariaLabel="Proactive suggestions"
             />
           </div>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+        <div className={`${SETTING_ROW} mt-2`}>
           <div className="min-w-0 flex-1">
-            <p className="font-medium text-ink dark:text-white">语音输入</p>
-            <p className="text-xs text-ink-muted">浏览器麦克风</p>
+            <p className="font-medium text-ink dark:text-onDark">Voice Input</p>
+            <p className="typeless-muted text-xs">Browser microphone</p>
           </div>
           <div className="flex shrink-0 items-center">
-            <Toggle checked={voiceInput} onChange={setVoiceInput} ariaLabel="语音输入" />
+            <Toggle checked={voiceInput} onChange={setVoiceInput} ariaLabel="Voice input" />
           </div>
         </div>
       </section>
 
-      <section className="rounded-2xl border border-surface-border bg-white p-5 dark:bg-ink">
-        <h2 className="text-lg font-semibold text-ink dark:text-white">通知</h2>
-        <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-surface-border px-4 py-3">
+      <section className={SECTION}>
+        <p className="typeless-kicker">Notice</p>
+        <h2 className="typeless-heading mt-1 text-[28px]">Notifications</h2>
+        <div className={`${SETTING_ROW} mt-4`}>
           <div className="min-w-0 flex-1">
-            <p className="font-medium leading-snug text-ink dark:text-white">桌面通知</p>
-            <p className="text-xs text-ink-muted">由浏览器控制；与后端推送无关。</p>
+            <p className="font-medium leading-snug text-ink dark:text-onDark">Desktop Notifications</p>
+            <p className="typeless-muted text-xs">Controlled by the browser; unrelated to backend push.</p>
           </div>
           <div className="flex shrink-0 items-center">
-            <Toggle checked={desktopAlerts} onChange={setDesktopAlerts} ariaLabel="桌面通知" />
+            <Toggle checked={desktopAlerts} onChange={setDesktopAlerts} ariaLabel="Desktop notifications" />
           </div>
         </div>
-        <p className="mt-4 text-center text-xs text-ink-muted">Uniflo Web · 本地前端</p>
+        <p className="typeless-muted mt-4 text-center text-xs">Uniflo Web · Local Frontend</p>
       </section>
     </div>
   );

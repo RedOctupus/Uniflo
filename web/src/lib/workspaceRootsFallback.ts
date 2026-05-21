@@ -1,33 +1,33 @@
 import type { WorkspaceRootInfo } from "@/lib/api";
 
-/** 与后端内置 id 一致；API 不可用时仍可选根（与 uniflo serve 中 handle_workspace_roots 文案对齐） */
+/** Matches backend builtin ids so roots remain selectable when the API is unavailable. */
 export const FALLBACK_BUILTIN_ROOTS: WorkspaceRootInfo[] = [
   {
     id: "workspace",
     source: "builtin",
-    label: "AI 默认工作区",
-    description: "助手和技能共用的主工作目录（最常用）",
+    label: "AI default workspace",
+    description: "Primary working directory shared by assistants and skills",
     path: "",
   },
   {
     id: "media",
     source: "builtin",
-    label: "聊天与上传缓存",
-    description: "对话里上传的文件、图片等媒体缓存",
+    label: "Chat and upload cache",
+    description: "Cached files, images, and media uploaded in conversations",
     path: "",
   },
   {
     id: "data",
     source: "builtin",
-    label: "程序数据目录",
-    description: "Uniflo 在本机的数据与配置存储",
+    label: "Application data directory",
+    description: "Local Uniflo data and configuration storage",
     path: "",
   },
   {
     id: "home",
     source: "builtin",
-    label: "我的用户文件夹",
-    description: "当前登录用户的家目录（桌面、文档等常见位置）",
+    label: "My home folder",
+    description: "Home directory for the current user, including Desktop and Documents",
     path: "",
   },
 ];

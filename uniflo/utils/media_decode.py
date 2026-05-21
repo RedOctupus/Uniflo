@@ -15,8 +15,10 @@ from pathlib import Path
 
 from uniflo.utils.helpers import safe_filename
 
-DEFAULT_MAX_BYTES = 10 * 1024 * 1024
-MAX_FILE_SIZE = DEFAULT_MAX_BYTES
+# API multipart（/v1/chat/completions、工作区上传）与默认 base64 解码共用上限。
+# 须与 ``uniflo.api.server.create_app`` 的 ``client_max_size`` 协调（整段请求体须能读完）。
+MAX_FILE_SIZE = 200 * 1024 * 1024
+DEFAULT_MAX_BYTES = MAX_FILE_SIZE
 
 _DATA_URL_RE = re.compile(r"^data:([^;]+);base64,(.+)$", re.DOTALL)
 
@@ -35,7 +37,7 @@ def save_base64_data_url(
 
     Returns the absolute path on success, ``None`` when the URL shape or the
     base64 payload itself is malformed. Raises :class:`FileSizeExceeded`
-    when the decoded payload is larger than ``max_bytes`` (default 10 MB).
+    when the decoded payload is larger than ``max_bytes`` (default ``MAX_FILE_SIZE``).
     """
     m = _DATA_URL_RE.match(data_url)
     if not m:

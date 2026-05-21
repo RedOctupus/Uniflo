@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   addWorkspaceFileContext,
+  confirmWorkspacePlan,
   confirmWorkspaceContext,
   deletePlanStep,
   createTaskWorkspace,
@@ -37,6 +38,7 @@ import type { WorkspaceUndoHistoryItem } from "@/lib/api";
 import { useWorkspaceRoots } from "@/hooks/useWorkspaceRoots";
 import { FALLBACK_BUILTIN_ROOTS } from "@/lib/workspaceRootsFallback";
 import { StorageFileBrowser } from "@/pages/Storage";
+import { WorkflowPanel } from "@/pages/WorkflowStudio";
 import { WorkspaceChatPanel } from "@/components/WorkspaceChatPanel";
 import { BrandLogoAnimated } from "@/components/BrandLogo";
 import { CURRENT_TASK_WORKSPACE_KEY } from "@/lib/sessionTaskWorkspace";
@@ -49,35 +51,46 @@ import {
   ledgerTodoProgress,
 } from "@/lib/workspaceLedgerMirrorUtils";
 
-type WorkspaceTab = "overview" | "context" | "plan" | "runs" | "files";
+type WorkspaceTab = "overview" | "context" | "workflow" | "runs" | "files";
 
 const TABS: Array<{ id: WorkspaceTab; label: string }> = [
-  { id: "overview", label: "总览" },
-  { id: "context", label: "上下文" },
-  { id: "plan", label: "计划" },
-  { id: "runs", label: "运行" },
-  { id: "files", label: "资料" },
+  { id: "overview", label: "Overview" },
+  { id: "workflow", label: "Studio" },
+  { id: "context", label: "Context" },
+  { id: "files", label: "Files" },
 ];
 
 /** 与 AI Home 主对话栏同一套：外层磨砂 + 内层低对比暖色描边（避免「铁框白板」） */
-const WS_PAGE_SHELL =
-  "rounded-panel border border-warmBorder bg-[rgba(250,249,245,0.75)] backdrop-blur-md shadow-sm dark:border-warmBorder/45 dark:bg-[rgba(30,28,26,0.58)] dark:backdrop-blur-md";
+const WS_PAGE_SHELL = "typeless-shell";
 const WS_CARD_PAD = "p-4";
-const WS_CARD =
-  `rounded-card border border-warmBorder/80 bg-white/95 shadow-card dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none ${WS_CARD_PAD}`;
-const WS_ASIDE =
-  "rounded-card border border-warmBorder/80 bg-[rgba(255,255,253,0.82)] p-3 shadow-card backdrop-blur-sm dark:border-warmBorder/22 dark:bg-[rgba(40,38,34,0.55)] dark:shadow-none";
-const WS_CARD_LOOSE =
-  "rounded-card border border-warmBorder/80 bg-white/95 p-8 shadow-card dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none";
+const WS_CARD = `typeless-panel ${WS_CARD_PAD}`;
+const WS_ASIDE = "typeless-panel p-3";
+const WS_CARD_LOOSE = "typeless-panel p-8";
+const WORKSPACE_TASKS_COLLAPSED_KEY = "uniflo.workspaceTasksCollapsed";
 /** 任务列表单行卡片（无内边距，由内部 button 负责 padding） */
-const WS_LIST_ROW_IDLE =
-  "rounded-card border border-warmBorder/80 bg-white/95 shadow-card transition hover:border-brand/35 dark:border-warmBorder/20 dark:bg-[rgba(40,38,34,0.78)] dark:backdrop-blur-sm dark:shadow-none dark:hover:border-brand/45 p-0 overflow-hidden";
+const WS_LIST_ROW_IDLE = "typeless-row p-0 overflow-hidden";
 
 function loadCurrentWorkspaceId(): string {
   try {
     return localStorage.getItem(CURRENT_TASK_WORKSPACE_KEY) || "";
   } catch {
     return "";
+  }
+}
+
+function loadWorkspaceTasksCollapsed(): boolean {
+  try {
+    return localStorage.getItem(WORKSPACE_TASKS_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function persistWorkspaceTasksCollapsed(collapsed: boolean): void {
+  try {
+    localStorage.setItem(WORKSPACE_TASKS_COLLAPSED_KEY, collapsed ? "true" : "false");
+  } catch {
+    // ignore unavailable storage
   }
 }
 
@@ -94,7 +107,7 @@ function formatDate(value?: string | number | null): string {
   if (!value) return "—";
   const date = typeof value === "number" ? new Date(value * 1000) : new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("zh-CN", {
+  return date.toLocaleString("en-US", {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -107,7 +120,7 @@ function formatUndoAt(iso: string | null): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString("zh-CN", {
+  return date.toLocaleString("en-US", {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -122,66 +135,73 @@ function statusClass(status: string): string {
   if (status === "completed")
     return "border-success/30 bg-success/10 text-success dark:border-success/30 dark:bg-success/10 dark:text-success";
   if (status === "archived")
-    return "border-surface-border bg-surface-card text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/65";
+    return "border-warmBorder bg-[rgba(255,250,246,0.26)] text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/65";
   if (status === "blocked" || status === "failed")
     return "border-danger/30 bg-danger/10 text-danger dark:border-danger/30 dark:bg-danger/10 dark:text-danger";
   if (status === "draft")
     return "border-warn/30 bg-warn/15 text-ink dark:border-warn/30 dark:bg-warn/15 dark:text-onDark";
-  return "border-brand/30 bg-brand/10 text-brand dark:border-brand/30 dark:bg-brand/10 dark:text-brand";
+  return "border-[#24368f]/30 bg-[#2436bd]/10 text-[#24368f] dark:border-[#24368f]/30 dark:bg-[#2436bd]/10 dark:text-[#24368f]";
 }
 
 function statusLabel(status: string): string {
   const map: Record<string, string> = {
-    draft: "草稿",
-    active: "进行中",
-    completed: "已完成",
-    archived: "已归档",
-    blocked: "受阻",
-    running: "运行中",
-    succeeded: "成功",
-    failed: "失败",
-    created: "已创建",
-    done: "已完成",
-    pending: "待处理",
-    unknown: "未知",
+    draft: "Draft",
+    active: "In Progress",
+    completed: "Completed",
+    archived: "Archived",
+    blocked: "Blocked",
+    running: "Running",
+    succeeded: "Succeeded",
+    failed: "Failed",
+    created: "Created",
+    done: "Done",
+    pending: "Pending",
+    unknown: "Unknown",
   };
   return map[status] ?? status;
 }
 
 /** 运行轨迹事件 → 面向用户的短标题（中文） */
 const TRACE_STEP_TITLES: Record<string, string> = {
-  run_created: "已开启本轮处理",
-  agent_started: "助手开始推理",
-  run_succeeded: "本轮已成功结束",
-  run_failed: "本轮遇到问题",
-  tool_calls_planned: "准备调用工具",
-  tool_calls_finished: "工具调用已完成",
-  asset_search_prioritized: "先找资料，再执行其他步骤",
-  skill_read_planned: "读取技能说明",
-  workflow_planned: "整理工作流步骤",
-  workflow_app_rendered: "生成工作流界面",
-  workspace_created: "创建了任务工作区",
-  workspace_run_attached: "已挂到当前任务",
-  workspace_context_resolved: "载入任务上下文",
-  context_added: "补充了上下文",
+  run_created: "Run started",
+  agent_started: "Assistant reasoning started",
+  run_succeeded: "Run completed successfully",
+  run_failed: "Run encountered an issue",
+  tool_calls_planned: "Tool calls planned",
+  tool_calls_finished: "Tool calls finished",
+  asset_search_prioritized: "Asset search prioritized",
+  skill_read_planned: "Skill guide queued",
+  workflow_planned: "Workflow planned",
+  workflow_app_rendered: "Workflow UI rendered",
+  workflow_run_created: "Workflow run created",
+  workflow_step_started: "Workflow step started",
+  workflow_step_completed: "Workflow step completed",
+  workflow_step_failed: "Workflow step failed",
+  workflow_step_blocked: "Workflow step blocked",
+  workflow_step_waiting_user: "Waiting for user input",
+  workflow_run_completed: "Workflow completed",
+  workspace_created: "Task workspace created",
+  workspace_run_attached: "Run attached to task",
+  workspace_context_resolved: "Task context loaded",
+  context_added: "Context added",
 };
 
 /** 工具/能力内部名 → 简短中文 */
 const TOOL_FRIENDLY: Record<string, string> = {
-  assets: "资料检索",
-  workflow: "工作流",
-  read_file: "读文件",
-  write_file: "写文件",
-  exec: "执行命令",
-  my: "自定义技能",
-  ask_user: "向你确认",
-  grep: "内容搜索",
-  list_dir: "列出目录",
-  glob: "按规则找文件",
-  search: "搜索",
-  summarize: "摘要",
-  web_fetch: "抓取网页",
-  web_search: "联网搜索",
+  assets: "Asset search",
+  workflow: "Workflow",
+  read_file: "Read file",
+  write_file: "Write file",
+  exec: "Run command",
+  my: "Custom skill",
+  ask_user: "Ask user",
+  grep: "Content search",
+  list_dir: "List directory",
+  glob: "Pattern file search",
+  search: "Search",
+  summarize: "Summarize",
+  web_fetch: "Fetch webpage",
+  web_search: "Web search",
 };
 
 function humanizeIdentifier(raw: string): string {
@@ -218,7 +238,7 @@ function traceEventSubtitle(
 
   if (type === "tool_calls_planned") {
     const labels = tracePlannedToolNames(data).map(friendlyToolLabel);
-    if (labels.length) return labels.join("、");
+    if (labels.length) return labels.join(", ");
 
     return null;
   }
@@ -227,16 +247,16 @@ function traceEventSubtitle(
     const namesRaw = data.deferred_tool_names;
     if (Array.isArray(namesRaw) && namesRaw.length > 0) {
       const labels = namesRaw.map((n) => friendlyToolLabel(String(n)));
-      return `稍后将执行：${labels.join("、")}`;
+      return `Next up: ${labels.join(", ")}`;
     }
     const count = data.deferred_tool_count;
-    if (typeof count === "number" && count > 0) return `另有 ${count} 步稍后进行`;
+    if (typeof count === "number" && count > 0) return `${count} more step(s) queued`;
     return null;
   }
 
   if (type === "workspace_context_resolved") {
     const refs = data.context_refs;
-    if (Array.isArray(refs)) return `共 ${refs.length} 条引用`;
+    if (Array.isArray(refs)) return `${refs.length} reference(s)`;
     return null;
   }
 
@@ -250,7 +270,7 @@ function traceEventSubtitle(
   }
 
   if (type === "workspace_created" && typeof data.status === "string") {
-    return data.status === "draft" ? "草稿任务" : null;
+    return data.status === "draft" ? "Draft task" : null;
   }
 
   if (type === "run_failed" && typeof data.error === "string" && data.error) {
@@ -259,7 +279,7 @@ function traceEventSubtitle(
 
   if (type === "tool_calls_finished") {
     const results = data.tool_results;
-    if (Array.isArray(results) && results.length > 0) return `本轮共 ${results.length} 项`;
+    if (Array.isArray(results) && results.length > 0) return `${results.length} item(s) in this run`;
     return null;
   }
 
@@ -272,6 +292,19 @@ function traceEventSubtitle(
   if (type === "workflow_app_rendered") {
     if (typeof data.name === "string" && data.name.trim()) return data.name.trim();
     if (typeof data.path === "string" && data.path.trim()) return data.path.trim();
+    return null;
+  }
+
+  if (type.startsWith("workflow_step_")) {
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    const stepId = typeof data.step_id === "string" ? data.step_id.trim() : "";
+    const err = typeof data.error === "string" ? data.error.trim() : "";
+    return err ? `${stepId || name} · ${err}` : name || stepId || null;
+  }
+
+  if (type === "workflow_run_created" || type === "workflow_run_completed") {
+    if (typeof data.plan_id === "string" && data.plan_id.trim()) return data.plan_id.trim();
+    if (typeof data.final_output === "string" && data.final_output.trim()) return data.final_output.slice(0, 120);
     return null;
   }
 
@@ -321,26 +354,26 @@ function contextMeta(ref: TaskWorkspaceContextRef): Record<string, unknown> {
 }
 
 function contextEntryLabel(value: unknown): string {
-  if (value === "directory") return "文件夹";
-  if (value === "file") return "文件";
+  if (value === "directory") return "Folder";
+  if (value === "file") return "File";
   return "";
 }
 
 /** 上下文引用类型 → 列表上的中文标签 */
 function contextKindLabel(kind: string): string {
   const m: Record<string, string> = {
-    run: "历史对话",
-    memory: "记忆",
-    asset: "资料",
+    run: "Run history",
+    memory: "Memory",
+    asset: "Asset",
   };
   return m[kind] ?? humanizeIdentifier(kind);
 }
 
 function contextRefStatusLabel(status: string): string {
   const m: Record<string, string> = {
-    recommended: "待确认",
-    confirmed: "已采用",
-    rejected: "已忽略",
+    recommended: "Pending",
+    confirmed: "Adopted",
+    rejected: "Ignored",
   };
   return m[status] ?? status;
 }
@@ -349,7 +382,7 @@ function contextRefStatusChipClass(status: string): string {
   if (status === "confirmed")
     return "border-success/30 bg-success/10 text-success dark:border-success/30 dark:bg-success/10 dark:text-success";
   if (status === "rejected")
-    return "border-ink-muted/25 bg-surface-card text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/60";
+    return "border-ink-muted/25 bg-[rgba(255,250,246,0.26)] text-ink-muted dark:border-night-border dark:bg-night-soft dark:text-onDark/60";
   return "border-warn/35 bg-warn/10 text-ink dark:border-warn/35 dark:bg-warn/10 dark:text-onDark";
 }
 
@@ -357,25 +390,25 @@ function localizeContextTitle(kind: string, title: string | null | undefined): s
   const t = (title || "").trim();
   if (kind === "memory") {
     const lower = t.toLowerCase();
-    if (lower === "long-term memory") return "长期记忆";
-    if (lower === "user preferences") return "用户偏好";
-    if (lower === "assistant stance") return "助手风格";
-    if (lower === "recent history") return "近期记录";
+    if (lower === "long-term memory") return "Long-term Memory";
+    if (lower === "user preferences") return "User Preferences";
+    if (lower === "assistant stance") return "Assistant Stance";
+    if (lower === "recent history") return "Recent History";
   }
   if (!t) {
-    if (kind === "run") return "历史助手回复";
-    if (kind === "memory") return "记忆片段";
-    if (kind === "asset") return "资料条目";
-    return "上下文";
+    if (kind === "run") return "Previous Assistant Reply";
+    if (kind === "memory") return "Memory Snippet";
+    if (kind === "asset") return "Asset Entry";
+    return "Context";
   }
   return t;
 }
 
 function contextCardHint(kind: string): string {
-  if (kind === "run") return "来自此前某次助手回复。点「采用」后会在本轮任务里一并提供给模型。";
-  if (kind === "memory") return "来自本地记忆文件中的节选。采用后注入本轮上下文。";
-  if (kind === "asset") return "工作区内的文件或目录。采用后作为资料注入上下文。";
-  return "采用后会计入本轮任务的上下文。";
+  if (kind === "run") return "From a previous assistant reply. Click Adopt to include it in this run.";
+  if (kind === "memory") return "Excerpt from local memory files. Adopted items are injected into this run context.";
+  if (kind === "asset") return "File or directory inside the workspace. Adopted items are injected as context assets.";
+  return "Adopted items will be included in this run context.";
 }
 
 function collapseContextWhitespace(s: string): string {
@@ -387,7 +420,7 @@ function formatStepLastRunAt(iso: string | null | undefined): string {
   if (!raw) return "";
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
-  return d.toLocaleString("zh-CN", {
+  return d.toLocaleString("en-US", {
     dateStyle: "short",
     timeStyle: "short",
     timeZone: "Asia/Shanghai",
@@ -512,12 +545,12 @@ function buildTodosByStepMap(ws: TaskWorkspaceRecord): Map<string, TaskWorkspace
 function WorkspaceEmptyState({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="particle-readable-surface flex min-h-[420px] flex-col items-center justify-center rounded-panel border border-dashed border-warmBorder/70 px-6 text-center dark:border-warmBorder/40">
-      <p className="text-base font-semibold text-ink dark:text-onDark">还没有任务工作区</p>
+      <p className="text-base font-semibold text-ink dark:text-onDark">No task workspace yet</p>
       <p className="mt-2 max-w-md text-sm text-ink-muted dark:text-onDark/75">
-        创建一个任务工作区后，系统会推荐可选上下文、计划与 todos，运行记录和结果也会汇总在这里。
+        After you create a task workspace, the system will suggest context, plans, and todos. Run history and results will also be aggregated here.
       </p>
       <button type="button" className="btn-brand mt-5" onClick={onCreate}>
-        新建任务
+        New Task
       </button>
     </div>
   );
@@ -538,28 +571,28 @@ function CreateWorkspacePanel({
   return (
     <div className={WS_CARD}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-ink dark:text-onDark">新建任务工作区</h2>
+        <h2 className="text-base font-semibold text-ink dark:text-onDark">Create Task Workspace</h2>
         <button type="button" className="text-sm text-ink-muted hover:text-ink" onClick={onCancel}>
-          取消
+          Cancel
         </button>
       </div>
       <div className="mt-4 space-y-3">
         <label className="block">
-          <span className="text-xs font-medium text-ink-muted">标题</span>
+          <span className="text-xs font-medium text-ink-muted">Title</span>
           <input
-            className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+            className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="客户方案整理"
+            placeholder="Client proposal prep"
           />
         </label>
         <label className="block">
-          <span className="text-xs font-medium text-ink-muted">目标</span>
+          <span className="text-xs font-medium text-ink-muted">Goal</span>
           <textarea
-            className="mt-1 min-h-24 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+            className="mt-1 min-h-24 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
-            placeholder="根据会议记录和客户资料，生成下一次客户方案。"
+            placeholder="Prepare the next client proposal based on meeting notes and client materials."
           />
         </label>
       </div>
@@ -569,7 +602,7 @@ function CreateWorkspacePanel({
         disabled={busy || !goal.trim()}
         onClick={() => onCreate({ title: title.trim() || undefined, goal: goal.trim() })}
       >
-        {busy ? "创建中..." : "创建并发现上下文"}
+        {busy ? "Creating..." : "Create and discover context"}
       </button>
     </div>
   );
@@ -664,7 +697,7 @@ function WorkspaceCard({
       className={[
         "flex min-w-0 transition",
         active
-          ? "rounded-card border border-brand bg-surfaceSoft shadow-card ring-1 ring-brand/25 dark:bg-[rgba(40,38,34,0.82)] dark:border-brand dark:backdrop-blur-sm p-0 overflow-hidden"
+          ? "typeless-tab-active flex min-w-0 overflow-hidden p-0"
           : WS_LIST_ROW_IDLE,
       ].join(" ")}
     >
@@ -698,15 +731,15 @@ function WorkspaceCard({
                 }
               }}
               onBlur={saveRename}
-              className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark bg-transparent border-b border-brand/50 focus:outline-none focus:ring-0 px-0.5"
+              className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark bg-transparent border-b border-[#24368f]/50 focus:outline-none focus:ring-0 px-0.5"
               onClick={(e) => e.stopPropagation()}
             />
           ) : (
             <div className="group/title min-w-0 flex items-center gap-1">
               <span
-                className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark cursor-pointer hover:underline decoration-brand/50"
+                className="min-w-0 truncate text-sm font-semibold text-ink dark:text-onDark cursor-pointer hover:underline decoration-[#24368f]/50"
                 onClick={startRename}
-                title="点击编辑任务名称"
+                title="Click to edit task name"
               >
                 {workspaceListLabel(workspace)}
               </span>
@@ -714,8 +747,8 @@ function WorkspaceCard({
                 <button
                   type="button"
                   onClick={startRename}
-                  className="opacity-0 group-hover/title:opacity-100 shrink-0 p-0.5 rounded hover:bg-surface-border/50 transition-opacity"
-                  title="编辑任务名称"
+                  className="opacity-0 group-hover/title:opacity-100 shrink-0 p-0.5 rounded hover:bg-warmBorder/50 transition-opacity"
+                  title="Edit task name"
                 >
                   <svg className="w-3 h-3 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -737,11 +770,11 @@ function WorkspaceCard({
         <button
           type="button"
           disabled={deleting}
-          title="删除此任务"
+          title="Delete this task"
           onClick={onDelete}
           className="rounded-md px-2 py-1 text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40 dark:text-danger"
         >
-          {deleting ? "…" : "删除"}
+          {deleting ? "..." : "Delete"}
         </button>
       </div>
     </div>
@@ -806,51 +839,51 @@ function OverviewPanel({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               rows={4}
-              className="w-full resize-y rounded-md border border-brand/50 bg-transparent px-3 py-2 text-sm leading-6 text-ink focus:outline-none focus:ring-2 focus:ring-brand/40 dark:text-onDark"
+              className="w-full resize-y rounded-md border border-[#24368f]/50 bg-transparent px-3 py-2 text-sm leading-6 text-ink focus:outline-none focus:ring-2 focus:ring-[#24368f]/40 dark:text-onDark"
             />
             <div className="flex gap-2">
               <button
                 type="button"
                 disabled={saving || !draft.trim()}
                 onClick={() => void saveEdit()}
-                className="rounded-md bg-brand px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                className="rounded-md bg-[#2436bd] px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
               >
-                {saving ? "保存中…" : "保存"}
+                {saving ? "Saving..." : "Save"}
               </button>
               <button
                 type="button"
                 onClick={cancelEdit}
-                className="rounded-md border border-surface-border px-3 py-1 text-xs text-ink-muted dark:border-night-border dark:text-onDark/60"
+                className="rounded-md border border-warmBorder px-3 py-1 text-xs text-ink-muted dark:border-night-border dark:text-onDark/60"
               >
-                取消
+                Cancel
               </button>
             </div>
           </div>
         ) : (
           <div className="group relative">
             <p className="max-w-3xl text-sm leading-6 text-ink-muted dark:text-onDark/70">
-              {displayGoal || <span className="italic opacity-50">暂无任务描述</span>}
+              {displayGoal || <span className="italic opacity-50">No task description yet</span>}
             </p>
             <button
               type="button"
               onClick={startEdit}
-              className="mt-2 text-xs text-brand opacity-0 transition group-hover:opacity-100"
+              className="mt-2 text-xs text-[#24368f] opacity-0 transition group-hover:opacity-100"
             >
-              编辑
+              Edit
             </button>
           </div>
         )}
       </section>
-      <MetricCard label="待参考（未确认）" value={String(recommended)} hint="推荐列表里待处理" />
-      <MetricCard label="已采用上下文" value={String(confirmed)} hint="会提供给模型" />
-      <MetricCard label="Todos" value={`${progress.done}/${progress.total}`} hint="已完成 / 总数" />
+      <MetricCard label="Pending References" value={String(recommended)} hint="Items waiting in suggested list" />
+      <MetricCard label="Adopted Context" value={String(confirmed)} hint="Will be provided to the model" />
+      <MetricCard label="Todos" value={`${progress.done}/${progress.total}`} hint="Completed / Total" />
       <MetricCard
-        label="最近 Run"
+        label="Latest Run"
         value={latestRun?.status ? ledgerRunStatusLabel(latestRun.status) : "—"}
         hint={ledgerLatestRunCaption(ledger)}
       />
       <section className={`${WS_CARD} lg:col-span-2`}>
-        <h3 className="text-sm font-semibold text-ink dark:text-onDark">下一步</h3>
+        <h3 className="text-sm font-semibold text-ink dark:text-onDark">Next Steps</h3>
         <div className="mt-3 space-y-2 text-sm text-ink-muted">
           {nextOverviewLines.map((line, i) => (
             <p key={i}>{line}</p>
@@ -858,10 +891,10 @@ function OverviewPanel({
         </div>
       </section>
       <section className={`${WS_CARD} lg:col-span-2`}>
-        <h3 className="text-sm font-semibold text-ink dark:text-onDark">结果</h3>
+        <h3 className="text-sm font-semibold text-ink dark:text-onDark">Results</h3>
         <div className="mt-3 space-y-2">
           {overviewResultRefs.length === 0 ? (
-            <p className="text-sm text-ink-muted">暂无结果引用。</p>
+            <p className="text-sm text-ink-muted">No result references yet.</p>
           ) : (
             overviewResultRefs.slice(0, 4).map((result) => (
               <p key={result.id} className="truncate text-sm text-ink-muted">
@@ -915,27 +948,27 @@ function ContextPanel({
       />
       <div className="grid gap-4 xl:grid-cols-2">
         <ContextGroup
-          title="推荐"
-          sectionHint="系统根据你的任务描述自动匹配的候选（如历史助手回复、记忆节选等）。请只采用对当前任务有用的条目。"
-          emptyHint="暂无待确认项。新建或刷新工作区后可能出现。"
+          title="Suggested"
+          sectionHint="Candidates auto-matched from your task description (for example previous assistant replies or memory excerpts). Adopt only entries useful for the current task."
+          emptyHint="No pending items. New suggestions may appear after creating or refreshing the workspace."
           refs={ledger.recommended_context_refs}
           busyRefId={busyRefId}
           onConfirm={onConfirm}
           onReject={onReject}
         />
         <ContextGroup
-          title="已确认"
-          sectionHint="已纳入本轮上下文的条目。长期记忆文件（MEMORY / USER / SOUL）会在每次打开工作区对话时自动同步为此处「已采用」；若某条记忆不适用，可在卡片上选「不需要」排除，且不会再次自动加回。"
-          emptyHint="尚未采用任何推荐项。可在左侧「推荐」中点击「采用」。"
+          title="Confirmed"
+          sectionHint="Entries included in current context. Long-term memory files (MEMORY / USER / SOUL) sync here as Adopted whenever the workspace chat opens. If an entry is not applicable, choose Ignore on the card and it will not be auto-added again."
+          emptyHint="No suggested items adopted yet. Click Adopt from the Suggested list."
           refs={ledger.confirmed_context_refs}
           busyRefId={busyRefId}
           onConfirm={onConfirm}
           onReject={onReject}
         />
         <ContextGroup
-          title="已忽略"
-          sectionHint="此处为已标记为不需要的条目，便于以后核对；仍可重新采用。"
-          emptyHint="没有已忽略的条目。"
+          title="Ignored"
+          sectionHint="Entries marked as not needed are listed here for later review; you can still re-adopt them."
+          emptyHint="No ignored entries."
           refs={rejected}
           busyRefId={busyRefId}
           onConfirm={onConfirm}
@@ -999,7 +1032,7 @@ function AddContextPanel({
     try {
       await lockWorkspaceRoot(workspaceId, rootId);
       onRootLocked();
-      toast(`资料目录已锁定：${selectedRoot?.label ?? rootId}`, "ok");
+      toast(`Asset root locked: ${selectedRoot?.label ?? rootId}`, "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1013,7 +1046,7 @@ function AddContextPanel({
       await unlockWorkspaceRoot(workspaceId);
       setShowUnlockConfirm(false);
       onRootLocked();
-      toast("资料目录已解锁", "ok");
+      toast("Asset root unlocked", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1024,7 +1057,7 @@ function AddContextPanel({
   const addManualPath = async () => {
     const path = manualPath.trim();
     if (!path) {
-      toast("请输入要加入上下文的相对路径", "info");
+      toast("Please enter a relative path to add to context", "info");
       return;
     }
     setBusy(true);
@@ -1032,7 +1065,7 @@ function AddContextPanel({
       await addWorkspaceFileContext(workspaceId, { root: rootId, paths: [path], status: "confirmed" });
       setManualPath("");
       onContextAdded();
-      toast("上下文已加入", "ok");
+      toast("Context added", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1048,7 +1081,7 @@ function AddContextPanel({
       await uploadWorkspaceContextFiles(workspaceId, selected, "confirmed");
       if (fileInputRef.current) fileInputRef.current.value = "";
       onContextAdded();
-      toast(`已上传并加入 ${selected.length} 个文件`, "ok");
+      toast(`Uploaded and added ${selected.length} file(s)`, "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1059,7 +1092,7 @@ function AddContextPanel({
   const addCustomRoot = async () => {
     const path = customPath.trim();
     if (!path) {
-      toast("请输入资料目录的本机绝对路径", "info");
+      toast("Please enter the local absolute path of the asset root", "info");
       return;
     }
     setRootBusy(true);
@@ -1073,7 +1106,7 @@ function AddContextPanel({
       setCustomPath("");
       setShowCustomRoot(false);
       refetchRoots();
-      toast("资料目录已添加", "ok");
+      toast("Asset root added", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1087,7 +1120,7 @@ function AddContextPanel({
       await deleteWorkspaceRoot(id);
       if (rootId === id) setRootId("workspace");
       refetchRoots();
-      toast("资料目录已删除", "ok");
+      toast("Asset root removed", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1096,21 +1129,21 @@ function AddContextPanel({
   };
 
   return (
-    <section className="rounded-lg border border-brand/20 bg-surface-card p-4 dark:bg-night-soft">
+    <section className="rounded-lg border border-[#24368f]/20 bg-[rgba(255,250,246,0.26)] p-4 dark:bg-night-soft">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-ink dark:text-onDark">添加上下文</h3>
+          <h3 className="text-sm font-semibold text-ink dark:text-onDark">Add Context</h3>
           <p className="mt-1 text-xs leading-5 text-ink-muted">
-            可以上传文件，也可以填写资料根目录下的文件或文件夹路径。文件夹会作为一个目录引用加入，不会在 v1 自动展开。
+            You can upload files, or provide a file/folder path under the selected asset root. Folders are added as directory references and are not auto-expanded in v1.
           </p>
         </div>
         <button
           type="button"
-          className="rounded-lg border border-brand/30 bg-white px-3 py-2 text-sm font-semibold text-brand disabled:opacity-50 panel-night"
+          className="rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-3 py-2 text-sm font-semibold text-[#24368f] disabled:opacity-50 panel-night"
           disabled={busy}
           onClick={() => fileInputRef.current?.click()}
         >
-          上传文件
+          Upload Files
         </button>
       </div>
       <input
@@ -1123,49 +1156,49 @@ function AddContextPanel({
       <div
         className={`mt-4 rounded-lg border px-3 py-2 text-xs leading-5 ${
           lockedRootId
-            ? "border-brand/40 bg-brand/5 dark:bg-brand/10"
-            : "border-surface-border bg-white dark:bg-night-soft"
+            ? "border-[#24368f]/40 bg-[#2436bd]/5 dark:bg-[#2436bd]/10"
+            : "border-warmBorder bg-[rgba(255,251,246,0.76)] dark:bg-night-soft"
         }`}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1 text-ink-muted">
             <p>
-              相对路径是相对于当前选择的资料根目录：
+              Relative paths are resolved from the selected asset root:
               <span className="ml-1 font-semibold text-ink dark:text-onDark">
                 {selectedRoot?.label ?? rootId}
               </span>
               {lockedRootId && (
-                <span className="ml-2 inline-flex items-center rounded-full bg-brand/20 px-2 py-0.5 text-[11px] font-semibold text-brand">
-                  已锁定
+                <span className="ml-2 inline-flex items-center rounded-full bg-[#2436bd]/20 px-2 py-0.5 text-[11px] font-semibold text-[#24368f]">
+                  Locked
                 </span>
               )}
             </p>
             {selectedRoot?.path ? (
               <p className="mt-1">
-                当前根目录路径：
+                Current root path:
                 <code className="ml-1 break-all text-ink dark:text-onDark">{selectedRoot.path}</code>
               </p>
             ) : (
-              <p className="mt-1">当前根目录路径还在加载；如果 roots 接口失败，可去「资料」页刷新目录。</p>
+              <p className="mt-1">Current root path is still loading. If the roots API fails, refresh it from the Files page.</p>
             )}
           </div>
           {lockedRootId ? (
             <button
               type="button"
-              className="shrink-0 rounded-lg border border-brand/30 bg-white px-2.5 py-1 text-xs font-semibold text-brand disabled:opacity-50 panel-night"
+              className="shrink-0 rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-2.5 py-1 text-xs font-semibold text-[#24368f] disabled:opacity-50 panel-night"
               disabled={lockBusy}
               onClick={() => setShowUnlockConfirm(true)}
             >
-              解锁
+              Unlock
             </button>
           ) : (
             <button
               type="button"
-              className="shrink-0 rounded-lg border border-surface-border bg-white px-2.5 py-1 text-xs font-semibold text-ink-muted hover:border-brand/40 hover:text-brand disabled:opacity-50 panel-night"
+              className="shrink-0 rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-2.5 py-1 text-xs font-semibold text-ink-muted hover:border-[#24368f]/40 hover:text-[#24368f] disabled:opacity-50 panel-night"
               disabled={lockBusy}
               onClick={() => void doLockRoot()}
             >
-              {lockBusy ? "处理中..." : "锁定"}
+              {lockBusy ? "Processing..." : "Lock"}
             </button>
           )}
         </div>
@@ -1173,14 +1206,14 @@ function AddContextPanel({
       <div className="mt-4 grid gap-3 lg:grid-cols-[220px_minmax(0,1fr)_auto]">
         {/* 外层不用 label：内含删除按钮会与 <label> 默认激活行为冲突 */}
         <div className="block">
-          <span className="text-xs font-medium text-ink-muted">资料根目录</span>
+          <span className="text-xs font-medium text-ink-muted">Asset root</span>
           <div
-            className={`mt-1 flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-surface-border bg-white px-2 py-1.5 dark:bg-night-soft ${
+            className={`mt-1 flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-2 py-1.5 dark:bg-night-soft ${
               lockedRootId ? "pointer-events-none opacity-60" : ""
             }`}
           >
             {browseRoots.length === 0 ? (
-              <span className="px-2 py-1.5 text-sm text-ink-muted">加载中...</span>
+              <span className="px-2 py-1.5 text-sm text-ink-muted">Loading...</span>
             ) : (
               browseRoots.map((root) => {
                 const isCustom = (root.source ?? "builtin") === "custom";
@@ -1191,8 +1224,8 @@ function AddContextPanel({
                     key={root.id}
                     className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-sm transition-colors ${
                       isSelected
-                        ? "bg-surfaceSoft font-medium text-brand dark:bg-night"
-                        : "cursor-pointer text-ink hover:bg-surfaceSoft dark:text-onDark dark:hover:bg-night-soft"
+                        ? "bg-[rgba(255,250,246,0.30)] font-medium text-[#24368f] dark:bg-night"
+                        : "cursor-pointer text-ink hover:bg-[rgba(255,250,246,0.30)] dark:text-onDark dark:hover:bg-night-soft"
                     } ${isDeleting ? "opacity-50" : ""}`}
                     onClick={() => !isDeleting && setRootId(root.id)}
                   >
@@ -1210,7 +1243,7 @@ function AddContextPanel({
                           e.stopPropagation();
                           void removeCustomRoot(root.id);
                         }}
-                        title={`删除「${root.label}」`}
+                        title={`Delete "${root.label}"`}
                       >
                         {isDeleting ? "…" : "✕"}
                       </button>
@@ -1222,89 +1255,89 @@ function AddContextPanel({
           </div>
         </div>
         <label className="block">
-          <span className="text-xs font-medium text-ink-muted">文件 / 文件夹相对路径</span>
+          <span className="text-xs font-medium text-ink-muted">Relative file/folder path</span>
           <input
             value={manualPath}
             onChange={(event) => setManualPath(event.target.value)}
-            placeholder="docs/brief.md 或 customer-files/"
-            className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+            placeholder="docs/brief.md or customer-files/"
+            className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
           />
           <span className="mt-1 block text-[11px] text-ink-muted">
-            示例：<code>docs/brief.md</code> 或 <code>customer-files/</code>
+            Example: <code>docs/brief.md</code> or <code>customer-files/</code>
           </span>
           <span className="mt-1 block text-[11px] text-ink-muted">
-            将要加入：
+            Will be added:
             <code className="break-all text-ink dark:text-onDark">
-              {previewPath || "选择资料根目录并输入相对路径后显示完整位置"}
+              {previewPath || "Select an asset root and enter a relative path to preview the full location"}
             </code>
           </span>
         </label>
         <button
           type="button"
-          className="self-end rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          className="self-end rounded-lg bg-[#2436bd] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           disabled={busy || !manualPath.trim()}
           onClick={() => void addManualPath()}
         >
-          加入上下文
+          Add to Context
         </button>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-brand/10 pt-3">
-        <span className="text-xs text-ink-muted">不确定路径怎么填？</span>
+      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#24368f]/10 pt-3">
+        <span className="text-xs text-ink-muted">Not sure how to fill the path?</span>
         <button
           type="button"
-          className="rounded-lg border border-brand/30 bg-white px-3 py-1.5 text-xs font-semibold text-brand panel-night"
+          className="rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-3 py-1.5 text-xs font-semibold text-[#24368f] panel-night"
           onClick={onOpenFiles}
         >
-          去资料页选择文件 / 文件夹
+          Pick file/folder from Files page
         </button>
         <button
           type="button"
-          className="rounded-lg border border-surface-border bg-white px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-brand/40 hover:text-brand panel-night"
+          className="rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-[#24368f]/40 hover:text-[#24368f] panel-night"
           onClick={() => setShowCustomRoot((value) => !value)}
         >
-          添加自己的资料目录
+          Add custom asset root
         </button>
       </div>
       {showCustomRoot ? (
-        <div className="mt-3 rounded-lg border border-surface-border bg-white p-3 panel-night">
+        <div className="mt-3 rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] p-3 panel-night">
           <p className="text-xs leading-5 text-ink-muted">
-            这里定义的是“资料根目录”：后续填写的相对路径、资料页浏览和加入上下文，都会相对于这个目录。
+            This defines an "asset root". Relative paths, file browsing, and context insertion will all resolve from this directory.
           </p>
           <div className="mt-3 grid gap-3 md:grid-cols-[220px_minmax(0,1fr)_auto]">
             <label className="block">
-              <span className="text-xs font-medium text-ink-muted">显示名称</span>
+              <span className="text-xs font-medium text-ink-muted">Display name</span>
               <input
                 value={customLabel}
                 onChange={(event) => setCustomLabel(event.target.value)}
-                placeholder="客户资料 / 本次项目"
-                className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+                placeholder="Client materials / Current project"
+                className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
               />
             </label>
             <label className="block">
-              <span className="text-xs font-medium text-ink-muted">本机目录绝对路径</span>
+              <span className="text-xs font-medium text-ink-muted">Local absolute directory path</span>
               <div className="mt-1 flex gap-2">
                 <input
                   value={customPath}
                   onChange={(event) => setCustomPath(event.target.value)}
                   placeholder="/Users/me/Documents/customer-files"
-                  className="min-w-0 flex-1 rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+                  className="min-w-0 flex-1 rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
                 />
                 <button
                   type="button"
-                  className="shrink-0 rounded-lg border border-brand/30 bg-white px-3 py-2 text-sm font-semibold text-brand dark:bg-night-soft"
+                  className="shrink-0 rounded-lg border border-[#24368f]/30 bg-[rgba(255,250,246,0.34)] px-3 py-2 text-sm font-semibold text-[#24368f] dark:bg-night-soft"
                   onClick={() => setShowDirectoryPicker(true)}
                 >
-                  浏览选择
+                  Browse
                 </button>
               </div>
             </label>
             <button
               type="button"
-              className="self-end rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="self-end rounded-lg bg-[#2436bd] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
               disabled={rootBusy || !customPath.trim()}
               onClick={() => void addCustomRoot()}
             >
-              {rootBusy ? "添加中..." : "添加目录"}
+              {rootBusy ? "Adding..." : "Add Directory"}
             </button>
           </div>
         </div>
@@ -1322,26 +1355,26 @@ function AddContextPanel({
       ) : null}
       {showUnlockConfirm ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/60">
-          <div className="w-80 rounded-xl border border-surface-border bg-white p-5 shadow-xl panel-night dark:border-goldNight-muted/35">
-            <h3 className="text-sm font-semibold text-ink dark:text-onDark">确认解锁资料目录</h3>
+          <div className="w-80 rounded-xl border border-warmBorder bg-[rgba(255,251,246,0.76)] p-5 shadow-xl panel-night dark:border-goldNight-muted/35">
+            <h3 className="text-sm font-semibold text-ink dark:text-onDark">Confirm unlock asset root</h3>
             <p className="mt-2 text-xs leading-5 text-ink-muted">
-              解锁后可以切换资料根目录。此操作可撤销。
+              After unlocking, you can switch the asset root. This action can be reverted.
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                className="rounded-lg border border-surface-border bg-white px-3 py-1.5 text-sm font-semibold text-ink-muted hover:border-brand/40 dark:bg-night-soft"
+                className="rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-1.5 text-sm font-semibold text-ink-muted hover:border-[#24368f]/40 dark:bg-night-soft"
                 onClick={() => setShowUnlockConfirm(false)}
               >
-                取消
+                Cancel
               </button>
               <button
                 type="button"
-                className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+                className="rounded-lg bg-[#2436bd] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
                 disabled={lockBusy}
                 onClick={() => void doUnlockRoot()}
               >
-                {lockBusy ? "处理中..." : "确认解锁"}
+                {lockBusy ? "Processing..." : "Confirm Unlock"}
               </button>
             </div>
           </div>
@@ -1402,27 +1435,27 @@ function DirectoryPickerDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
-      <section className="flex max-h-[82vh] w-full max-w-3xl flex-col rounded-2xl border border-surface-border bg-white p-4 shadow-xl panel-night">
+      <section className="flex max-h-[82vh] w-full max-w-3xl flex-col rounded-2xl border border-warmBorder bg-[rgba(255,251,246,0.76)] p-4 shadow-xl panel-night">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h3 className="text-base font-semibold text-ink dark:text-onDark">选择资料目录</h3>
-            <p className="mt-1 text-xs text-ink-muted">从已允许的根目录开始浏览，选择一个文件夹作为新的资料根目录。</p>
+            <h3 className="text-base font-semibold text-ink dark:text-onDark">Select Asset Directory</h3>
+            <p className="mt-1 text-xs text-ink-muted">Browse from allowed roots and choose a folder as the new asset root.</p>
           </div>
           <button type="button" className="text-sm font-semibold text-ink-muted hover:text-ink" onClick={onCancel}>
-            关闭
+            Close
           </button>
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-[220px_minmax(0,1fr)]">
           <label className="block">
-            <span className="text-xs font-medium text-ink-muted">起始位置</span>
+            <span className="text-xs font-medium text-ink-muted">Start location</span>
             <select
               value={rootId}
               onChange={(event) => {
                 setRootId(event.target.value);
                 setRelPath("");
               }}
-              className="mt-1 w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand dark:bg-night-soft dark:text-onDark"
+              className="mt-1 w-full rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] px-3 py-2 text-sm text-ink outline-none focus:border-[#24368f] dark:bg-night-soft dark:text-onDark"
             >
               {roots.map((root) => (
                 <option key={root.id} value={root.id}>
@@ -1431,22 +1464,22 @@ function DirectoryPickerDialog({
               ))}
             </select>
           </label>
-          <div className="rounded-lg border border-surface-border bg-surface-card px-3 py-2 text-xs leading-5 text-ink-muted dark:bg-night-soft">
-            当前目录：
+          <div className="rounded-lg border border-warmBorder bg-[rgba(255,250,246,0.26)] px-3 py-2 text-xs leading-5 text-ink-muted dark:bg-night-soft">
+            Current directory:
             <code className="ml-1 break-all text-ink dark:text-onDark">{currentAbs || "/"}</code>
           </div>
         </div>
 
         <nav className="mt-3 flex flex-wrap items-center gap-1 text-sm">
-          <button type="button" className="font-medium text-brand hover:underline" onClick={() => setRelPath("")}>
-            根目录
+          <button type="button" className="font-medium text-[#24368f] hover:underline" onClick={() => setRelPath("")}>
+            Root
           </button>
           {crumbs.map((crumb, index) => {
             const path = crumbs.slice(0, index + 1).join("/");
             return (
               <span key={path} className="flex items-center gap-1">
                 <span className="text-ink-muted">/</span>
-                <button type="button" className="text-brand hover:underline" onClick={() => setRelPath(path)}>
+                <button type="button" className="text-[#24368f] hover:underline" onClick={() => setRelPath(path)}>
                   {crumb}
                 </button>
               </span>
@@ -1454,24 +1487,24 @@ function DirectoryPickerDialog({
           })}
         </nav>
 
-        <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-xl border border-surface-border bg-white dark:bg-night-soft">
+        <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-xl border border-warmBorder bg-[rgba(255,251,246,0.76)] dark:bg-night-soft">
           {loading ? (
-            <p className="px-4 py-8 text-center text-sm text-ink-muted">加载目录中...</p>
+            <p className="px-4 py-8 text-center text-sm text-ink-muted">Loading directories...</p>
           ) : error ? (
             <p className="px-4 py-8 text-center text-sm text-danger">{error}</p>
           ) : (
-            <div className="divide-y divide-surface-border/70">
+            <div className="divide-y divide-warmBorder/70">
               {relPath ? (
                 <button
                   type="button"
-                  className="block w-full px-4 py-3 text-left text-sm font-medium text-brand hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                  className="block w-full px-4 py-3 text-left text-sm font-medium text-[#24368f] hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                   onClick={() => setRelPath(parentPath())}
                 >
-                  ↑ 上级目录
+                  ↑ Parent directory
                 </button>
               ) : null}
               {folders.length === 0 ? (
-                <p className="px-4 py-8 text-center text-sm text-ink-muted">当前目录下没有可进入的文件夹。</p>
+                <p className="px-4 py-8 text-center text-sm text-ink-muted">No folders available in the current directory.</p>
               ) : (
                 folders.map((folder) => {
                   const nextPath = relPath ? `${relPath}/${folder.name}` : folder.name;
@@ -1479,11 +1512,11 @@ function DirectoryPickerDialog({
                     <button
                       key={folder.name}
                       type="button"
-                      className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                      className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                       onClick={() => setRelPath(nextPath)}
                     >
                       <span className="min-w-0 truncate font-medium text-ink dark:text-onDark">📁 {folder.name}</span>
-                      <span className="text-xs text-ink-muted">进入</span>
+                      <span className="text-xs text-ink-muted">Open</span>
                     </button>
                   );
                 })
@@ -1493,23 +1526,23 @@ function DirectoryPickerDialog({
         </div>
 
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-ink-muted">会选择当前正在浏览的目录，而不是列表里某个文件。</p>
+          <p className="text-xs text-ink-muted">This selects the currently browsed directory, not a specific file in the list.</p>
           <div className="flex gap-2">
-            <button type="button" className="rounded-lg border border-surface-border px-4 py-2 text-sm font-semibold text-ink-muted" onClick={onCancel}>
-              取消
+            <button type="button" className="rounded-lg border border-warmBorder px-4 py-2 text-sm font-semibold text-ink-muted" onClick={onCancel}>
+              Cancel
             </button>
             <button
               type="button"
-              className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="rounded-lg bg-[#2436bd] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
               disabled={!currentAbs}
               onClick={() =>
                 onSelect({
                   absPath: currentAbs,
-                  label: crumbs[crumbs.length - 1] ?? selectedRoot?.label ?? "资料目录",
+                  label: crumbs[crumbs.length - 1] ?? selectedRoot?.label ?? "Asset Directory",
                 })
               }
             >
-              选择当前目录
+              Select Current Directory
             </button>
           </div>
         </div>
@@ -1535,12 +1568,12 @@ function ContextGroup({
   onConfirm: (id: string) => void;
   onReject: (id: string) => void;
 }) {
-  const empty = emptyHint ?? "暂无。";
+  const empty = emptyHint ?? "None.";
   return (
     <section className={WS_CARD}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink dark:text-onDark">{title}</h3>
-        <span className="shrink-0 rounded-full bg-surface-card px-2 py-0.5 text-xs tabular-nums text-ink-muted dark:bg-night-soft dark:text-onDark/60">{refs.length}</span>
+        <span className="shrink-0 rounded-full bg-[rgba(255,250,246,0.26)] px-2 py-0.5 text-xs tabular-nums text-ink-muted dark:bg-night-soft dark:text-onDark/60">{refs.length}</span>
       </div>
       {sectionHint ? (
         <p className="mt-2 text-xs leading-relaxed text-ink-muted">{sectionHint}</p>
@@ -1565,19 +1598,19 @@ function ContextGroup({
             return (
               <article
                 key={ref.id}
-                className="rounded-xl border border-surface-border/80 bg-surface-card p-3.5 dark:bg-night-soft"
+                className="rounded-xl border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] p-3.5 dark:bg-night-soft"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm panel-night dark:text-onDark">
+                  <span className="rounded-full bg-[rgba(255,250,246,0.34)] px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm panel-night dark:text-onDark">
                     {contextKindLabel(ref.kind)}
                   </span>
                   {entryLabel ? (
-                    <span className="rounded-full bg-surfaceSoft px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
+                    <span className="rounded-full bg-[rgba(255,250,246,0.30)] px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
                       {entryLabel}
                     </span>
                   ) : null}
                   {storageRoot ? (
-                    <span className="rounded-full bg-surfaceSoft px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
+                    <span className="rounded-full bg-[rgba(255,250,246,0.30)] px-2 py-0.5 text-[11px] font-medium text-ink-muted panel-night">
                       {storageRoot}
                     </span>
                   ) : null}
@@ -1594,9 +1627,9 @@ function ContextGroup({
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-ink dark:text-onDark/90">{preview}</p>
                 ) : null}
                 {showExpand && bodySource ? (
-                  <details className="group mt-2 rounded-lg border border-surface-border/60 bg-white panel-night">
-                    <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-medium text-brand hover:underline group-open:no-underline">
-                      查看完整节选
+                  <details className="group mt-2 rounded-lg border border-warmBorder/60 bg-[rgba(255,250,246,0.34)] panel-night">
+                    <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] font-medium text-[#24368f] hover:underline group-open:no-underline">
+                      View full excerpt
                     </summary>
                     <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words px-2 pb-2 font-mono text-[11px] leading-relaxed text-ink-muted">
                       {descRaw || snippetRaw || bodySource}
@@ -1605,10 +1638,10 @@ function ContextGroup({
                 ) : null}
                 <details className="mt-2">
                   <summary className="cursor-pointer list-none text-[11px] text-ink-muted marker:content-none [&::-webkit-details-marker]:hidden">
-                    <span className="border-b border-dotted border-ink-muted/40 hover:text-ink">技术编号（可选）</span>
+                    <span className="border-b border-dotted border-ink-muted/40 hover:text-ink">Technical IDs (optional)</span>
                   </summary>
                   <p className="mt-1.5 break-all font-mono text-[10px] text-ink-muted/80">{ref.ref_id}</p>
-                  <p className="mt-0.5 font-mono text-[10px] text-ink-muted/80 opacity-70">条目 id：{ref.id}</p>
+                  <p className="mt-0.5 font-mono text-[10px] text-ink-muted/80 opacity-70">Entry ID: {ref.id}</p>
                 </details>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
@@ -1617,15 +1650,15 @@ function ContextGroup({
                     onClick={() => onConfirm(ref.id)}
                     className="rounded-lg border border-success/35 bg-success/5 px-3 py-1.5 text-xs font-semibold text-success hover:bg-success/10 disabled:opacity-40"
                   >
-                    采用
+                    Adopt
                   </button>
                   <button
                     type="button"
                     disabled={busyRefId === ref.id || ref.status === "rejected"}
                     onClick={() => onReject(ref.id)}
-                    className="rounded-lg border border-surface-border px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-danger/30 hover:text-danger disabled:opacity-40"
+                    className="rounded-lg border border-warmBorder px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-danger/30 hover:text-danger disabled:opacity-40"
                   >
-                    不需要
+                    Ignore
                   </button>
                 </div>
               </article>
@@ -1652,6 +1685,9 @@ function PlanPanel({
   onGeneratePlan,
   onRefresh,
   toast,
+  variant = "page",
+  activeStepId,
+  onFocusPlanStep,
 }: {
   workspace: TaskWorkspaceRecord;
   onToggleTodo: (todo: TaskWorkspaceTodo) => void;
@@ -1667,6 +1703,9 @@ function PlanPanel({
   onGeneratePlan: () => void;
   onRefresh: () => Promise<void>;
   toast: (m: string, t?: "ok" | "err" | "info") => void;
+  variant?: "page" | "canvasLayer";
+  activeStepId?: string;
+  onFocusPlanStep?: (step: { id: string; title: string }) => void;
 }) {
   const [expandedStepIds, setExpandedStepIds] = useState<Set<string>>(new Set());
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
@@ -1685,8 +1724,12 @@ function PlanPanel({
   const [newManualStepName, setNewManualStepName] = useState("");
   const [appendingStep, setAppendingStep] = useState(false);
   const [runningWholePlan, setRunningWholePlan] = useState(false);
+  const [confirmingPlan, setConfirmingPlan] = useState(false);
 
   const steps = planSteps(workspace);
+  const planStatus = String(workspace.execution_plan?.status ?? "draft");
+  const planConfirmed = planStatus === "confirmed";
+  const workflowRunId = String((workspace.metadata as Record<string, unknown> | undefined)?.workflow_run_id ?? "");
 
   const stepIdsKey = useMemo(() => {
     const raw = workspace.execution_plan?.steps;
@@ -1734,17 +1777,34 @@ function PlanPanel({
 
   const handleSaveStep = async (stepId: string) => {
     setSavingStepId(stepId);
-    try { await updatePlanStep(workspace.id, stepId, editValues); await onRefresh(); setEditingStepId(null); toast("步骤已保存", "ok"); }
+    try { await updatePlanStep(workspace.id, stepId, editValues); await onRefresh(); setEditingStepId(null); toast("Step saved", "ok"); }
     catch (e) { toast(e instanceof Error ? e.message : String(e), "err"); }
     finally { setSavingStepId(null); }
   };
 
+  const handleConfirmPlan = async () => {
+    setConfirmingPlan(true);
+    try {
+      await confirmWorkspacePlan(workspace.id);
+      await onRefresh();
+      toast("Plan confirmed. You can start execution now.", "ok");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    } finally {
+      setConfirmingPlan(false);
+    }
+  };
+
   const handleRunStep = async (stepId: string) => {
+    if (!planConfirmed) {
+      toast("Please confirm the plan before executing a step.", "info");
+      return;
+    }
     setRunningStepId(stepId);
     try {
       await runPlanStep(workspace.id, stepId);
       await onRefresh();
-      toast("步骤执行完成", "ok");
+      toast("Step execution completed", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1757,7 +1817,7 @@ function PlanPanel({
     try {
       await updatePlanStep(workspace.id, stepId, { last_run_output: "" });
       await onRefresh();
-      toast("已清除执行结果", "ok");
+      toast("Execution output cleared", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1813,7 +1873,7 @@ function PlanPanel({
       });
       await onRefresh();
       setLinkingTodoId(null);
-      toast("关联细项已更新", "ok");
+      toast("Linked checklist items updated", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     }
@@ -1835,13 +1895,13 @@ function PlanPanel({
   const otherTodos = useMemo(() => workspaceTodosWithoutPlanStep(workspace), [workspace]);
 
   const handleDeletePlanStep = async (stepId: string) => {
-    const ok = typeof window !== "undefined" ? window.confirm("确定删除此计划步骤？对应的计划 To-Do 会一并移除。") : true;
+    const ok = typeof window !== "undefined" ? window.confirm("Delete this plan step? Linked plan todos will be removed as well.") : true;
     if (!ok) return;
     setDeletingStepId(stepId);
     try {
       await deletePlanStep(workspace.id, stepId);
       await onRefresh();
-      toast("已删除步骤", "ok");
+      toast("Step deleted", "ok");
       setExpandedStepIds((prev) => {
         const next = new Set(prev);
         next.delete(stepId);
@@ -1862,7 +1922,7 @@ function PlanPanel({
       await appendPlanStep(workspace.id, { name, expected_output: name });
       await onRefresh();
       setNewManualStepName("");
-      toast("已添加步骤", "ok");
+      toast("Step added", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -1872,6 +1932,10 @@ function PlanPanel({
 
   const handleRunWholePlan = async () => {
     if (steps.length === 0) return;
+    if (!planConfirmed) {
+      toast("Please confirm the plan before running all steps.", "info");
+      return;
+    }
     const orderedStepIds = steps.map((s, i) => String(s.id ?? i));
     setRunningWholePlan(true);
     try {
@@ -1890,7 +1954,7 @@ function PlanPanel({
         ran++;
       }
       toast(
-        ran === 0 ? "没有待执行的步骤（当前步骤均已标记为完成）。" : `已按计划顺序连续执行 ${ran} 个步骤。`,
+        ran === 0 ? "No pending steps to execute (all current steps are marked done)." : `Executed ${ran} step(s) in plan order.`,
         "ok",
       );
     } catch (e) {
@@ -1901,7 +1965,7 @@ function PlanPanel({
     }
   };
 
-  const renderPlanStepCard = (step: Record<string, unknown>, bucket: "todo" | "finish") => {
+	  const renderPlanStepCard = (step: Record<string, unknown>, bucket: "todo" | "finish") => {
     const index = steps.indexOf(step);
     const stepId = String(step.id ?? index);
     const inTodoBucket = bucket === "todo";
@@ -1913,6 +1977,9 @@ function PlanPanel({
     const chkClosedCount = checklist.filter((c) => c.done).length;
     const chkUndoneRows = checklist.filter((c) => !c.done);
     const chkDoneRows = checklist.filter((c) => c.done);
+    const workflowStatus = String(step.workflow_status ?? "");
+    const workflowError = String(step.last_run_error ?? "").trim();
+    const teachingNote = String(step.teaching_note ?? "").trim();
 
     const runTrim = String(step.last_run_output ?? "").trim();
     const preview =
@@ -1923,17 +1990,25 @@ function PlanPanel({
             .find((s) => s.length > 0) ?? "";
     const stepTodoDone = primaryTodo ? todoDoneStatus(primaryTodo.status) : false;
     const canOneClickRun = inTodoBucket && !stepTodoDone;
+    const stepTitle = String(step.name ?? step.id ?? "Step");
+    const isActiveStep = activeStepId === stepId;
+    const focusPlanStep = () => onFocusPlanStep?.({ id: stepId, title: stepTitle });
     return (
-      <article key={stepId} className="overflow-hidden rounded-lg border border-surface-border/80 bg-surface-card dark:bg-night-soft">
-        <div className="flex w-full items-start gap-2 p-3 hover:bg-surfaceSoft dark:hover:bg-night transition-colors">
+      <article
+        key={stepId}
+        className={`overflow-hidden rounded-lg border bg-[rgba(255,250,246,0.26)] transition dark:bg-night-soft ${
+          isActiveStep ? "border-[#24368f]/55 ring-2 ring-[#24368f]/12" : "border-warmBorder/80"
+        }`}
+      >
+        <div className="flex w-full items-start gap-2 p-3 hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night transition-colors">
           {primaryTodo ? (
             <button
               type="button"
               disabled={busyTodoId === primaryTodo.id}
               onClick={() => onToggleTodo(primaryTodo)}
-              className={`shrink-0 pt-0.5 text-base disabled:opacity-50 ${todoDoneStatus(primaryTodo.status) ? "text-success" : primaryTodo.status === "in_progress" ? "text-brand" : "text-ink-muted"}`}
-              aria-label="切换步骤待办状态"
-              title="切换待办（To Do / 已完成）"
+              className={`shrink-0 pt-0.5 text-base disabled:opacity-50 ${todoDoneStatus(primaryTodo.status) ? "text-success" : primaryTodo.status === "in_progress" ? "text-[#24368f]" : "text-ink-muted"}`}
+              aria-label="Toggle step todo status"
+              title="Toggle todo status (To Do / Done)"
             >
               {todoDoneStatus(primaryTodo.status) ? "✓" : primaryTodo.status === "in_progress" ? "●" : "○"}
             </button>
@@ -1942,23 +2017,38 @@ function PlanPanel({
           )}
           <button
             type="button"
-            onClick={() => toggleStep(stepId)}
+            onClick={() => {
+              focusPlanStep();
+              toggleStep(stepId);
+            }}
             className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-brand">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surfaceSoft text-xs font-bold text-brand dark:bg-night-soft">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[rgba(255,250,246,0.30)] text-xs font-bold text-[#24368f] dark:bg-night-soft">
               {index + 1}
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="min-w-0 flex-1 text-sm font-semibold text-ink dark:text-onDark truncate">
-                  {String(step.name ?? step.id ?? "步骤")}
+                  {stepTitle}
                 </p>
                 {checklist.length > 0 ? (
-                  <span className="shrink-0 rounded-full border border-surface-border/80 bg-surface-card px-2 py-0.5 text-[10px] text-ink-muted dark:bg-night-soft">
-                    {chkClosedCount}/{checklist.length} 细项
+                  <span className="shrink-0 rounded-full border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] px-2 py-0.5 text-[10px] text-ink-muted dark:bg-night-soft">
+                    {chkClosedCount}/{checklist.length} items
                   </span>
                 ) : null}
                 {step.kind ? (
-                  <span className="shrink-0 rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-ink-muted dark:bg-night-soft dark:text-onDark/60">{String(step.kind)}</span>
+                  <span className="shrink-0 rounded-full bg-[rgba(255,250,246,0.26)] px-2 py-0.5 text-[11px] text-ink-muted dark:bg-night-soft dark:text-onDark/60">{String(step.kind)}</span>
+                ) : null}
+                {workflowStatus ? (
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                      workflowStatus === "completed"
+                        ? "border-success/30 bg-success/10 text-success"
+                        : workflowStatus === "failed" || workflowStatus === "blocked" || workflowStatus === "waiting_user"
+                          ? "border-danger/30 bg-danger/10 text-danger"
+                          : "border-[#24368f]/30 bg-[rgba(36,54,143,0.08)] text-[#24368f]"
+                    }`}>
+                    {workflowStatus}
+                  </span>
                 ) : null}
               </div>
               {!expanded && preview ? (
@@ -1978,56 +2068,56 @@ function PlanPanel({
                   e.stopPropagation();
                   openLinkEditor(primaryTodo, step);
                 }}
-                className="rounded-md border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted hover:border-brand/40 hover:text-ink">
-                关联细项
+                className="rounded-md border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted hover:border-[#24368f]/40 hover:text-ink">
+                Link items
               </button>
             ) : null}
             {canOneClickRun ? (
               <button
                 type="button"
-                disabled={runningStepId !== null || runningWholePlan}
+                disabled={runningStepId !== null || runningWholePlan || !planConfirmed}
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleRunStep(stepId);
                 }}
                 className="rounded-md border border-success/30 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success disabled:opacity-40">
-                {runningStepId === stepId ? "执行中" : "执行"}
+                {runningStepId === stepId ? "Running" : "Run"}
               </button>
             ) : null}
           </div>
         </div>
         {/* Expanded body */}
         {expanded && (
-          <div className="border-t border-surface-border/50 px-3 pb-3 pt-2 space-y-3">
+          <div className="border-t border-warmBorder/50 px-3 pb-3 pt-2 space-y-3">
             {editing ? (
               <div className="space-y-2">
                 <label className="block">
-                  <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">步骤名称</span>
+                  <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">Step Name</span>
                   <input type="text" value={editValues.name}
                     onChange={(e) => setEditValues((v) => ({ ...v, name: e.target.value }))}
-                    className="mt-1 w-full rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand" />
+                    className="mt-1 w-full rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                 </label>
                 <label className="block">
-                  <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">预期产出</span>
+                  <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">Expected Output</span>
                   <textarea rows={2} value={editValues.expected_output}
                     onChange={(e) => setEditValues((v) => ({ ...v, expected_output: e.target.value }))}
-                    className="mt-1 w-full resize-none rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand" />
+                    className="mt-1 w-full resize-none rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                 </label>
                 <label className="block">
-                  <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">详细说明（可选）</span>
+                  <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">Details (optional)</span>
                   <textarea rows={2} value={editValues.description}
                     onChange={(e) => setEditValues((v) => ({ ...v, description: e.target.value }))}
-                    placeholder="补充说明此步骤的具体操作…"
-                    className="mt-1 w-full resize-none rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark placeholder:text-ink-muted/60 focus:outline-none focus:ring-1 focus:ring-brand" />
+                    placeholder="Add details about what this step should do..."
+                    className="mt-1 w-full resize-none rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark placeholder:text-ink-muted/60 focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                 </label>
                 <div className="flex gap-2">
                   <button type="button" disabled={savingStepId === stepId} onClick={() => void handleSaveStep(stepId)}
-                    className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
-                    {savingStepId === stepId ? "保存中…" : "保存"}
+                    className="rounded-lg bg-[#2436bd] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
+                    {savingStepId === stepId ? "Saving..." : "Save"}
                   </button>
                   <button type="button" onClick={() => setEditingStepId(null)}
-                    className="rounded-lg border border-surface-border px-3 py-1 text-xs text-ink-muted hover:text-ink">
-                    取消
+                    className="rounded-lg border border-warmBorder px-3 py-1 text-xs text-ink-muted hover:text-ink">
+                    Cancel
                   </button>
                 </div>
               </div>
@@ -2035,24 +2125,34 @@ function PlanPanel({
               <div className="space-y-1.5">
                 {step.expected_output ? <p className="text-xs leading-5 text-ink-muted">{String(step.expected_output)}</p> : null}
                 {step.description ? <p className="text-xs leading-5 text-ink-muted/70 italic">{String(step.description)}</p> : null}
+                {teachingNote ? (
+                  <div className="rounded-lg border border-[#24368f]/20 bg-[rgba(36,54,143,0.06)] px-2.5 py-2 text-xs leading-5 text-[#24368f]">
+                    <span className="font-semibold">Teaching note:</span>{teachingNote}
+                  </div>
+                ) : null}
+                {workflowError ? (
+                  <div className="rounded-lg border border-danger/25 bg-danger/[0.06] px-2.5 py-2 text-xs leading-5 text-danger">
+                    <span className="font-semibold">Blocking reason:</span>{workflowError}
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button type="button" onClick={() => startEdit(step)}
-                    className="rounded-lg border border-surface-border px-2.5 py-1 text-xs text-ink-muted hover:border-brand/40 hover:text-ink">
-                    编辑
+                    className="rounded-lg border border-warmBorder px-2.5 py-1 text-xs text-ink-muted hover:border-[#24368f]/40 hover:text-ink">
+                    Edit
                   </button>
-                  <button type="button" disabled={runningStepId !== null || runningWholePlan} onClick={() => void handleRunStep(stepId)}
+                  <button type="button" disabled={runningStepId !== null || runningWholePlan || !planConfirmed} onClick={() => void handleRunStep(stepId)}
                     className="rounded-lg border border-success/30 bg-success/10 px-2.5 py-1 text-xs font-medium text-success disabled:opacity-40">
-                    {runningStepId === stepId ? "执行中…" : "执行"}
+                    {runningStepId === stepId ? "Running..." : "Run"}
                   </button>
                   <button type="button" disabled={deletingStepId === stepId} onClick={() => void handleDeletePlanStep(stepId)}
-                    className="rounded-lg border border-surface-border/80 px-2.5 py-1 text-xs text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
-                    {deletingStepId === stepId ? "删除中…" : "删除步骤"}
+                    className="rounded-lg border border-warmBorder/80 px-2.5 py-1 text-xs text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
+                    {deletingStepId === stepId ? "Deleting..." : "Delete Step"}
                   </button>
                 </div>
                 {String(step.last_run_output ?? "").trim() ? (
                   <div className="mt-3 rounded-lg border border-success/20 bg-success/[0.06] px-2.5 py-2 dark:bg-success/[0.08]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-success">执行结果</span>
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-success">Execution Output</span>
                       <div className="flex flex-wrap items-center gap-2">
                         {String(step.last_run_at ?? "").trim() ? (
                           <span className="text-[10px] text-ink-muted">
@@ -2063,8 +2163,8 @@ function PlanPanel({
                           type="button"
                           disabled={clearingRunStepId === stepId}
                           onClick={() => void handleClearRunResult(stepId)}
-                          className="rounded-md border border-surface-border/80 px-2 py-0.5 text-[10px] text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
-                          {clearingRunStepId === stepId ? "清除中…" : "清除"}
+                          className="rounded-md border border-warmBorder/80 px-2 py-0.5 text-[10px] text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50">
+                          {clearingRunStepId === stepId ? "Clearing..." : "Clear"}
                         </button>
                       </div>
                     </div>
@@ -2077,19 +2177,19 @@ function PlanPanel({
             )}
             {/* Step checklist (mirrors plan sub-items; synced when step runs successfully) */}
             {!editing && (
-              <div className="border-t border-surface-border/40 pt-3">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">执行细项</p>
-                <p className="mt-0.5 text-[11px] text-ink-muted/90">每条细项为「待做」或「已完成」；可与 To-Do 做要点映射。</p>
+              <div className="border-t border-warmBorder/40 pt-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">Checklist Items</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted/90">Each item is either todo or done; you can map them to To-Dos.</p>
                 <div className="mt-2 space-y-1.5">
                   {checklist.length === 0 ? (
-                    <p className="text-[11px] text-ink-muted">暂无细项，可在下方添加。</p>
+                    <p className="text-[11px] text-ink-muted">No items yet. Add one below.</p>
                   ) : (
                     <>
                       {chkUndoneRows.length > 0 ? (
                         <div className="space-y-1">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">To Do · 细项</p>
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">To Do · Items</p>
                           {chkUndoneRows.map((c) => (
-                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-surface-border/50 bg-surface-card px-2 py-1.5 dark:bg-night-soft">
+                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-warmBorder/50 bg-[rgba(255,250,246,0.26)] px-2 py-1.5 dark:bg-night-soft">
                               <button
                                 type="button"
                                 disabled={patchingChecklistStepId === stepId}
@@ -2098,7 +2198,7 @@ function PlanPanel({
                                   checklist.map((x) => (x.id === c.id ? { ...x, done: !x.done } : x)),
                                 )}
                                 className={`shrink-0 pt-0.5 text-sm ${c.done ? "text-success" : "text-ink-muted"}`}
-                                aria-label={c.done ? "标为未完成" : "标为已完成"}
+                                aria-label={c.done ? "Mark as not done" : "Mark as done"}
                               >
                                 {c.done ? "✓" : "○"}
                               </button>
@@ -2111,17 +2211,17 @@ function PlanPanel({
                                 onClick={() => void patchStepChecklist(stepId, checklist.filter((x) => x.id !== c.id))}
                                 className="shrink-0 text-[11px] text-ink-muted hover:text-danger"
                               >
-                                删除
+                                Delete
                               </button>
                             </div>
                           ))}
                         </div>
                       ) : null}
                       {chkDoneRows.length > 0 ? (
-                        <div className={chkUndoneRows.length > 0 ? "space-y-1 border-t border-surface-border/30 pt-2" : "space-y-1"}>
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-success/90">已完成 · 细项</p>
+                        <div className={chkUndoneRows.length > 0 ? "space-y-1 border-t border-warmBorder/30 pt-2" : "space-y-1"}>
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-success/90">Done · Items</p>
                           {chkDoneRows.map((c) => (
-                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-surface-border/50 bg-surface-card px-2 py-1.5 dark:bg-night-soft">
+                            <div key={c.id} className="flex items-start gap-2 rounded-md border border-warmBorder/50 bg-[rgba(255,250,246,0.26)] px-2 py-1.5 dark:bg-night-soft">
                               <button
                                 type="button"
                                 disabled={patchingChecklistStepId === stepId}
@@ -2130,7 +2230,7 @@ function PlanPanel({
                                   checklist.map((x) => (x.id === c.id ? { ...x, done: !x.done } : x)),
                                 )}
                                 className={`shrink-0 pt-0.5 text-sm ${c.done ? "text-success" : "text-ink-muted"}`}
-                                aria-label={c.done ? "标为未完成" : "标为已完成"}
+                                aria-label={c.done ? "Mark as not done" : "Mark as done"}
                               >
                                 {c.done ? "✓" : "○"}
                               </button>
@@ -2143,7 +2243,7 @@ function PlanPanel({
                                 onClick={() => void patchStepChecklist(stepId, checklist.filter((x) => x.id !== c.id))}
                                 className="shrink-0 text-[11px] text-ink-muted hover:text-danger"
                               >
-                                删除
+                                Delete
                               </button>
                             </div>
                           ))}
@@ -2165,8 +2265,8 @@ function PlanPanel({
                           setNewChecklistLine((p) => ({ ...p, [stepId]: "" }));
                         }
                       }}
-                      placeholder="添加一条细项…"
-                      className="min-w-0 flex-1 rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand"
+                      placeholder="Add a checklist item..."
+                      className="min-w-0 flex-1 rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
                     />
                     <button
                       type="button"
@@ -2177,9 +2277,9 @@ function PlanPanel({
                         void patchStepChecklist(stepId, [...checklist, { id: `chk_${Date.now()}`, title: line, done: false }]);
                         setNewChecklistLine((p) => ({ ...p, [stepId]: "" }));
                       }}
-                      className="shrink-0 rounded-md bg-brand px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                      className="shrink-0 rounded-md bg-[#2436bd] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                     >
-                      添加
+                      Add
                     </button>
                   </div>
                 </div>
@@ -2187,14 +2287,14 @@ function PlanPanel({
             )}
             {/* Linked todos summary */}
             {linkedTodos.length > 0 && (
-              <div className="border-t border-surface-border/40 pt-2">
-                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">关联 Todo</p>
+              <div className="border-t border-warmBorder/40 pt-2">
+                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">Linked Todo</p>
                 <div className="space-y-1">
                   {linkedTodos.map((t) => {
                     const done = ["done", "completed", "success"].includes(t.status || "");
                     return (
                       <div key={t.id} className="flex items-center gap-2 text-xs">
-                        <span className={done ? "text-success" : t.status === "in_progress" ? "text-brand" : "text-ink-muted"}>
+                        <span className={done ? "text-success" : t.status === "in_progress" ? "text-[#24368f]" : "text-ink-muted"}>
                           {done ? "✓" : t.status === "in_progress" ? "●" : "○"}
                         </span>
                         <span className={`flex-1 truncate ${done ? "line-through text-ink-muted" : "text-ink dark:text-onDark"}`}>{t.title}</span>
@@ -2208,56 +2308,284 @@ function PlanPanel({
           </div>
         )}
       </article>
+	    );
+	  };
+
+  const completedStepCount = partitionedSteps.finishBucket.length;
+  const planProgress = steps.length > 0 ? Math.round((completedStepCount / steps.length) * 100) : 0;
+
+  const compactStepPreview = (step: Record<string, unknown>, done: boolean): string => {
+    const raw =
+      [
+        done ? step.last_run_output : null,
+        step.expected_output,
+        step.description,
+        step.last_run_error,
+      ]
+        .map((item) => String(item ?? "").trim())
+        .find(Boolean) ?? "";
+    if (!raw) return done ? "已完成，暂无输出摘要。" : "等待补充执行说明。";
+    const oneLine = raw.replace(/\s+/g, " ");
+    return oneLine.length > 108 ? `${oneLine.slice(0, 107)}…` : oneLine;
+  };
+
+  const compactStatusLabel = (status: string, done: boolean): string => {
+    const normalized = status.toLowerCase();
+    if (done || normalized === "completed" || normalized === "done" || normalized === "success") return "完成";
+    if (normalized === "in_progress" || normalized === "running") return "执行中";
+    if (normalized === "waiting_user") return "待输入";
+    if (normalized === "failed" || normalized === "blocked") return "需处理";
+    return "待执行";
+  };
+
+  const compactStatusClass = (status: string, done: boolean): string => {
+    const normalized = status.toLowerCase();
+    if (done || normalized === "completed" || normalized === "done" || normalized === "success") {
+      return "border-success/30 bg-success/10 text-success";
+    }
+    if (normalized === "failed" || normalized === "blocked" || normalized === "waiting_user") {
+      return "border-danger/30 bg-danger/10 text-danger";
+    }
+    if (normalized === "in_progress" || normalized === "running") {
+      return "border-[#24368f]/30 bg-[rgba(36,54,143,0.08)] text-[#24368f]";
+    }
+    return "border-warmBorder/80 bg-[rgba(255,250,246,0.30)] text-ink-muted";
+  };
+
+  const renderCompactPlanStep = (step: Record<string, unknown>, index: number) => {
+    const stepId = String(step.id ?? index);
+    const stepTitle = String(step.name ?? step.id ?? `步骤 ${index + 1}`);
+    const primaryTodo = primaryTodoForPlanStep(stepId, todosByStep);
+    const linkedTodos = todosByStep.get(stepId) ?? [];
+    const workflowStatus = String(step.workflow_status ?? primaryTodo?.status ?? "");
+    const done = primaryTodo ? todoDoneStatus(primaryTodo.status) : workflowStatus.toLowerCase() === "completed";
+    const checklist = stepChecklist(step);
+    const checklistDone = checklist.filter((item) => item.done).length;
+    const isActiveStep = activeStepId === stepId;
+    const preview = compactStepPreview(step, done);
+
+    return (
+      <button
+        key={stepId}
+        type="button"
+        onClick={() => onFocusPlanStep?.({ id: stepId, title: stepTitle })}
+        className={`group w-full rounded-[12px] border px-3 py-2.5 text-left transition hover:-translate-y-[1px] hover:bg-white/45 active:translate-y-0 dark:bg-night-soft ${
+          isActiveStep
+            ? "border-[#24368f]/55 bg-[rgba(36,54,143,0.08)] ring-2 ring-[#24368f]/12"
+            : "border-warmBorder/75 bg-[rgba(255,250,246,0.24)]"
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] border border-warmBorder/70 bg-white/30 text-[11px] font-semibold tabular-nums text-[#24368f] dark:bg-white/[0.04]">
+            {String(index + 1).padStart(2, "0")}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-ink dark:text-onDark">{stepTitle}</p>
+              <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${compactStatusClass(workflowStatus, done)}`}>
+                {compactStatusLabel(workflowStatus, done)}
+              </span>
+            </div>
+            <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-ink-muted">{preview}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+              {checklist.length > 0 ? (
+                <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+                  细项 {checklistDone}/{checklist.length}
+                </span>
+              ) : null}
+              {linkedTodos.length > 0 ? (
+                <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+                  待办 {linkedTodos.length}
+                </span>
+              ) : null}
+              {step.kind ? (
+                <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+                  {String(step.kind)}
+                </span>
+              ) : null}
+            </div>
+            {checklist.length > 0 ? (
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[rgba(36,54,143,0.08)]">
+                <div
+                  className="h-full rounded-full bg-[#24368f] transition-[width]"
+                  style={{ width: `${Math.round((checklistDone / checklist.length) * 100)}%` }}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </button>
     );
   };
+
+	  if (variant === "canvasLayer") {
+	    return (
+	      <div className="space-y-3">
+	        <div className="rounded-[14px] border border-warmBorder/75 bg-[rgba(255,250,246,0.24)] p-3 dark:bg-night-soft">
+	          <div className="flex items-start justify-between gap-3">
+	            <div className="min-w-0">
+	              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Execution Workflow</p>
+	              <h3 className="mt-0.5 text-lg font-semibold text-ink dark:text-onDark">
+	                {completedStepCount}/{steps.length} steps
+	              </h3>
+	            </div>
+	            <span
+	              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+	                planConfirmed
+	                  ? "border-success/30 bg-success/10 text-success"
+	                  : "border-warmBorder bg-white/30 text-ink-muted"
+	              }`}>
+	              {planConfirmed ? "Confirmed" : "Draft"}
+	            </span>
+	          </div>
+	          <div className="mt-3 h-2 overflow-hidden rounded-full bg-[rgba(36,54,143,0.08)]">
+	            <div className="h-full rounded-full bg-[#24368f] transition-[width]" style={{ width: `${planProgress}%` }} />
+	          </div>
+	          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+	            <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+	              Pending {partitionedSteps.todoBucket.length}
+	            </span>
+	            <span className="rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+	              Done {partitionedSteps.finishBucket.length}
+	            </span>
+	            {workflowRunId ? (
+	              <span className="max-w-[12rem] truncate rounded-full border border-warmBorder/70 bg-white/24 px-2 py-0.5">
+	                Run {workflowRunId}
+	              </span>
+	            ) : null}
+	          </div>
+	        </div>
+
+	        <div className="grid grid-cols-3 gap-2">
+	          <button
+	            type="button"
+	            disabled={generatingPlan || runningWholePlan || steps.length === 0 || confirmingPlan || planConfirmed}
+	            onClick={() => void handleConfirmPlan()}
+	            className="rounded-[10px] border border-[#24368f]/30 bg-[rgba(36,54,143,0.08)] px-2 py-1.5 text-xs font-semibold text-[#24368f] disabled:opacity-50">
+	            {confirmingPlan ? "Confirming" : planConfirmed ? "Confirmed" : "Confirm"}
+	          </button>
+	          <button
+	            type="button"
+	            disabled={generatingPlan || runningWholePlan || steps.length === 0 || runningStepId !== null || !planConfirmed}
+	            onClick={() => void handleRunWholePlan()}
+	            className="rounded-[10px] border border-success/35 bg-success/10 px-2 py-1.5 text-xs font-semibold text-success disabled:opacity-50">
+	            {runningWholePlan ? "Running" : "Run"}
+	          </button>
+	          <button
+	            type="button"
+	            disabled={generatingPlan || runningWholePlan}
+	            onClick={onGeneratePlan}
+	            className="rounded-[10px] bg-[#2436bd] px-2 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+	            {generatingPlan ? "Generating" : steps.length > 0 ? "Regenerate" : "Generate"}
+	          </button>
+	        </div>
+
+	        {steps.length === 0 ? (
+	          <div className="rounded-[12px] border border-dashed border-warmBorder/80 bg-[rgba(255,250,246,0.24)] px-3 py-4 text-sm text-ink-muted">
+	            No plan steps yet. Generate a plan to create readable execution steps.
+	          </div>
+	        ) : (
+	          <div className="space-y-2">
+	            {steps.map((step, index) => renderCompactPlanStep(step, index))}
+	          </div>
+	        )}
+
+	        <details className="rounded-[12px] border border-warmBorder/70 bg-[rgba(255,250,246,0.18)] px-3 py-2 dark:bg-night-soft">
+	          <summary className="cursor-pointer text-xs font-semibold text-ink-muted">Add step</summary>
+	          <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+	            <input
+	              type="text"
+	              value={newManualStepName}
+	              onChange={(e) => setNewManualStepName(e.target.value)}
+	              onKeyDown={(e) => {
+	                if (e.key === "Enter") void handleAppendManualStep();
+	              }}
+	              placeholder="New step name"
+	              className="min-w-0 flex-1 rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
+	            />
+	            <button
+	              type="button"
+	              disabled={appendingStep || !newManualStepName.trim()}
+	              onClick={() => void handleAppendManualStep()}
+	              className="shrink-0 rounded-lg bg-[#2436bd] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+	              {appendingStep ? "Adding" : "Add"}
+	            </button>
+	          </div>
+	        </details>
+	      </div>
+	    );
+	  }
+
   return (
     <div className="space-y-4">
       {/* ── Plan: To Do / 已完成 ── */}
       <section className={WS_CARD}>
         <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-ink dark:text-onDark">计划步骤</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-ink dark:text-onDark">Workflow Studio</h3>
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                  planConfirmed
+                    ? "border-success/30 bg-success/10 text-success"
+                    : "border-warmBorder bg-[rgba(255,250,246,0.42)] text-ink-muted"
+                }`}>
+                {planConfirmed ? "Confirmed" : "Pending"}
+              </span>
+              {workflowRunId ? (
+                <span className="rounded-full border border-warmBorder bg-[rgba(255,250,246,0.30)] px-2 py-0.5 text-[10px] text-ink-muted">
+                  Run {workflowRunId}
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
-              每条计划步骤只属于「To Do」或「已完成」一类（由对应 To-Do 状态决定）。完成后会直接展示助手输出摘要；可随时添加或删除步骤。右上角可顺序连续执行计划中尚未标记完成的每一步。
+              Confirm the editable plan first, then run steps in order. Each step keeps status, outputs, and blockers; Agent Lab scenarios can include teaching notes.
             </p>
           </div>
           <div className="mt-1 flex shrink-0 flex-wrap items-start gap-2 self-start sm:mt-0">
             <button
               type="button"
-              disabled={generatingPlan || runningWholePlan || steps.length === 0 || runningStepId !== null}
+              disabled={generatingPlan || runningWholePlan || steps.length === 0 || confirmingPlan || planConfirmed}
+              onClick={() => void handleConfirmPlan()}
+              className="rounded-lg border border-[#24368f]/30 bg-[rgba(36,54,143,0.08)] px-3 py-1 text-xs font-semibold text-[#24368f] disabled:opacity-50">
+              {confirmingPlan ? "Confirming..." : planConfirmed ? "Plan Confirmed" : "Confirm Plan"}
+            </button>
+            <button
+              type="button"
+              disabled={generatingPlan || runningWholePlan || steps.length === 0 || runningStepId !== null || !planConfirmed}
               onClick={() => void handleRunWholePlan()}
               className="rounded-lg border border-success/35 bg-success/10 px-3 py-1 text-xs font-semibold text-success disabled:opacity-50">
-              {runningWholePlan ? "执行计划中…" : "一键执行整个计划"}
+              {runningWholePlan ? "Running plan..." : "Run Full Plan"}
             </button>
             <button
               type="button"
               disabled={generatingPlan || runningWholePlan}
               onClick={onGeneratePlan}
-              className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
-              {generatingPlan ? "生成中…" : steps.length > 0 ? "重新生成" : "生成计划"}
+              className="rounded-lg bg-[#2436bd] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">
+              {generatingPlan ? "Generating..." : steps.length > 0 ? "Regenerate" : "Generate Plan"}
             </button>
           </div>
         </div>
         <div className="mt-3 space-y-4">
           {steps.length === 0 ? (
-            <p className="text-sm text-ink-muted">暂无计划步骤。点击「生成计划」由 AI 自动生成。</p>
+            <p className="text-sm text-ink-muted">No plan steps yet. Click "Generate Plan" to let AI create one.</p>
           ) : (
             <>
               <div className="space-y-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">To Do · 待执行</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">To Do · Pending</p>
                 {partitionedSteps.todoBucket.length === 0 ? (
-                  <p className="text-sm text-ink-muted">当前没有处于待执行状态的步骤（若未完成误在「已完成」，可点圆圈恢复）。</p>
+                  <p className="text-sm text-ink-muted">No steps are pending right now (if a step was marked done by mistake, click the circle to restore it).</p>
                 ) : partitionedSteps.todoBucket.map((step) => renderPlanStepCard(step, "todo"))}
               </div>
-              <div className="space-y-2 border-t border-surface-border/50 pt-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-success">已完成</p>
+              <div className="space-y-2 border-t border-warmBorder/50 pt-4">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-success">Done</p>
                 {partitionedSteps.finishBucket.length === 0 ? (
-                  <p className="text-sm text-ink-muted">暂无已完成步骤。执行助手步骤或勾选待办后，条目会归入此处并展示摘要与结果。</p>
+                  <p className="text-sm text-ink-muted">No completed steps yet. Completed assistant steps or checked todos will appear here with summaries and outputs.</p>
                 ) : partitionedSteps.finishBucket.map((step) => renderPlanStepCard(step, "finish"))}
               </div>
             </>
           )}
-          <div className="mt-4 flex flex-col gap-2 border-t border-surface-border/60 pt-4 sm:flex-row sm:items-center">
+          <div className="mt-4 flex flex-col gap-2 border-t border-warmBorder/60 pt-4 sm:flex-row sm:items-center">
             <input
               type="text"
               value={newManualStepName}
@@ -2265,15 +2593,15 @@ function PlanPanel({
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleAppendManualStep();
               }}
-              placeholder="手动添加一步（步骤名称）…"
-              className="min-w-0 flex-1 rounded-md border border-surface-border bg-surface-card px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand"
+              placeholder="Add a step manually (step name)..."
+              className="min-w-0 flex-1 rounded-md border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
             />
             <button
               type="button"
               disabled={appendingStep || !newManualStepName.trim()}
               onClick={() => void handleAppendManualStep()}
-              className="shrink-0 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
-              {appendingStep ? "添加中…" : "添加步骤"}
+              className="shrink-0 rounded-lg bg-[#2436bd] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+              {appendingStep ? "Adding..." : "Add Step"}
             </button>
           </div>
         </div>
@@ -2282,14 +2610,14 @@ function PlanPanel({
       {/* ── Right: Todos with sub-items & execute ── */}
       <section className={WS_CARD}>
         <div className="mb-1">
-          <h3 className="text-sm font-semibold text-ink dark:text-onDark">其他待办</h3>
+          <h3 className="text-sm font-semibold text-ink dark:text-onDark">Other To Do Items</h3>
           <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
-            这里没有绑定到某一计划步骤的事项（例如从聊天里抽出的待办）。计划在上方「To Do / 已完成」中处理；下方仍支持展开后做笔记子项或手工勾选。
+            These todos are not linked to a specific plan step (for example extracted from chat). Plan execution is handled above in "To Do / Done"; here you can still expand, add notes, or check items manually.
           </p>
         </div>
         <div className="mt-3 space-y-2">
           {otherTodos.length === 0 ? (
-            <p className="text-sm text-ink-muted">暂无其他待办。</p>
+            <p className="text-sm text-ink-muted">No other todos.</p>
           ) : otherTodos.map((todo) => {
             const done = ["done", "completed", "success"].includes(todo.status || "");
             const inProgress = todo.status === "in_progress";
@@ -2302,11 +2630,11 @@ function PlanPanel({
             const isExpandedTodo = expandedTodoIds.has(todo.id);
             const isAddingSub = addingSubFor === todo.id;
             return (
-              <div key={todo.id} className="overflow-hidden rounded-lg border border-surface-border/80 bg-surface-card dark:bg-night-soft">
+              <div key={todo.id} className="overflow-hidden rounded-lg border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] dark:bg-night-soft">
                 <div className="flex items-center gap-2 px-3 py-2.5">
                   <button type="button" disabled={busyTodoId === todo.id} onClick={() => onToggleTodo(todo)}
-                    className={`shrink-0 text-base disabled:opacity-50 ${done ? "text-success" : inProgress ? "text-brand" : "text-ink-muted"}`}
-                    aria-label="切换状态">
+                    className={`shrink-0 text-base disabled:opacity-50 ${done ? "text-success" : inProgress ? "text-[#24368f]" : "text-ink-muted"}`}
+                    aria-label="Toggle status">
                     {done ? "✓" : inProgress ? "●" : "○"}
                   </button>
                   <div className="min-w-0 flex-1">
@@ -2317,13 +2645,13 @@ function PlanPanel({
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") onSaveEditTodo(todo); if (e.key === "Escape") onCancelEditTodo(); }}
-                        className="w-full rounded border border-brand/40 bg-white px-2 py-0.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand"
+                        className="w-full rounded border border-[#24368f]/40 bg-[rgba(255,250,246,0.34)] px-2 py-0.5 text-sm text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]"
                       />
                     ) : (
                       <p className={`text-sm font-medium ${done ? "line-through text-ink-muted" : "text-ink dark:text-onDark"}`}>{todo.title}</p>
                     )}
                     <p className="mt-0.5 text-[11px] text-ink-muted">
-                      {linkedStep ? `步骤 ${stepIdx + 1}: ${String(linkedStep.name ?? linkedStep.id)}` : `${todo.source || "manual"} · ${todo.status || "pending"}`}
+                      {linkedStep ? `Step ${stepIdx + 1}: ${String(linkedStep.name ?? linkedStep.id)}` : `${todo.source || "manual"} · ${todo.status || "pending"}`}
                     </p>
                     {planLinked.length > 0 ? (
                       <p className="mt-1 line-clamp-2 text-[10px] leading-snug text-ink-muted/90">
@@ -2334,31 +2662,31 @@ function PlanPanel({
                   {editingTodoId === todo.id ? (
                     <>
                       <button type="button" disabled={busyTodoId === todo.id} onClick={() => onSaveEditTodo(todo)}
-                        className="shrink-0 rounded-md bg-brand px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50">保存</button>
+                        className="shrink-0 rounded-md bg-[#2436bd] px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50">Save</button>
                       <button type="button" onClick={onCancelEditTodo}
-                        className="shrink-0 rounded-md border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted hover:border-ink-muted/40">取消</button>
+                        className="shrink-0 rounded-md border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted hover:border-ink-muted/40">Cancel</button>
                     </>
                   ) : (
                     <>
                       <button type="button" onClick={() => onStartEditTodo(todo)}
-                        className="shrink-0 rounded px-1 text-xs text-ink-muted opacity-60 hover:opacity-100 hover:text-ink" title="编辑标题">✏</button>
-                      <button type="button" disabled={busyTodoId === todo.id} onClick={() => { if (window.confirm("确定删除此待办？")) onDeleteTodo(todo.id); }}
-                        className="shrink-0 rounded px-1 text-xs text-ink-muted opacity-60 hover:opacity-100 hover:text-error disabled:opacity-50" title="删除">✕</button>
+                        className="shrink-0 rounded px-1 text-xs text-ink-muted opacity-60 hover:opacity-100 hover:text-ink" title="Edit title">✏</button>
+                      <button type="button" disabled={busyTodoId === todo.id} onClick={() => { if (window.confirm("Delete this todo?")) onDeleteTodo(todo.id); }}
+                        className="shrink-0 rounded px-1 text-xs text-ink-muted opacity-60 hover:opacity-100 hover:text-error disabled:opacity-50" title="Delete">✕</button>
                     </>
                   )}
                   {todoStepId && chkForStep.length > 0 ? (
                     <button type="button"
                       onClick={() => openLinkEditor(todo, linkedStep)}
-                      className="shrink-0 rounded-md border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted hover:border-brand/40 hover:text-ink"
-                      title="选择对应的计划执行细项">
-                      关联细项
+                      className="shrink-0 rounded-md border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted hover:border-[#24368f]/40 hover:text-ink"
+                      title="Select linked plan checklist items">
+                      Link items
                     </button>
                   ) : null}
                   {todoStepId && !done && (
-                    <button type="button" disabled={runningStepId !== null || runningWholePlan} onClick={() => void handleRunStep(todoStepId)}
-                      title="执行此步骤"
+                    <button type="button" disabled={runningStepId !== null || runningWholePlan || !planConfirmed} onClick={() => void handleRunStep(todoStepId)}
+                      title="Run this step"
                       className="shrink-0 rounded-md border border-success/30 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success disabled:opacity-40">
-                      {runningStepId === todoStepId ? "执行中" : "执行"}
+                      {runningStepId === todoStepId ? "Running" : "Run"}
                     </button>
                   )}
                   <button type="button"
@@ -2368,14 +2696,14 @@ function PlanPanel({
                   </button>
                 </div>
                 {isExpandedTodo && (
-                  <div className="space-y-3 border-t border-surface-border/40 px-3 pb-2 pt-2">
+                  <div className="space-y-3 border-t border-warmBorder/40 px-3 pb-2 pt-2">
                     {linkingTodoId === todo.id && linkedStep && chkForStep.length > 0 ? (
-                      <div className="rounded-md border border-brand/25 bg-surfaceSoft p-2.5 space-y-2 dark:bg-night-soft">
-                        <p className="text-[11px] font-medium text-ink dark:text-onDark">选择此 To-Do 对应的计划执行细项</p>
+                      <div className="rounded-md border border-[#24368f]/25 bg-[rgba(255,250,246,0.30)] p-2.5 space-y-2 dark:bg-night-soft">
+                        <p className="text-[11px] font-medium text-ink dark:text-onDark">Select linked plan checklist items for this To-Do</p>
                         <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
                           {chkForStep.map((c) => (
                             <label key={c.id} className="flex cursor-pointer items-start gap-2 text-xs">
-                              <input type="checkbox" className="mt-0.5 rounded border-surface-border"
+                              <input type="checkbox" className="mt-0.5 rounded border-warmBorder"
                                 checked={draftLinkIds.has(c.id)}
                                 onChange={() => setDraftLinkIds((prev: Set<string>) => {
                                   const n = new Set(prev);
@@ -2388,28 +2716,28 @@ function PlanPanel({
                             </label>
                           ))}
                         </div>
-                        <div className="flex flex-wrap gap-2 border-t border-brand/10 pt-2">
-                          <button type="button" className="rounded border border-surface-border bg-white px-2 py-0.5 text-[11px] dark:bg-night-soft"
+                        <div className="flex flex-wrap gap-2 border-t border-[#24368f]/10 pt-2">
+                          <button type="button" className="rounded border border-warmBorder bg-[rgba(255,251,246,0.76)] px-2 py-0.5 text-[11px] dark:bg-night-soft"
                             onClick={() => setDraftLinkIds(new Set(chkForStep.map((x) => x.id)))}>
-                            全选
+                            Select all
                           </button>
-                          <button type="button" className="rounded border border-surface-border px-2 py-0.5 text-[11px] text-ink-muted"
+                          <button type="button" className="rounded border border-warmBorder px-2 py-0.5 text-[11px] text-ink-muted"
                             onClick={() => setDraftLinkIds(new Set())}>
-                            清除
+                            Clear
                           </button>
-                          <button type="button" className="rounded bg-brand px-2.5 py-0.5 text-[11px] font-medium text-white"
+                          <button type="button" className="rounded bg-[#2436bd] px-2.5 py-0.5 text-[11px] font-medium text-white"
                             onClick={() => void saveTodoLinks(todo)}>
-                            保存关联
+                            Save Links
                           </button>
                           <button type="button" className="text-[11px] text-ink-muted hover:text-ink" onClick={() => setLinkingTodoId(null)}>
-                            取消
+                            Cancel
                           </button>
                         </div>
                       </div>
                     ) : null}
                     {planLinked.length > 0 ? (
                       <div>
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">对齐的计划细项</p>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">Mapped Plan Items</p>
                         <ul className="mt-1.5 space-y-1">
                           {planLinked.map((c) => (
                             <li key={c.id} className="flex gap-2 text-xs">
@@ -2421,10 +2749,10 @@ function PlanPanel({
                       </div>
                     ) : null}
                     <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">笔记子项（可选）</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">Note Sub-items (optional)</p>
                       <div className="mt-1.5 space-y-1">
                         {subItems.length === 0 && !isAddingSub ? (
-                          <p className="text-[11px] text-ink-muted">暂无。可与计划细项区分：这里适合个人备忘或拆解。</p>
+                          <p className="text-[11px] text-ink-muted">None yet. Unlike plan checklist items, this area is for personal notes or decomposition.</p>
                         ) : null}
                         {subItems.map((sub) => (
                           <div key={sub.id} className="flex items-center gap-2">
@@ -2440,17 +2768,17 @@ function PlanPanel({
                             <input autoFocus type="text" value={newSubText}
                               onChange={(e) => setNewSubText(e.target.value)}
                               onKeyDown={(e) => { if (e.key === "Enter") void handleAddSubItem(todo); if (e.key === "Escape") { setAddingSubFor(null); setNewSubText(""); } }}
-                              placeholder="子项描述…"
-                              className="flex-1 rounded border border-surface-border bg-surface-card px-2 py-1 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-brand" />
+                              placeholder="Sub-item description..."
+                              className="flex-1 rounded border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2 py-1 text-xs text-ink dark:bg-night-soft dark:text-onDark focus:outline-none focus:ring-1 focus:ring-[#24368f]" />
                             <button type="button" onClick={() => void handleAddSubItem(todo)}
-                              className="rounded bg-brand px-2 py-1 text-xs text-white">添加</button>
+                              className="rounded bg-[#2436bd] px-2 py-1 text-xs text-white">Add</button>
                             <button type="button" onClick={() => { setAddingSubFor(null); setNewSubText(""); }}
-                              className="rounded border border-surface-border px-2 py-1 text-xs text-ink-muted">取消</button>
+                              className="rounded border border-warmBorder px-2 py-1 text-xs text-ink-muted">Cancel</button>
                           </div>
                         ) : (
                           <button type="button" onClick={() => setAddingSubFor(todo.id)}
-                            className="pt-0.5 text-xs text-brand hover:underline">
-                            + 添加笔记子项
+                            className="pt-0.5 text-xs text-[#24368f] hover:underline">
+                            + Add note sub-item
                           </button>
                         )}
                       </div>
@@ -2481,8 +2809,8 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
   return (
     <div className="space-y-4">
       {ledger.runs.length === 0 ? (
-        <div className="rounded-lg border border-surface-border bg-white p-6 text-sm text-ink-muted panel-night">
-          暂无运行记录。在对话里向助手提问或执行任务后，会在这里看到进度摘要。
+        <div className="rounded-lg border border-warmBorder bg-[rgba(255,251,246,0.76)] p-6 text-sm text-ink-muted panel-night">
+          No run history yet. After you ask the assistant or execute tasks in chat, progress summaries will appear here.
         </div>
       ) : (
         ledger.runs.map((item, index) => {
@@ -2505,28 +2833,28 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
           const { taskName, taskGoal } = runCardTaskContext(ledger.workspace, runInputText);
 
           return (
-            <section key={runId} className="rounded-xl border border-surface-border bg-white p-4 shadow-sm panel-night">
+            <section key={runId} className="rounded-xl border border-warmBorder bg-[rgba(255,251,246,0.76)] p-4 shadow-sm panel-night">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
                   <div>
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">这次运行要解决什么</p>
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">What this run is solving</p>
                     <p className="mt-1 whitespace-pre-wrap text-sm leading-snug text-ink dark:text-onDark">
-                      {runInputText || "（暂无记录）"}
+                      {runInputText || "(no record)"}
                     </p>
                   </div>
                   {(taskName || taskGoal) && (
-                    <div className="rounded-lg border border-surface-border/80 bg-surface-card px-3 py-2 text-xs dark:bg-night-soft">
+                    <div className="rounded-lg border border-warmBorder/80 bg-[rgba(255,250,246,0.26)] px-3 py-2 text-xs dark:bg-night-soft">
                       {taskName ? (
                         <p className="text-ink dark:text-onDark">
-                          <span className="text-ink-muted">所属任务</span>{" "}
+                          <span className="text-ink-muted">Task</span>{" "}
                           <span className="font-medium">{taskName}</span>
                         </p>
                       ) : null}
                       {taskGoal ? (
                         <p
-                          className={`line-clamp-3 text-ink-muted ${taskName ? "mt-1 border-t border-surface-border/60 pt-1.5" : ""}`}
+                          className={`line-clamp-3 text-ink-muted ${taskName ? "mt-1 border-t border-warmBorder/60 pt-1.5" : ""}`}
                           title={taskGoal}>
-                          <span className="text-ink/70 dark:text-onDark/70">整体目标</span> {taskGoal}
+                          <span className="text-ink/70 dark:text-onDark/70">Overall goal</span> {taskGoal}
                         </p>
                       ) : null}
                     </div>
@@ -2539,16 +2867,16 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
               </div>
 
               {(tools.length > 0 || skills.length > 0) && (
-                <div className="mt-4 space-y-2 border-t border-surface-border/80 pt-3">
+                <div className="mt-4 space-y-2 border-t border-warmBorder/80 pt-3">
                   {tools.length > 0 ? (
                     <div>
-                      <p className="text-[11px] font-medium text-ink-muted">会用到的能力</p>
+                      <p className="text-[11px] font-medium text-ink-muted">Capabilities used</p>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {tools.map((tool) => (
                           <span
                             key={tool}
                             title={tool}
-                            className="rounded-full border border-surface-border bg-surface-card px-2.5 py-0.5 text-xs text-ink dark:bg-night-soft dark:text-onDark">
+                            className="rounded-full border border-warmBorder bg-[rgba(255,250,246,0.26)] px-2.5 py-0.5 text-xs text-ink dark:bg-night-soft dark:text-onDark">
                             {friendlyToolLabel(tool)}
                           </span>
                         ))}
@@ -2557,7 +2885,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
                   ) : null}
                   {skills.length > 0 ? (
                     <div>
-                      <p className="text-[11px] font-medium text-ink-muted">查阅的技能说明</p>
+                      <p className="text-[11px] font-medium text-ink-muted">Skill guides referenced</p>
                       <ul className="mt-1 space-y-0.5 text-xs text-ink-muted">
                         {skills.map((path) => (
                           <li key={path} className="truncate font-mono" title={path}>
@@ -2571,10 +2899,10 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
               )}
 
               {traceWithRoots.length > 0 && (
-                <div className="mt-4 border-t border-surface-border pt-3">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">执行进度</p>
+                <div className="mt-4 border-t border-warmBorder pt-3">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">Execution progress</p>
                   <div className="max-h-72 overflow-y-auto pr-1">
-                    <ol className="relative mt-3 space-y-0 border-l border-surface-border pl-4">
+                    <ol className="relative mt-3 space-y-0 border-l border-warmBorder pl-4">
                       {traceWithRoots.map((event, i) => {
                         const rawData = event.data ?? event.details;
                         const title = friendlyTraceTitle(event.type);
@@ -2586,7 +2914,7 @@ function RunsPanel({ ledger }: { ledger: WorkspaceLedger }) {
                             ? "text-danger"
                             : t === "run_succeeded"
                               ? "text-success"
-                              : "text-brand";
+                              : "text-[#24368f]";
 
                         return (
                           <li key={event.id || `${event.type}-${event.timestamp}-${i}`} className="relative pb-4 last:pb-0">
@@ -2681,7 +3009,7 @@ function FilesPanel({
     try {
       await addWorkspaceFileContext(workspaceId, { root: rootId, paths: [entryPath], status: "confirmed" });
       onContextAdded();
-      toast("已加入当前任务上下文", "ok");
+      toast("Added to current task context", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -2691,19 +3019,19 @@ function FilesPanel({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-2 rounded-lg border border-brand/20 bg-surface-card px-4 py-3 dark:bg-night-soft sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 rounded-lg border border-[#24368f]/20 bg-[rgba(255,250,246,0.26)] px-4 py-3 dark:bg-night-soft sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-ink-muted">
-          当前目录：
+          Current directory:
           <code className="ml-1 break-all text-ink dark:text-onDark">{relPath || "/"}</code>
         </p>
         <button
           type="button"
-          className="rounded-lg border border-brand/30 px-2.5 py-1 text-xs font-semibold text-brand disabled:opacity-40"
+          className="rounded-lg border border-[#24368f]/30 px-2.5 py-1 text-xs font-semibold text-[#24368f] disabled:opacity-40"
           disabled={busyPath === (relPath || "__root__")}
           onClick={() => void addEntryToContext(relPath)}
-          title="将当前浏览目录作为上下文引用"
+          title="Add current directory as context reference"
         >
-          {busyPath === (relPath || "__root__") ? "加入中..." : "将当前目录加入上下文"}
+          {busyPath === (relPath || "__root__") ? "Adding..." : "Add current directory to context"}
         </button>
       </div>
       <StorageFileBrowser
@@ -2724,16 +3052,16 @@ function FilesPanel({
           void refetchRoots();
           void loadList();
         }}
-        selectLabel="资料根目录"
+        selectLabel="Asset root"
         renderEntryActions={(entry, entryRelPath) => (
           <button
             type="button"
-            className="rounded-lg border border-brand/30 px-2.5 py-1 text-xs font-semibold text-brand disabled:opacity-40"
+            className="rounded-lg border border-[#24368f]/30 px-2.5 py-1 text-xs font-semibold text-[#24368f] disabled:opacity-40"
             disabled={busyPath === entryRelPath}
             onClick={() => void addEntryToContext(entryRelPath)}
-            title={entry.type === "dir" ? "将该文件夹作为上下文引用" : "将该文件作为上下文引用"}
+            title={entry.type === "dir" ? "Add this folder as context reference" : "Add this file as context reference"}
           >
-            {busyPath === entryRelPath ? "加入中..." : "加入上下文"}
+            {busyPath === entryRelPath ? "Adding..." : "Add to context"}
           </button>
         )}
       />
@@ -2751,6 +3079,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const [loading, setLoading] = useState(true);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [workspaceTasksCollapsed, setWorkspaceTasksCollapsed] = useState(loadWorkspaceTasksCollapsed);
   const [createBusy, setCreateBusy] = useState(false);
   const [busyRefId, setBusyRefId] = useState<string | null>(null);
   const [busyTodoId, setBusyTodoId] = useState<string | null>(null);
@@ -2773,13 +3102,23 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const [summarizeTitleModel, setSummarizeTitleModel] = useState<string | null>(null);
   const [workspaceTitleGenBusy, setWorkspaceTitleGenBusy] = useState(false);
   const workspaceTitleGenBusyRef = useRef(false);
+  const [activePlanStep, setActivePlanStep] = useState<{ id: string; title: string } | null>(null);
 
-  const currentTab = selectedId ? (tabByWorkspaceId[selectedId] ?? "overview") : "overview";
+  const rawCurrentTab = selectedId ? (tabByWorkspaceId[selectedId] ?? "overview") : "overview";
+  const currentTab: WorkspaceTab = rawCurrentTab === "runs" ? "workflow" : rawCurrentTab;
   const setCurrentTab = (newTab: WorkspaceTab) => {
     if (selectedId) {
       setTabByWorkspaceId((prev) => ({ ...prev, [selectedId]: newTab }));
     }
   };
+  const setTasksCollapsed = useCallback((collapsed: boolean) => {
+    setWorkspaceTasksCollapsed(collapsed);
+    persistWorkspaceTasksCollapsed(collapsed);
+  }, []);
+
+  useEffect(() => {
+    setActivePlanStep(null);
+  }, [selectedId]);
 
   const refreshWorkspaces = useCallback(async () => {
     setLoading(true);
@@ -2859,7 +3198,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   const handleDeleteWorkspace = async (id: string) => {
     if (
       typeof window !== "undefined" &&
-      !window.confirm("确定删除此任务工作区？任务将从列表中移除（历史运行记录仍保留）。")
+      !window.confirm("Delete this task workspace? It will be removed from the list (historical run records are kept).")
     ) {
       return;
     }
@@ -2879,7 +3218,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         persistCurrentWorkspaceId(first?.id ?? "");
         setLedger(null);
       }
-      toast("任务已删除", "ok");
+      toast("Task deleted", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -2896,7 +3235,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       persistCurrentWorkspaceId(created.id);
       setShowCreate(false);
       setTabByWorkspaceId((prev) => ({ ...prev, [created.id]: "overview" }));
-      toast("任务工作区已创建", "ok");
+      toast("Task workspace created", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -2917,7 +3256,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       const updated = await patchTaskWorkspace(selectedId, { user_input: newGoal, goal: newGoal });
       setLedger((prev) => prev ? { ...prev, workspace: updated } : prev);
       setWorkspaces((prev) => prev.map((w) => w.id === selectedId ? updated : w));
-      toast("任务描述已更新", "ok");
+      toast("Task description updated", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
       throw e;
@@ -2950,7 +3289,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
         setHistoryIndex(-1);
       }
       const msg =
-        opts?.successToast === false ? null : (opts?.successToast ?? "任务名称已更新");
+        opts?.successToast === false ? null : (opts?.successToast ?? "Task name updated");
       if (typeof msg === "string" && msg.trim()) {
         toast(msg, opts?.successToastKind ?? "ok");
       }
@@ -2969,22 +3308,22 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     const fallbackRaw =
       goalHead ||
       workspaceListLabel(selectedWorkspace).slice(0, 48) ||
-      "任务";
-    const fallback = fallbackRaw.trim().length >= 2 ? fallbackRaw.trim().slice(0, 48) : "任务";
+      "Task";
+    const fallback = fallbackRaw.trim().length >= 2 ? fallbackRaw.trim().slice(0, 48) : "Task";
 
     workspaceTitleGenBusyRef.current = true;
     setWorkspaceTitleGenBusy(true);
     try {
       if (transcript.length < 8) {
         await handlePatchTitle(fallback, {
-          successToast: "任务信息较短，已用语义节选作为名称",
+          successToast: "Task content is short; used semantic excerpt as title",
           successToastKind: "info",
         });
         return;
       }
       if (!summarizeTitleModel) {
         await handlePatchTitle(fallback, {
-          successToast: "当前无可用模型，已用任务描述节选作为名称",
+          successToast: "No available model; used task description excerpt as title",
           successToastKind: "info",
         });
         return;
@@ -2992,14 +3331,14 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       try {
         const title = await generateTaskWorkspaceTitle(summarizeTitleModel, transcript);
         if (title) {
-          await handlePatchTitle(title, { successToast: "已根据任务内容总结名称" });
+          await handlePatchTitle(title, { successToast: "Generated title from task content" });
           return;
         }
       } catch {
         /* fall through */
       }
       await handlePatchTitle(fallback, {
-        successToast: "概括未完成，已用任务描述节选作为名称",
+        successToast: "Summarization not completed; used task description excerpt as title",
         successToastKind: "info",
       });
     } finally {
@@ -3034,7 +3373,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       if (action === "confirm") await confirmWorkspaceContext(selectedId, [refId]);
       else await rejectWorkspaceContext(selectedId, [refId]);
       await refreshSelected();
-      toast(action === "confirm" ? "上下文已确认" : "上下文已拒绝", "ok");
+      toast(action === "confirm" ? "Context confirmed" : "Context rejected", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -3100,7 +3439,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     try {
       await generateWorkspacePlan(selectedId);
       await refreshSelected();
-      toast("计划已生成", "ok");
+      toast("Plan generated. Confirm before execution.", "ok");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     } finally {
@@ -3129,7 +3468,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
     try {
       await undoWorkspace(selectedId, stepsBack);
       await refreshSelected();
-      toast(`已恢复到「${label}」之前的状态`, "ok");
+      toast(`Restored to the state before "${label}"`, "ok");
       setUndoMenuOpen(false);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
@@ -3140,17 +3479,16 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
   return (
     <>
-      <div className="mx-auto flex max-w-7xl flex-col gap-4">
+      <div className="typeless-page-wide flex flex-col gap-4">
       <div className={`${WS_PAGE_SHELL} flex flex-col gap-4 p-4 md:p-6`}>
       <header className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-ink dark:text-onDark">工作台</h1>
-          <p className="mt-1 text-sm text-ink-muted">复杂任务的控制台——资料根目录是本任务在磁盘上的上下文锚点，文件浏览与相对路径均以此为基准</p>
+          <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">UniFlo Flow</h1>
         </div>
         <div className="flex flex-wrap gap-2">
 
           <button type="button" className="btn-brand" onClick={() => setShowCreate(true)}>
-            新建任务
+            New Task
           </button>
         </div>
       </header>
@@ -3165,19 +3503,49 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
       {loading && workspaces.length === 0 ? (
         <div className={`${WS_CARD_LOOSE} text-center text-sm text-ink-muted`}>
-          加载工作区...
+          Loading workspace...
         </div>
       ) : workspaces.length === 0 ? (
         <WorkspaceEmptyState onCreate={() => setShowCreate(true)} />
       ) : (
-        <div className="grid min-h-[620px] gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className={WS_ASIDE}>
-            <div className="mb-3 flex items-center justify-between gap-2 px-1">
-              <h2 className="text-sm font-semibold text-ink dark:text-onDark">任务</h2>
-              <button type="button" className="text-xs font-semibold text-brand hover:underline" onClick={() => void refreshWorkspaces()}>
-                刷新
+        <div
+          className={[
+            "grid min-h-[620px] gap-4 transition-[grid-template-columns] duration-200",
+            workspaceTasksCollapsed
+              ? "lg:grid-cols-[56px_minmax(0,1fr)]"
+              : "lg:grid-cols-[280px_minmax(0,1fr)]",
+          ].join(" ")}
+        >
+          <aside className={workspaceTasksCollapsed ? "typeless-panel flex items-start justify-center p-2" : WS_ASIDE}>
+            {workspaceTasksCollapsed ? (
+              <button
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-warmBorder/80 text-base font-semibold text-[#24368f] transition hover:border-[#24368f]/45 hover:bg-[#24368f]/5 dark:border-warmBorder/25 dark:text-goldNight-bright"
+                onClick={() => setTasksCollapsed(false)}
+                title="Expand tasks sidebar"
+                aria-label="Expand tasks sidebar"
+              >
+                ▶
               </button>
-            </div>
+            ) : (
+              <>
+                <div className="mb-3 flex items-center justify-between gap-2 px-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-[#24368f] transition hover:bg-[#24368f]/5 dark:text-goldNight-bright"
+                      onClick={() => setTasksCollapsed(true)}
+                      title="Collapse tasks sidebar"
+                      aria-label="Collapse tasks sidebar"
+                    >
+                      ◀
+                    </button>
+                    <h2 className="text-sm font-semibold text-ink dark:text-onDark">Tasks</h2>
+                  </div>
+                  <button type="button" className="text-xs font-semibold text-[#24368f] hover:underline" onClick={() => void refreshWorkspaces()}>
+                    Refresh
+                  </button>
+                </div>
               <WorkspaceList
                 workspaces={workspaces}
                 selectedId={selectedId}
@@ -3186,6 +3554,8 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                 deletingId={deletingWorkspaceId}
                 onRename={(wId, t) => void handlePatchTitle(t, { workspaceId: wId })}
               />
+              </>
+            )}
           </aside>
 
           <main className="min-w-0">
@@ -3225,23 +3595,23 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                               }
                             }}
                             onBlur={saveTitle}
-                            className="text-xl font-bold text-ink dark:text-onDark bg-transparent border-b-2 border-brand/50 focus:outline-none focus:ring-0 px-1"
+                            className="text-xl font-bold text-ink dark:text-onDark bg-transparent border-b-2 border-[#24368f]/50 focus:outline-none focus:ring-0 px-1"
                             disabled={savingTitle}
                           />
                         ) : (
                           <div className="flex items-center gap-1.5 group/title">
                             <h2
-                              className="text-xl font-bold text-ink dark:text-onDark cursor-pointer hover:underline decoration-brand/50"
+                              className="text-xl font-bold text-ink dark:text-onDark cursor-pointer hover:underline decoration-[#24368f]/50"
                               onClick={startEditTitle}
-                              title="点击编辑任务名称"
+                              title="Click to edit task name"
                             >
                               {workspaceListLabel(selectedWorkspace)}
                             </h2>
                             <button
                               type="button"
                               onClick={startEditTitle}
-                              className="opacity-0 group-hover/title:opacity-100 p-0.5 rounded hover:bg-surface-border/50 transition-opacity"
-                              title="编辑任务名称"
+                              className="opacity-0 group-hover/title:opacity-100 p-0.5 rounded hover:bg-warmBorder/50 transition-opacity"
+                              title="Edit task name"
                             >
                               <svg className="w-3.5 h-3.5 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -3252,13 +3622,13 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                         {!editingTitle ? (
                           <button
                             type="button"
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-surfaceSoft text-[15px] leading-none transition hover:border-brand/40 hover:bg-surfaceCard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-45 dark:border-night-border dark:bg-night-soft dark:hover:bg-night-highlight"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-warmBorder bg-[rgba(255,250,246,0.30)] text-[15px] leading-none transition hover:border-[#24368f]/40 hover:bg-[rgba(255,250,246,0.26)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#24368f]/30 disabled:cursor-not-allowed disabled:opacity-45 dark:border-night-border dark:bg-night-soft dark:hover:bg-night-highlight"
                             title={
                               summarizeTitleModel
-                                ? "根据当前任务目标、计划与待办自动总结名称"
-                                : "需要 uniflo serve 可用模型；否则将用语义节选作为名称"
+                                ? "Generate title from current task goal, plan, and todos"
+                                : "Requires an available model in uniflo serve; otherwise semantic excerpt is used as title"
                             }
-                            aria-label="根据任务内容自动总结名称"
+                            aria-label="Auto-generate title from task content"
                             disabled={workspaceTitleGenBusy || savingTitle}
                             onClick={() => void runSummarizeWorkspaceTitle()}
                           >
@@ -3277,10 +3647,10 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                           type="button"
                           onClick={() => setCurrentTab(item.id)}
                           className={[
-                            "rounded-lg px-3 py-2 text-sm font-semibold transition whitespace-nowrap",
+                            "whitespace-nowrap px-3 py-2 text-sm font-semibold",
                             currentTab === item.id
-                              ? "bg-brand text-white"
-                              : "border border-warmBorder/80 bg-transparent text-ink-muted hover:border-brand/45 hover:text-ink dark:border-warmBorder/32 dark:text-onDark/65 dark:hover:bg-white/[0.04] dark:hover:text-onDark",
+                              ? "typeless-tab-active"
+                              : "typeless-tab",
                           ].join(" ")}
                         >
                           {item.label}
@@ -3294,20 +3664,20 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             if (undoMenuOpen) setUndoMenuOpen(false);
                             else void openUndoMenu();
                           }}
-                          title="选择要回退到哪一步之前（该步之后的本地改动会一并撤销）；最多保留约 25 条记录"
-                          className="rounded-lg border border-warmBorder/80 bg-transparent px-3 py-2 text-sm font-semibold text-ink-muted transition hover:border-brand/45 hover:text-ink disabled:opacity-40 dark:border-warmBorder/32 dark:text-onDark/70 dark:hover:bg-white/[0.04]"
+                          title="Choose the operation to restore to the state before it (local changes after it will be undone). Up to about 25 records are kept."
+                          className="rounded-lg border border-warmBorder/80 bg-transparent px-3 py-2 text-sm font-semibold text-ink-muted transition hover:border-[#24368f]/45 hover:text-ink disabled:opacity-40 dark:border-warmBorder/32 dark:text-onDark/70 dark:hover:bg-white/[0.04]"
                         >
-                          {undoBusy ? "撤销中…" : `撤销${undoDepth > 0 ? ` (${undoDepth})` : ""}`}
+                          {undoBusy ? "Undoing..." : `Undo${undoDepth > 0 ? ` (${undoDepth})` : ""}`}
                         </button>
                         {undoMenuOpen && (
-                          <div className="absolute right-0 z-30 mt-1 w-[min(92vw,22rem)] rounded-card border border-warmBorder/80 bg-white/95 p-2 shadow-xl backdrop-blur-md dark:border-warmBorder/25 dark:bg-[rgba(36,34,30,0.94)]">
+                          <div className="absolute right-0 z-30 mt-1 w-[min(92vw,22rem)] rounded-card border border-warmBorder/80 bg-[rgba(255,250,246,0.34)] p-2 shadow-xl backdrop-blur-md dark:border-warmBorder/25 dark:bg-[rgba(36,34,30,0.94)]">
                             <p className="mb-2 px-1 text-xs leading-relaxed text-ink-muted">
-                              点选一条记录，将工作区恢复到<strong>该操作发生之前</strong>的状态（其后的改动会一并撤销）。
+                              Click a record to restore the workspace to the state <strong>before that operation</strong> (changes after it will also be undone).
                             </p>
                             {undoHistoryLoading ? (
-                              <div className="px-2 py-4 text-center text-sm text-ink-muted">加载中…</div>
+                              <div className="px-2 py-4 text-center text-sm text-ink-muted">Loading...</div>
                             ) : undoHistory.length === 0 ? (
-                              <div className="px-2 py-4 text-center text-sm text-ink-muted">暂无可撤销记录</div>
+                              <div className="px-2 py-4 text-center text-sm text-ink-muted">No undo records</div>
                             ) : (
                               <ul className="max-h-64 overflow-y-auto">
                                 {undoHistory.map((item) => (
@@ -3316,7 +3686,7 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                                       type="button"
                                       disabled={undoBusy}
                                       onClick={() => void handleUndoSteps(item.steps_back, item.label)}
-                                      className="mb-1 flex w-full flex-col items-start rounded-md px-2 py-2 text-left text-sm hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                                      className="mb-1 flex w-full flex-col items-start rounded-md px-2 py-2 text-left text-sm hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                                     >
                                       <span className="font-medium text-ink dark:text-onDark">{item.label}</span>
                                       <span className="text-xs text-ink-muted">{formatUndoAt(item.at)}</span>
@@ -3327,10 +3697,10 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                             )}
                             <button
                               type="button"
-                              className="mt-1 w-full rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-surfaceSoft dark:hover:bg-night-soft"
+                              className="mt-1 w-full rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-[rgba(255,250,246,0.30)] dark:hover:bg-night-soft"
                               onClick={() => setUndoMenuOpen(false)}
                             >
-                              关闭
+                              Close
                             </button>
                           </div>
                         )}
@@ -3341,11 +3711,11 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
 
                 {ledgerLoading && !ledger ? (
                   <div className={`${WS_CARD_LOOSE} text-center text-sm text-ink-muted`}>
-                    加载详情...
+                    Loading details...
                   </div>
                 ) : !ledger ? (
                   <div className="rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
-                    无法加载任务工作区详情。
+                    Failed to load task workspace details.
                   </div>
                 ) : (
                   <>
@@ -3361,25 +3731,60 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
                         toast={toast}
                       />
                     )}
-                    {currentTab === "plan" && (
-                      <PlanPanel
-                        workspace={ledger.workspace}
-                        busyTodoId={busyTodoId}
-                        editingTodoId={editingTodoId}
-                        editTitle={editTitle}
-                        setEditTitle={setEditTitle}
-                        onToggleTodo={(todo) => void handleToggleTodo(todo)}
-                        onDeleteTodo={(id) => void handleDeleteTodo(id)}
-                        onStartEditTodo={startEditTodo}
-                        onSaveEditTodo={(todo) => void saveEditTodo(todo)}
-                        onCancelEditTodo={cancelEditTodo}
-                        generatingPlan={generatingPlan}
-                        onGeneratePlan={() => void handleGeneratePlan()}
-                        onRefresh={() => refreshSelected()}
-                        toast={toast}
-                      />
+                    {currentTab === "workflow" && (
+                      <div className="space-y-4">
+                        <WorkflowPanel
+                          workspaceId={ledger.workspace.id}
+                          toast={toast}
+                          studioSummary={{
+                            todoCount: ledger.workspace.todos.length,
+                            workflowCount: planSteps(ledger.workspace).length,
+                            runCount: ledger.runs.length,
+                          }}
+                          activePlanStep={activePlanStep}
+                          planStepRefs={planSteps(ledger.workspace).map((step, index) => ({
+                            id: String(step.id ?? index),
+                            title: String(step.name ?? step.id ?? `Step ${index + 1}`),
+                            status: String(step.workflow_status ?? ""),
+                            kind: String(step.kind ?? ""),
+                            expectedOutput: String(step.expected_output ?? step.description ?? ""),
+                          }))}
+                          planLayer={
+                            <PlanPanel
+                              variant="canvasLayer"
+                              workspace={ledger.workspace}
+                              activeStepId={activePlanStep?.id}
+                              onFocusPlanStep={setActivePlanStep}
+                              busyTodoId={busyTodoId}
+                              editingTodoId={editingTodoId}
+                              editTitle={editTitle}
+                              setEditTitle={setEditTitle}
+                              onToggleTodo={(todo) => void handleToggleTodo(todo)}
+                              onDeleteTodo={(id) => void handleDeleteTodo(id)}
+                              onStartEditTodo={startEditTodo}
+                              onSaveEditTodo={(todo) => void saveEditTodo(todo)}
+                              onCancelEditTodo={cancelEditTodo}
+                              generatingPlan={generatingPlan}
+                              onGeneratePlan={() => void handleGeneratePlan()}
+                              onRefresh={() => refreshSelected()}
+                              toast={toast}
+                            />
+                          }
+                        />
+
+                        <details className="typeless-panel p-4">
+                          <summary className="cursor-pointer text-sm font-semibold text-ink dark:text-onDark">
+                            Run History
+                            <span className="ml-2 text-xs font-normal text-ink-muted">
+                              {ledger.runs.length} records
+                            </span>
+                          </summary>
+                          <div className="mt-4">
+                            <RunsPanel ledger={ledger} />
+                          </div>
+                        </details>
+                      </div>
                     )}
-                    {currentTab === "runs" && <RunsPanel ledger={ledger} />}
                     {currentTab === "files" && (
                       <FilesPanel
                         workspaceId={ledger.workspace.id}
@@ -3412,14 +3817,13 @@ export function Workspace({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
       className={`fixed right-4 bottom-4 z-[60] flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-all ${
         chatOpen
           ? "scale-0 opacity-0 pointer-events-none"
-          : "bg-brand text-white hover:scale-105 hover:shadow-xl active:scale-95"
+          : "bg-[#2436bd] text-white hover:scale-105 hover:shadow-xl active:scale-95"
       }`}
       onClick={() => setChatOpen(true)}
-      title="打开工作区助手"
+      title="Open workspace assistant"
     >
       <BrandLogoAnimated tone="onBrand" size={26} className="h-[26px] w-[26px]" />
     </button>
     </>
   );
 }
-

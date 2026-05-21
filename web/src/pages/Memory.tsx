@@ -5,55 +5,55 @@ import { useSettingsOutlet } from "@/hooks/useSettingsOutlet";
 const SWITCH_ROWS: { key: MemoryKey; title: string; desc: string }[] = [
   {
     key: "behavior",
-    title: "行为",
-    desc: "记录打开频率、时间习惯等（偏好开关，仅存本机）",
+    title: "Behavior",
+    desc: "Remember open frequency and time habits (preference toggle, stored locally only)",
   },
   {
     key: "fileLinks",
-    title: "文件关联",
-    desc: "记录经常一起打开的文件",
+    title: "File Links",
+    desc: "Remember files frequently opened together",
   },
   {
     key: "sortPreference",
-    title: "排序偏好",
-    desc: "记住你手动排序的习惯",
+    title: "Sorting Preference",
+    desc: "Remember your manual sorting habits",
   },
   {
     key: "searchHabits",
-    title: "搜索习惯",
-    desc: "常见搜索词与模式",
+    title: "Search Habits",
+    desc: "Common search terms and patterns",
   },
   {
     key: "editPreference",
-    title: "编辑偏好",
-    desc: "覆盖或保留副本等偏好",
+    title: "Editing Preference",
+    desc: "Preferences such as overwrite vs keep copies",
   },
 ];
+
+const MEMORY_ROW =
+  "typeless-row flex items-center justify-between gap-4 px-4 py-3.5";
 
 export function Memory() {
   const { toast } = useSettingsOutlet();
   const { memorySwitches, setMemorySwitch, clearAllMemorySwitches } = useAppState();
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold text-ink dark:text-white">记忆管理</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          以下为浏览器本地偏好，供后续与 Agent 记忆服务对接时使用；当前不展示模拟条目列表。
-        </p>
-      </div>
+    <div className="space-y-5">
+      <header className="typeless-panel p-5 md:p-6">
+        <h1 className="typeless-heading mt-1 text-[32px] md:text-[38px]">UniFlo Memories</h1>
+      </header>
 
-      <section>
-        <h2 className="mb-3 text-lg font-semibold text-ink dark:text-white">记忆开关</h2>
+      <section className="typeless-panel p-5 md:p-6">
+        <h2 className="typeless-heading text-[28px]">Memory Toggles</h2>
         <div className="space-y-3">
           {SWITCH_ROWS.map((row) => (
             <div
               key={row.key}
-              className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink"
+              className={MEMORY_ROW}
             >
               <div>
-                <p className="font-medium text-ink dark:text-white">{row.title}</p>
-                <p className="text-xs text-ink-muted">{row.desc}</p>
+                <p className="font-medium text-ink dark:text-onDark">{row.title}</p>
+                <p className="typeless-muted text-xs">{row.desc}</p>
               </div>
               <Toggle
                 checked={memorySwitches[row.key]}
@@ -65,30 +65,29 @@ export function Memory() {
         </div>
       </section>
 
-      <section>
-        <h2 className="mb-3 text-lg font-semibold text-ink dark:text-white">已记住的习惯</h2>
-        <p className="rounded-xl border border-dashed border-surface-border bg-surface-card/40 px-4 py-8 text-center text-sm text-ink-muted">
-          无服务端同步条目。请在 <strong className="text-ink dark:text-white">AI Home</strong>{" "}
-          通过对话让 Agent 使用记忆相关能力；此处仅保留开关状态。
+      <section className="typeless-panel p-5 md:p-6">
+        <h2 className="typeless-heading text-[28px]">Remembered Habits</h2>
+        <p className="typeless-panel-soft typeless-muted mt-3 border-dashed px-4 py-8 text-center text-sm">
+          No server-synced items yet. In <strong className="text-ink dark:text-onDark">Chat</strong>, ask the agent to use memory-related capabilities; this page currently keeps toggle state only.
         </p>
       </section>
 
-      <div className="rounded-2xl border-2 border-danger/40 bg-danger/5 p-4">
+      <div className="typeless-danger rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="text-danger">◇</span>
-            <p className="text-sm font-semibold text-danger">关闭全部记忆类开关</p>
+            <p className="text-sm font-semibold text-danger">Turn off all memory toggles</p>
           </div>
           <button
             type="button"
-            className="rounded-xl bg-danger px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+            className="rounded-lg bg-danger px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.98]"
             onClick={() => {
-              if (!window.confirm("将所有记忆开关设为关闭？")) return;
+              if (!window.confirm("Turn off all memory toggles?")) return;
               clearAllMemorySwitches();
-              toast("已关闭全部记忆开关", "ok");
+              toast("All memory toggles turned off", "ok");
             }}
           >
-            全部关闭
+            Turn Off All
           </button>
         </div>
       </div>

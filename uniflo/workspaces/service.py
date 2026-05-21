@@ -29,6 +29,7 @@ from uniflo.workspaces.store import (
     _strip_undo_from_snapshot,
     utc_now,
 )
+from uniflo.workflows.service import WorkflowService
 
 _COMPLEX_TASK_PATTERNS = (
     "复杂任务",
@@ -834,12 +835,14 @@ class TaskWorkspaceService:
         asset_service: AssetService | None = None,
         memory_store: MemoryStore | None = None,
         trace_store: TraceStore | None = None,
+        workflow_service: WorkflowService | None = None,
     ) -> None:
         self.store = store
         self.run_store = run_store
         self.asset_service = asset_service
         self.memory_store = memory_store
         self.trace_store = trace_store
+        self.workflow_service = workflow_service
 
     @classmethod
     def for_runtime_workspace(cls, workspace: Path) -> "TaskWorkspaceService":
@@ -849,6 +852,7 @@ class TaskWorkspaceService:
             asset_service=AssetService(AssetStore(workspace / "assets" / "assets.json")),
             memory_store=MemoryStore(workspace),
             trace_store=TraceStore(workspace / "trace" / "events.jsonl"),
+            workflow_service=WorkflowService.for_runtime_workspace(workspace),
         )
 
     def create(
@@ -1383,6 +1387,160 @@ class TaskWorkspaceService:
             if ref.status == "confirmed"
         ]
 
+    def _workflow_service(self) -> WorkflowService:
+        if self.workflow_service is not None:
+            return self.workflow_service
+        path = self.store.path
+        root = path.parent.parent if path.name == "workspaces.json" and path.parent.name == "workspaces" else path.parent
+        self.workflow_service = WorkflowService.for_runtime_workspace(root)
+        return self.workflow_service
+
+    @staticmethod
+    def _workflow_plan_from_workspace_record(record: TaskWorkspaceRecord, *, status: str) -> dict[str, Any]:
+        raw_plan = record.execution_plan if isinstance(record.execution_plan, dict) else {}
+        raw_steps = raw_plan.get("steps") if isinstance(raw_plan.get("steps"), list) else []
+        steps: list[dict[str, Any]] = []
+        for index, step in enumerate(raw_steps):
+            if not isinstance(step, dict):
+                continue
+            step_id = _clean_text(step.get("id"), f"step_{index + 1}")
+            description = _clean_text(step.get("description"), "")
+            expected = _clean_text(step.get("expected_output") or step.get("name"), step_id)
+            step_input = step.get("input")
+            if step_input is None or (isinstance(step_input, str) and not step_input.strip()):
+                step_input = description or expected or _clean_text(step.get("name"), step_id)
+            steps.append(
+                {
+                    "id": step_id,
+                    "name": _clean_text(step.get("name"), step_id),
+                    "kind": _clean_text(step.get("kind"), "agent") or "agent",
+                    "input": step_input,
+                    "expected_output": expected,
+                    "depends_on": step.get("depends_on") if isinstance(step.get("depends_on"), list) else [],
+                    "output_key": _clean_text(step.get("output_key"), step_id),
+                    "teaching_note": step.get("teaching_note"),
+                }
+            )
+
+        return {
+            "id": _clean_text(raw_plan.get("id") or raw_plan.get("workflow_id"), "") or None,
+            "title": _clean_text(raw_plan.get("title") or record.title, "Workflow Plan"),
+            "goal": _clean_text(raw_plan.get("goal") or record.goal, record.title),
+            "workspace_id": record.id,
+            "scenario": _clean_text(raw_plan.get("scenario") or record.metadata.get("workflow_scenario"), "general"),
+            "variables": raw_plan.get("variables") if isinstance(raw_plan.get("variables"), dict) else {},
+            "created_from": {
+                "source": "workspace.execution_plan",
+                "workspace_id": record.id,
+            },
+            "steps": steps,
+            "status": status,
+            "result_summary": raw_plan.get("result_summary"),
+        }
+
+    def confirm_execution_plan(self, workspace_id: str) -> TaskWorkspaceRecord:
+        record = self.get(workspace_id)
+        if record is None:
+            raise KeyError(workspace_id)
+        if not isinstance(record.execution_plan, dict):
+            raise KeyError("no execution plan")
+        plan_body = self._workflow_plan_from_workspace_record(record, status="confirmed")
+        plan_body["id"] = plan_body.get("id") or record.metadata.get("workflow_plan_id")
+        plan = self._workflow_service().save_plan(plan_body)
+
+        def _mutate(current: TaskWorkspaceRecord) -> TaskWorkspaceRecord:
+            current.execution_plan = {
+                **(current.execution_plan or {}),
+                "id": plan.id,
+                "workflow_id": plan.id,
+                "scenario": plan.scenario,
+                "status": "confirmed",
+            }
+            meta = dict(current.metadata)
+            meta["workflow_plan_id"] = plan.id
+            meta["workflow_scenario"] = plan.scenario
+            meta.pop("workflow_run_id", None)
+            current.metadata = meta
+            return current
+
+        return self.store.update(workspace_id, _mutate, undo_label="确认执行计划")
+
+    def _ensure_confirmed_workflow_plan(self, workspace_id: str) -> str:
+        record = self.get(workspace_id)
+        if record is None:
+            raise KeyError(workspace_id)
+        if not isinstance(record.execution_plan, dict):
+            raise KeyError("no execution plan")
+        if str(record.execution_plan.get("status") or "draft") != "confirmed":
+            raise ValueError("execution plan must be confirmed before execution")
+        svc = self._workflow_service()
+        plan_id = str(record.metadata.get("workflow_plan_id") or record.execution_plan.get("id") or "")
+        if plan_id and svc.plan_store.get(plan_id) is not None:
+            return plan_id
+        plan = svc.save_plan(self._workflow_plan_from_workspace_record(record, status="confirmed"))
+
+        def _mutate(current: TaskWorkspaceRecord) -> TaskWorkspaceRecord:
+            current.execution_plan = {
+                **(current.execution_plan or {}),
+                "id": plan.id,
+                "workflow_id": plan.id,
+                "scenario": plan.scenario,
+                "status": "confirmed",
+            }
+            meta = dict(current.metadata)
+            meta["workflow_plan_id"] = plan.id
+            meta["workflow_scenario"] = plan.scenario
+            current.metadata = meta
+            return current
+
+        self.store.update(workspace_id, _mutate, record_undo=False)
+        return plan.id
+
+    def _ensure_workflow_run(self, workspace_id: str, plan_id: str) -> str:
+        record = self.get(workspace_id)
+        if record is None:
+            raise KeyError(workspace_id)
+        svc = self._workflow_service()
+        run_id = str(record.metadata.get("workflow_run_id") or "")
+        existing = svc.run_store.get(run_id) if run_id else None
+        if existing is not None and existing.plan_id == plan_id:
+            return existing.id
+        run = svc.create_run(plan_id=plan_id, workspace_id=workspace_id)
+
+        def _mutate(current: TaskWorkspaceRecord) -> TaskWorkspaceRecord:
+            meta = dict(current.metadata)
+            meta["workflow_run_id"] = run.id
+            current.metadata = meta
+            return current
+
+        self.store.update(workspace_id, _mutate, record_undo=False)
+        return run.id
+
+    def _mirror_workflow_step_run(self, workspace_id: str, step_id: str, step_run: Any) -> None:
+        def _mutate(record: TaskWorkspaceRecord) -> TaskWorkspaceRecord:
+            if record.execution_plan is None:
+                return record
+            steps = list(record.execution_plan.get("steps") or [])
+            for i, st in enumerate(steps):
+                if not isinstance(st, dict):
+                    continue
+                if _clean_text(st.get("id"), "") != step_id:
+                    continue
+                patch = {
+                    "workflow_status": getattr(step_run, "status", None),
+                    "last_run_error": getattr(step_run, "error", None),
+                }
+                if getattr(step_run, "output", None) is not None:
+                    patch["last_run_output"] = str(getattr(step_run, "output") or "")
+                if getattr(step_run, "completed_at", None):
+                    patch["last_run_at"] = str(getattr(step_run, "completed_at") or "")
+                steps[i] = {**st, **patch}
+                record.execution_plan = {**record.execution_plan, "steps": steps}
+                break
+            return record
+
+        self.store.update(workspace_id, _mutate, record_undo=False)
+
     def set_execution_plan(
         self,
         workspace_id: str,
@@ -1392,6 +1550,7 @@ class TaskWorkspaceService:
 
         def _mutate(record: TaskWorkspaceRecord) -> TaskWorkspaceRecord:
             plan_body = dict(plan)
+            plan_body.setdefault("status", "draft")
             raw_steps = plan_body.get("steps")
             normalized_steps: list[Any] | None = None
             if isinstance(raw_steps, list):
@@ -1405,6 +1564,11 @@ class TaskWorkspaceService:
                         normalized_steps.append(step)
                 plan_body["steps"] = normalized_steps
             record.execution_plan = plan_body
+            record.metadata = {
+                key: value
+                for key, value in dict(record.metadata).items()
+                if key not in {"workflow_plan_id", "workflow_run_id"}
+            }
             preserved = [todo for todo in record.todos if todo.source != "execution_plan"]
             plan_todos: list[TodoItem] = []
             for step in normalized_steps or []:
@@ -1611,7 +1775,18 @@ class TaskWorkspaceService:
         step_id: str,
         updates: dict[str, Any],
     ) -> TaskWorkspaceRecord:
-        _allowed = {"name", "description", "expected_output", "kind", "checklist", "last_run_output"}
+        _allowed = {
+            "name",
+            "description",
+            "expected_output",
+            "kind",
+            "input",
+            "depends_on",
+            "output_key",
+            "teaching_note",
+            "checklist",
+            "last_run_output",
+        }
 
         def _mutate(record: TaskWorkspaceRecord) -> TaskWorkspaceRecord:
             if record.execution_plan is None:
@@ -1628,7 +1803,16 @@ class TaskWorkspaceService:
                         patch["last_run_output"] = str(patch["last_run_output"] or "").strip()
                         patch["last_run_at"] = ""
                     steps[i] = {**step, **patch}
-                    record.execution_plan = {**record.execution_plan, "steps": steps}
+                    structural = any(k != "last_run_output" for k in patch)
+                    plan_patch = {"steps": steps}
+                    if structural:
+                        plan_patch["status"] = "draft"
+                        record.metadata = {
+                            key: value
+                            for key, value in dict(record.metadata).items()
+                            if key not in {"workflow_plan_id", "workflow_run_id"}
+                        }
+                    record.execution_plan = {**record.execution_plan, **plan_patch}
                     record.updated_at = utc_now()
                     return record
             raise KeyError(f"step {step_id!r} not found")
@@ -1670,7 +1854,12 @@ class TaskWorkspaceService:
                 "checklist": checklist,
             }
             steps.append(new_step)
-            record.execution_plan = {**record.execution_plan, "steps": steps}
+            record.execution_plan = {**record.execution_plan, "steps": steps, "status": "draft"}
+            record.metadata = {
+                key: value
+                for key, value in dict(record.metadata).items()
+                if key not in {"workflow_plan_id", "workflow_run_id"}
+            }
 
             linked_ids = [
                 str(c.get("id"))
@@ -1737,7 +1926,12 @@ class TaskWorkspaceService:
             ]
             if len(new_steps) == len(steps):
                 raise KeyError(f"step {sid!r} not found")
-            record.execution_plan = {**record.execution_plan, "steps": new_steps}
+            record.execution_plan = {**record.execution_plan, "steps": new_steps, "status": "draft"}
+            record.metadata = {
+                key: value
+                for key, value in dict(record.metadata).items()
+                if key not in {"workflow_plan_id", "workflow_run_id"}
+            }
             record.todos = [
                 t
                 for t in record.todos
@@ -1816,6 +2010,9 @@ class TaskWorkspaceService:
         if step is None:
             raise KeyError(f"step {step_id!r} not found")
 
+        plan_id = self._ensure_confirmed_workflow_plan(workspace_id)
+        run_id = self._ensure_workflow_run(workspace_id, plan_id)
+
         todo_id: str | None = next(
             (todo.id for todo in record.todos if todo.metadata.get("step_id") == step_id),
             None,
@@ -1823,41 +2020,29 @@ class TaskWorkspaceService:
         if todo_id:
             self.update_todo(workspace_id, todo_id, status="in_progress", record_undo=False)
 
-        step_name = step.get("name") or step_id
-        expected = step.get("expected_output") or ""
-        description = step.get("description") or ""
-        checklist = _normalize_checklist(step.get("checklist"))
-        parts = [f"请执行以下任务步骤：{step_name}"]
-        if expected:
-            parts.append(f"预期产出：{expected}")
-        if description:
-            parts.append(f"补充说明：{description}")
-        if checklist:
-            undone = [c["title"] for c in checklist if not c.get("done")]
-            titles = undone if undone else [c["title"] for c in checklist]
-            parts.append("执行细项：\n" + "\n".join(f"- {t}" for t in titles))
+        workflow_run = await self._workflow_service().run_step(
+            run_id=run_id,
+            step_id=step_id,
+            agent_loop=agent_loop,
+        )
+        step_run = next((item for item in workflow_run.step_runs if item.step_id == step_id), None)
+        if step_run is not None:
+            self._mirror_workflow_step_run(workspace_id, step_id, step_run)
 
-        session_key = record.session_key or f"ws:{workspace_id}"
-        success = False
-        outbound: Any = None
-        try:
-            outbound = await agent_loop.process_direct(
-                "\n".join(parts),
-                session_key=session_key,
-                workspace_id=workspace_id,
-            )
-            success = True
-        except Exception:
-            logger.exception("run_plan_step agent error for step {!r}", step_id)
-
-        reply_text = _assistant_reply_text(outbound)
-        if success:
+        reply_text = str(getattr(step_run, "output", "") or "") if step_run is not None else ""
+        if step_run is not None and step_run.status == "completed":
             if todo_id:
                 self.update_todo(workspace_id, todo_id, status="done", record_undo=False)
             self._sync_plan_step_checklist_done(workspace_id, step_id)
             self._write_plan_step_last_run(workspace_id, step_id, reply_text)
         elif todo_id:
-            self.update_todo(workspace_id, todo_id, status="pending", record_undo=False)
+            status = getattr(step_run, "status", "") if step_run is not None else ""
+            self.update_todo(
+                workspace_id,
+                todo_id,
+                status="blocked" if status in {"blocked", "waiting_user", "failed"} else "pending",
+                record_undo=False,
+            )
 
         final = self.store.get(workspace_id) or record
         pre_snap = _strip_undo_from_snapshot(record.to_dict())

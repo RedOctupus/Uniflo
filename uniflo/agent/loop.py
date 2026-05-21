@@ -5,15 +5,22 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import mimetypes
 import os
 import re
 import time
+import weakref
 from contextlib import AsyncExitStack, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+# Global registry to track active AgentLoop instances for hot-reload
+_active_loops: weakref.WeakSet[AgentLoop] = weakref.WeakSet()
+
 from loguru import logger
 
+from uniflo.agent.access_policy import ToolAccessPolicy
+from uniflo.agent.tool_access import ToolAccessService
 from uniflo.agent.autocompact import AutoCompact
 from uniflo.agent.context import ContextBuilder
 from uniflo.agent.hook import AgentHook, AgentHookContext, CompositeHook
@@ -33,6 +40,7 @@ from uniflo.agent.tools.cron import CronTool
 from uniflo.agent.tools.chinese_document import WriteChineseDocumentTool
 from uniflo.agent.tools.file_manage import FileManageTool
 from uniflo.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+from uniflo.agent.tools.local_document import LocalDocumentApplyTool
 from uniflo.agent.tools.message import MessageTool
 from uniflo.agent.tools.notebook import NotebookEditTool
 from uniflo.agent.tools.registry import ToolRegistry
@@ -56,9 +64,9 @@ from uniflo.runs.service import RunStore
 from uniflo.session.manager import Session, SessionManager
 from uniflo.trace.store import TraceStore
 from uniflo.library.service import LibraryService
-from uniflo.library.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
+from uniflo.library.tools import LibraryAttachTool, LibraryImportTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.utils.document import extract_documents
-from uniflo.utils.helpers import image_placeholder_text
+from uniflo.utils.helpers import detect_image_mime, image_placeholder_text
 from uniflo.utils.helpers import truncate_text as truncate_text_fn
 from uniflo.utils.progress_events import (
     build_tool_event_finish_payloads,
@@ -243,9 +251,11 @@ class AgentLoop:
         provider_snapshot_loader: Callable[[], ProviderSnapshot] | None = None,
         provider_signature: tuple[object, ...] | None = None,
     ):
-        from uniflo.config.schema import ExecToolConfig, ToolsConfig, WebToolsConfig
+        from uniflo.config.schema import ExecToolConfig, ToolAccessConfig, ToolsConfig, WebToolsConfig
 
         _tc = tools_config or ToolsConfig()
+        access_config = ToolAccessConfig() if restrict_to_workspace else _tc.access
+        self._tools_config = _tc
         defaults = AgentDefaults()
         self.bus = bus
         self.channels_config = channels_config
@@ -291,6 +301,8 @@ class AgentLoop:
             exec_config=self.exec_config,
             restrict_to_workspace=restrict_to_workspace,
             disabled_skills=disabled_skills,
+            guard_second_level_writes=_tc.guard_second_level_writes,
+            access_config=access_config,
         )
         self._unified_session = unified_session
         self._running = False
@@ -332,6 +344,13 @@ class AgentLoop:
             model=self.model,
         )
         self.library = LibraryService()
+        self.access_policy = ToolAccessPolicy.build(
+            workspace=self.workspace,
+            config=access_config,
+            library_root=self.library.root,
+            builtin_skills_root=BUILTIN_SKILLS_DIR,
+        )
+        self.tool_access = ToolAccessService()
         self._register_default_tools()
         if _tc.my.enable:
             self.tools.register(MyTool(loop=self, modify_allowed=_tc.my.allow_set))
@@ -339,6 +358,100 @@ class AgentLoop:
         self._current_iteration: int = 0
         self.commands = CommandRouter()
         register_builtin_commands(self.commands)
+
+        # Register this instance in the global registry for hot-reload
+        _active_loops.add(self)
+
+    def reload_config(self, config: Any) -> list[str]:
+        """Reload configuration at runtime.
+
+        Applies changes to provider, model, and other agent settings
+        without requiring a restart.
+
+        Returns a list of reloaded field names.
+        """
+        from uniflo.config.schema import AgentDefaults
+        from uniflo.providers.factory import make_provider
+
+        reloaded: list[str] = []
+        defaults = AgentDefaults()
+
+        # Get new provider name and model from config
+        new_provider_name = config.agents.defaults.provider
+        new_model = config.agents.defaults.model
+
+        # Check if provider changed
+        current_provider_name = getattr(self.provider, 'name', None)
+        if new_provider_name != current_provider_name or new_model != self.model:
+            try:
+                # Create new provider instance
+                new_provider = make_provider(config)
+                old_model = self.model
+                old_provider = self.provider
+
+                # Update provider and model
+                self.provider = new_provider
+                self.model = new_model
+
+                # Update all components that use the provider
+                self.runner.provider = new_provider
+                self.subagents.set_provider(new_provider, new_model)
+                self.consolidator.set_provider(
+                    new_provider,
+                    new_model,
+                    config.agents.defaults.context_window_tokens,
+                )
+                self.dream.set_provider(new_provider, new_model)
+
+                # Update generation settings
+                new_provider.generation.temperature = config.agents.defaults.temperature
+                new_provider.generation.max_tokens = config.agents.defaults.max_tokens
+                new_provider.generation.reasoning_effort = config.agents.defaults.reasoning_effort
+
+                reloaded.append("agents.provider")
+                reloaded.append("agents.model")
+                logger.info(
+                    "Runtime provider switched: {} ({}) -> {} ({})",
+                    getattr(old_provider, 'name', 'unknown'),
+                    old_model,
+                    new_provider_name,
+                    new_model,
+                )
+            except Exception as e:
+                logger.error("Failed to switch provider at runtime: {}", e)
+
+        # Update context_window_tokens if changed
+        new_context_window = config.agents.defaults.context_window_tokens
+        if new_context_window != self.context_window_tokens:
+            self.context_window_tokens = new_context_window
+            self.consolidator.context_window_tokens = new_context_window
+            reloaded.append("agents.context_window_tokens")
+
+        # Update max_tool_result_chars if changed
+        new_max_tool_result = config.agents.defaults.max_tool_result_chars
+        if new_max_tool_result != self.max_tool_result_chars:
+            self.max_tool_result_chars = new_max_tool_result
+            reloaded.append("agents.max_tool_result_chars")
+
+        # Update max_iterations if changed
+        new_max_iterations = config.agents.defaults.max_tool_iterations
+        if new_max_iterations != self.max_iterations:
+            self.max_iterations = new_max_iterations
+            reloaded.append("agents.max_tool_iterations")
+
+        # Update provider_retry_mode if changed
+        new_retry_mode = config.agents.defaults.provider_retry_mode
+        if new_retry_mode != self.provider_retry_mode:
+            self.provider_retry_mode = new_retry_mode
+            reloaded.append("agents.provider_retry_mode")
+
+        # Update timezone if changed
+        new_timezone = config.agents.defaults.timezone
+        if new_timezone != self.context.timezone:
+            self.context.timezone = new_timezone
+            reloaded.append("agents.timezone")
+
+        return reloaded
 
     def _apply_provider_snapshot(self, snapshot: ProviderSnapshot) -> None:
         """Swap model/provider for future turns without disturbing an active one."""
@@ -372,39 +485,79 @@ class AgentLoop:
 
     def _register_default_tools(self) -> None:
         """Register the default set of tools."""
-        enforce_workspace_boundary = True
-        allowed_dir = self.workspace if (
-            self.restrict_to_workspace or self.exec_config.sandbox or enforce_workspace_boundary
-        ) else None
-        extra_read = [BUILTIN_SKILLS_DIR, self.library.root] if allowed_dir else None
+        policy = self.access_policy
         self.tools.register(AskUserTool())
         self.tools.register(
             ReadFileTool(
-                workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
             )
         )
+        _guard_sl = bool(self._tools_config.guard_second_level_writes)
         for cls in (WriteFileTool, EditFileTool):
-            self.tools.register(cls(workspace=self.workspace, allowed_dir=allowed_dir))
+            self.tools.register(
+                cls(
+                    workspace=self.workspace,
+                    access_policy=policy,
+                    tool_access_service=self.tool_access,
+                    sessions=self.sessions,
+                    guard_second_level_writes=_guard_sl,
+                )
+            )
         self.tools.register(
             ListDirTool(
                 workspace=self.workspace,
-                allowed_dir=allowed_dir,
-                extra_allowed_dirs=extra_read,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
             )
         )
-        self.tools.register(WriteChineseDocumentTool(workspace=self.workspace, allowed_dir=allowed_dir))
-        self.tools.register(FileManageTool(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(
+            WriteChineseDocumentTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
+        self.tools.register(
+            FileManageTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
         for cls in (GlobTool, GrepTool):
             self.tools.register(
                 cls(
                     workspace=self.workspace,
-                    allowed_dir=allowed_dir,
-                    extra_allowed_dirs=extra_read,
+                    access_policy=policy,
+                    tool_access_service=self.tool_access,
                 )
             )
-        self.tools.register(NotebookEditTool(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(
+            NotebookEditTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
+        self.tools.register(
+            LocalDocumentApplyTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
         self.tools.register(LibraryIndexTool(service=self.library))
         self.tools.register(LibrarySearchTool(service=self.library))
+        self.tools.register(
+            LibraryImportTool(
+                service=self.library,
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
         self.tools.register(
             LibraryAttachTool(
                 service=self.library,
@@ -416,11 +569,14 @@ class AgentLoop:
                 ExecTool(
                     working_dir=str(self.workspace),
                     timeout=self.exec_config.timeout,
-                    restrict_to_workspace=self.restrict_to_workspace or enforce_workspace_boundary,
+                    restrict_to_workspace=policy.exec_scope != "full" or bool(self.exec_config.sandbox),
                     sandbox=self.exec_config.sandbox,
                     path_append=self.exec_config.path_append,
                     allowed_env_keys=self.exec_config.allowed_env_keys,
                     allow_exec_for_file_ops=self.exec_config.allow_exec_for_file_ops,
+                    python_runtime_guard=self.exec_config.python_runtime_guard,
+                    access_policy=policy,
+                    tool_access_service=self.tool_access,
                 )
             )
         if self.web_config.enable:
@@ -431,7 +587,9 @@ class AgentLoop:
         self.tools.register(MessageTool(send_callback=self.bus.publish_outbound))
         self.tools.register(SpawnTool(manager=self.subagents))
         self.tools.register(AssetsTool(workspace=self.workspace))
-        self.tools.register(WorkflowTool(workspace=self.workspace))
+        self.tools.register(
+            WorkflowTool(workspace=self.workspace, sessions=self.sessions, guard_second_level_writes=_guard_sl)
+        )
         if self.cron_service:
             self.tools.register(
                 CronTool(self.cron_service, default_timezone=self.context.timezone or "UTC")
@@ -588,6 +746,8 @@ class AgentLoop:
         tools: ToolRegistry | None = None,
         task_workspace_id: str | None = None,
         on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
+        on_access_request: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        on_file_blocked: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -667,9 +827,11 @@ class AgentLoop:
             if pending_queue is None:
                 return []
 
-            def _to_user_message(pending_msg: InboundMessage) -> dict[str, Any]:
+            async def _to_user_message(pending_msg: InboundMessage) -> dict[str, Any]:
                 content = pending_msg.content
-                media = pending_msg.media if pending_msg.media else None
+                media = list(pending_msg.media or [])
+                if media:
+                    content, media = await self._transcribe_av_media_for_prompt(content, media)
                 if media:
                     content, media = extract_documents(content, media)
                     media = media or None
@@ -688,7 +850,7 @@ class AgentLoop:
             items: list[dict[str, Any]] = []
             while len(items) < limit:
                 try:
-                    items.append(_to_user_message(pending_queue.get_nowait()))
+                    items.append(await _to_user_message(pending_queue.get_nowait()))
                 except asyncio.QueueEmpty:
                     break
 
@@ -706,14 +868,26 @@ class AgentLoop:
                         session.key,
                     )
                     return items
-                items.append(_to_user_message(msg))
+                items.append(await _to_user_message(msg))
                 while len(items) < limit:
                     try:
-                        items.append(_to_user_message(pending_queue.get_nowait()))
+                        items.append(await _to_user_message(pending_queue.get_nowait()))
                     except asyncio.QueueEmpty:
                         break
 
             return items
+
+        async def _tool_access_callback(request: Any) -> Any:
+            self.tool_access.open_request(request)
+            if on_access_request is not None:
+                await on_access_request(request.to_dict())
+            return await self.tool_access.wait_for_decision(request)
+
+        async def _file_blocked_callback(event: Any) -> bool:
+            self.tool_access.open_file_blocked_event(event)
+            if on_file_blocked is not None:
+                await on_file_blocked(event.to_dict())
+            return await self.tool_access.wait_for_file_blocked_decision(event)
 
         try:
             result = await self.runner.run(AgentRunSpec(
@@ -732,6 +906,8 @@ class AgentLoop:
                 provider_retry_mode=self.provider_retry_mode,
                 progress_callback=on_progress,
                 retry_wait_callback=on_retry_wait,
+                access_request_callback=_tool_access_callback,
+                file_blocked_callback=_file_blocked_callback,
                 checkpoint_callback=_checkpoint,
                 injection_callback=_drain_pending,
                 disabled_tool_names=disabled_tool_names,
@@ -960,6 +1136,162 @@ class AgentLoop:
         self._running = False
         logger.info("Agent loop stopping")
 
+    async def _transcribe_av_media_for_prompt(
+        self,
+        text: str,
+        media_paths: list[str],
+    ) -> tuple[str, list[str]]:
+        """将音视频从 *media_paths* 中移出并注入可读的转写文本。
+
+        WAV/MP3 等不会进入 ``ContextBuilder._build_user_content`` 的 vision 分支；
+        :func:`extract_documents` 对非图片仅做文档抽取，音视频会得到 ``None`` 并被静默丢弃，
+        导致 API 等通道下模型完全看不到附件。此处在 ``extract_documents`` 之前转写为文本
+        （默认 OpenAI Whisper；``UNIFLO_TRANSCRIPTION_PROVIDER=groq`` 时用 Groq）。
+        主转写失败时在 OpenAI 与 Groq 间做有限回退（若已配置对应密钥）；
+        仍失败时只附加简短占位说明（详细排障写入日志，避免摘要模型照抄成「问答选项」）。
+        """
+        if not media_paths:
+            return text, media_paths
+
+        from uniflo.providers.transcription import GroqTranscriptionProvider, OpenAITranscriptionProvider
+
+        env_override = (os.environ.get("UNIFLO_TRANSCRIPTION_PROVIDER") or "").strip().lower()
+        cc = self.channels_config
+        provider = (
+            env_override
+            if env_override
+            else (getattr(cc, "transcription_provider", None) or "openai").strip().lower()
+            if cc
+            else "openai"
+        )
+        language = getattr(cc, "transcription_language", None) if cc else None
+
+        volc_legacy = frozenset(
+            {
+                "volcengine_flash",
+                "volcengine-flash",
+                "volcengine_standard",
+                "volcengine_auc",
+                "volcengine",
+                "byte",
+                "bytedance",
+            },
+        )
+        if provider in volc_legacy:
+            logger.warning(
+                "UNIFLO_TRANSCRIPTION_PROVIDER={} is no longer supported; using OpenAI Whisper (set OPENAI_API_KEY or use groq).",
+                provider,
+            )
+            provider = "openai"
+
+        if provider == "groq":
+            transcriber = GroqTranscriptionProvider(language=language)
+            primary_label = "groq"
+        else:
+            transcriber = OpenAITranscriptionProvider(language=language)
+            primary_label = "openai"
+
+        chain: list[tuple[str, Any]] = [(primary_label, transcriber)]
+        if primary_label == "openai":
+            g = GroqTranscriptionProvider(language=language)
+            if g.api_key:
+                chain.append(("groq", g))
+        elif primary_label == "groq":
+            o = OpenAITranscriptionProvider(language=language)
+            if o.api_key:
+                chain.append(("openai", o))
+
+        fail_openai = "OpenAI 转写失败：请核对 OPENAI_API_KEY 与网络。"
+        fail_groq = "Groq 转写失败：请核对 GROQ_API_KEY 与网络。"
+        fail_other = (
+            "语音转写未返回文本；请配置 OPENAI_API_KEY（默认 Whisper）或设置 "
+            "UNIFLO_TRANSCRIPTION_PROVIDER=groq 并配置 GROQ_API_KEY。"
+        )
+
+        av_ext = frozenset(
+            {
+                ".wav",
+                ".wave",
+                ".mp3",
+                ".ogg",
+                ".opus",
+                ".m4a",
+                ".aac",
+                ".flac",
+                ".mp4",
+                ".mov",
+                ".webm",
+                ".mkv",
+            }
+        )
+
+        kept: list[str] = []
+        notes: list[str] = []
+        for path_str in media_paths:
+            if not isinstance(path_str, str) or not path_str.strip():
+                continue
+            p = Path(path_str)
+            if not p.is_file():
+                logger.warning("Media path missing for transcription: {}", path_str)
+                continue
+            try:
+                head = p.read_bytes()[:32]
+            except OSError as exc:
+                logger.warning("Cannot read media {}: {}", p, exc)
+                continue
+            ext = p.suffix.lower()
+            guess_mime = mimetypes.guess_type(str(p))[0]
+            mime = (detect_image_mime(head) or guess_mime or "").lower()
+            if mime.startswith("image/"):
+                kept.append(path_str)
+                continue
+            sniff_wav = len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+            looks_av = (
+                mime.startswith("audio/")
+                or mime.startswith("video/")
+                or ext in av_ext
+                or sniff_wav
+            )
+            if looks_av:
+                logger.info(
+                    "Transcribing {} (mime={!r} guessed={!r} ext={!r}) for prompt injection",
+                    p.name,
+                    mime,
+                    guess_mime,
+                    ext,
+                )
+                transcript = ""
+                tried: list[str] = []
+                for lbl, tr in chain:
+                    tried.append(lbl)
+                    transcript = await tr.transcribe(p)
+                    if transcript.strip():
+                        logger.info("Transcription ok via {} for {}", lbl, p.name)
+                        break
+                if transcript.strip():
+                    notes.append(f"[附件「{p.name}」语音转写]\n{transcript.strip()}")
+                else:
+                    hint_detail = (
+                        fail_openai
+                        if primary_label == "openai"
+                        else (fail_groq if primary_label == "groq" else fail_other)
+                    )
+                    logger.warning(
+                        "Transcription empty for {} after [{}]; {}",
+                        p.name,
+                        ",".join(tried),
+                        hint_detail,
+                    )
+                    notes.append(f"[附件「{p.name}」为音视频文件；未能生成可用转写文本。摘要时请忽略本行。]")
+                continue
+            kept.append(path_str)
+
+        if not notes:
+            return text, kept
+        base = text if isinstance(text, str) else ""
+        joined = "\n\n".join(notes)
+        return f"{base.rstrip()}\n\n{joined}".strip(), kept
+
     async def _process_message(
         self,
         msg: InboundMessage,
@@ -972,6 +1304,8 @@ class AgentLoop:
         tools: ToolRegistry | None = None,
         task_workspace_id: str | None = None,
         on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
+        on_access_request: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        on_file_blocked: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a single inbound message and return the response."""
         self._refresh_provider_snapshot()
@@ -1032,6 +1366,8 @@ class AgentLoop:
                 pending_queue=pending_queue,
                 disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
                 tools=tools,
+                on_access_request=on_access_request,
+                on_file_blocked=on_file_blocked,
             )
             self._save_turn(session, all_msgs, 1 + len(history))
             self._clear_runtime_checkpoint(session)
@@ -1052,6 +1388,10 @@ class AgentLoop:
                 buttons=buttons,
             )
 
+        # 音视频：先转写进正文，否则 extract_documents 会静默丢弃路径，模型看不到附件。
+        if msg.media:
+            body, stripped_media = await self._transcribe_av_media_for_prompt(msg.content, list(msg.media))
+            msg = dataclasses.replace(msg, content=body, media=stripped_media)
         # Extract document text from media at the processing boundary so all
         # channels benefit without format-specific logic in ContextBuilder.
         if msg.media:
@@ -1214,6 +1554,8 @@ class AgentLoop:
                 tools=tools,
                 task_workspace_id=run_ledger_workspace_id,
                 on_api_task_workspace=on_api_task_workspace,
+                on_access_request=on_access_request,
+                on_file_blocked=on_file_blocked,
             )
         except asyncio.CancelledError:
             if self._restore_runtime_checkpoint(session):
@@ -1497,6 +1839,8 @@ class AgentLoop:
         omit_workspace_run_ledger: bool = False,
         force_task_workspace: bool = False,
         on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
+        on_access_request: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        on_file_blocked: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
@@ -1530,4 +1874,28 @@ class AgentLoop:
             tools=tools,
             task_workspace_id=workspace_id,
             on_api_task_workspace=on_api_task_workspace,
+            on_access_request=on_access_request,
+            on_file_blocked=on_file_blocked,
         )
+
+
+def reload_config_all(config: Any) -> dict[str, list[str]]:
+    """Reload configuration in all active AgentLoop instances.
+
+    Args:
+        config: The new configuration object.
+
+    Returns:
+        A dictionary mapping loop instance IDs to lists of reloaded fields.
+    """
+    results: dict[str, list[str]] = {}
+    for loop in _active_loops:
+        try:
+            reloaded = loop.reload_config(config)
+            if reloaded:
+                # Use id() as the key since AgentLoop doesn't have a unique name
+                loop_id = f"loop_{id(loop)}"
+                results[loop_id] = reloaded
+        except Exception as e:
+            logger.error("Failed to reload config for loop {}: {}", id(loop), e)
+    return results

@@ -13,7 +13,7 @@ import os
 import shutil
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import aiohttp
@@ -28,18 +28,21 @@ from uniflo.data.json_store import read_json, write_json
 from uniflo.desktop_organize.service import DesktopOrganizeService, RestoreConflictError
 from uniflo.library.api import register_library_routes
 from uniflo.library.service import LibraryService
+from uniflo.agent.access_policy import ToolAccessPolicy
+from uniflo.agent.tool_access import LocalSnapshotConflictError
 from uniflo.agent.tools.filesystem import ListDirTool, ReadFileTool
 from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.agent.tools.search import GlobTool, GrepTool
-from uniflo.runs.second_level_skills import SecondLevelSkillService
+from uniflo.runs.second_level_skills import SecondLevelSkillService, _MISSING
 from uniflo.runs.service import RunService, RunStore
 from uniflo.trace.store import TraceStore
 from uniflo.utils.helpers import safe_filename
 from uniflo.utils.semantic_query_expand import expand_workspace_search_coarse_query
 from uniflo.utils.semantic_rerank import (
     attach_previews_to_candidates,
+    heuristic_rank_candidates,
     rerank_candidates_by_llm,
-    select_shallow_path_candidates,
+    select_rank_pool,
     stable_fallback_items,
 )
 from uniflo.utils.workspace_search import workspace_search_matches
@@ -55,6 +58,7 @@ from uniflo.utils.media_decode import (
 )
 from uniflo.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
 from uniflo.workspaces.service import TaskWorkspaceService, _workspace_title_transcript_for_llm
+from uniflo.workflows.service import WorkflowService
 
 from uniflo.dbms.auth import get_dbms_user_from_token
 from uniflo.dbms.chat_persist import persist_chat_completion
@@ -111,6 +115,30 @@ def _workspace_root_id_from_value(value: Any) -> str | None:
         return None
     rid = value.strip()
     return rid or None
+
+
+def _workspace_subpath_from_value(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    subpath = value.strip()
+    return subpath or None
+
+
+def _normalize_workspace_subpath_for_scope(subpath: str | None) -> str | None:
+    if not subpath:
+        return None
+    raw = subpath.strip()
+    if not raw:
+        return None
+    win = PureWindowsPath(raw)
+    posix = PurePosixPath(raw.replace("\\", "/"))
+    if win.is_absolute() or win.drive or posix.is_absolute():
+        raise ValueError("workspace_subpath must be a relative directory path")
+    rel = raw.replace("\\", "/").strip("/")
+    parts = [part for part in rel.split("/") if part]
+    if any(part in (".", "..") for part in parts):
+        raise ValueError("workspace_subpath cannot contain '.' or '..' segments")
+    return "/".join(parts) if parts else None
 
 
 def _api_session_key(session_id: str | None) -> str:
@@ -214,6 +242,8 @@ def _sse_chunk(
     uniflo_thinking: str | None = None,
     uniflo_heartbeat: bool | str | None = None,
     uniflo_task_workspace_id: str | None = None,
+    uniflo_access_request: dict[str, Any] | None = None,
+    uniflo_file_blocked: dict[str, Any] | None = None,
     finish_reason: str | None = None,
 ) -> bytes:
     """Format a single OpenAI-compatible SSE chunk.
@@ -238,6 +268,10 @@ def _sse_chunk(
     _tw = (uniflo_task_workspace_id or "").strip()
     if _tw:
         delta["uniflo_task_workspace_id"] = _tw
+    if uniflo_access_request:
+        delta["uniflo_access_request"] = uniflo_access_request
+    if uniflo_file_blocked:
+        delta["uniflo_file_blocked"] = uniflo_file_blocked
     payload = {
         "id": chunk_id,
         "object": "chat.completion.chunk",
@@ -313,7 +347,19 @@ def _parse_json_content(body: dict) -> tuple[str, list[str]]:
 
 async def _parse_multipart(
     request: web.Request,
-) -> tuple[str, list[str], str | None, str | None, str | None, Any, Any, str | None, bool, bool]:
+) -> tuple[
+    str,
+    list[str],
+    str | None,
+    str | None,
+    str | None,
+    Any,
+    Any,
+    str | None,
+    str | None,
+    bool,
+    bool,
+]:
     """Parse multipart/form-data."""
     media_dir = get_media_dir("api")
     reader = await request.multipart()
@@ -324,6 +370,7 @@ async def _parse_multipart(
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    workspace_subpath: str | None = None
     omit_workspace_run_ledger = False
     task_workspace_mode = False
     media_paths: list[str] = []
@@ -349,6 +396,8 @@ async def _parse_multipart(
             enable_ws = (await part.read()).decode("utf-8").strip()
         elif part.name == "workspace_root_id":
             workspace_root_id = _workspace_root_id_from_value((await part.read()).decode("utf-8"))
+        elif part.name == "workspace_subpath":
+            workspace_subpath = _workspace_subpath_from_value((await part.read()).decode("utf-8"))
         elif part.name == "omit_workspace_run_ledger":
             raw = (await part.read()).decode("utf-8").strip().lower()
             omit_workspace_run_ledger = raw in ("1", "true", "yes", "on")
@@ -369,7 +418,7 @@ async def _parse_multipart(
             media_paths.append(str(dest))
 
     if not text:
-        text = "请分析上传的文件"
+        text = "Please analyze the uploaded files."
 
     return (
         text,
@@ -380,6 +429,7 @@ async def _parse_multipart(
         enable_web,
         enable_ws,
         workspace_root_id,
+        workspace_subpath,
         omit_workspace_run_ledger,
         task_workspace_mode,
     )
@@ -455,6 +505,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
     enable_web: Any = None
     enable_ws: Any = None
     workspace_root_id: str | None = None
+    workspace_subpath: str | None = None
     multipart_suppress_workspace_ledger = False
     json_record_runs_in_workspace: bool | None = None
     task_workspace_mode = False
@@ -469,6 +520,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 enable_web,
                 enable_ws,
                 workspace_root_id,
+                workspace_subpath,
                 multipart_suppress_workspace_ledger,
                 task_workspace_mode,
             ) = await _parse_multipart(
@@ -489,6 +541,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             enable_web = body.get("enable_web_search")
             enable_ws = body.get("enable_workspace_search")
             workspace_root_id = _workspace_root_id_from_value(body.get("workspace_root_id"))
+            workspace_subpath = _workspace_subpath_from_value(body.get("workspace_subpath"))
             _rr = body.get("record_runs_in_workspace")
             if _rr is not None:
                 if not isinstance(_rr, bool):
@@ -527,14 +580,24 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
 
     tools_override: ToolRegistry | None = None
     effective_workspace_root: Path | None = None
-    if workspace_root_id and workspace_root_id.strip().lower() != "workspace":
+    workspace_search_enabled = _truthy_request_flag(enable_ws, True)
+    should_scope_workspace = workspace_search_enabled and (
+        bool(workspace_subpath)
+        or bool(workspace_root_id and workspace_root_id.strip().lower() != "workspace")
+    )
+    if should_scope_workspace:
         try:
             tools_override, effective_workspace_root = _chat_tools_for_workspace_root(
                 agent_loop.tools,
                 request,
                 workspace_root_id,
+                workspace_subpath,
             )
         except ValueError as e:
+            return _error_json(400, str(e))
+        except FileNotFoundError as e:
+            return _error_json(404, str(e))
+        except NotADirectoryError as e:
             return _error_json(400, str(e))
 
     disabled_tools = _disabled_tools_for_search_flags(enable_web, enable_ws)
@@ -590,7 +653,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             _sse_chunk(
                 model_name,
                 chunk_id,
-                uniflo_progress="请求已接入，校验会话中…",
+                uniflo_progress="Request accepted, validating session...",
             )
         )
         if stream_debug:
@@ -626,6 +689,14 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             w = (wid or "").strip()
             if w:
                 await _enqueue_sse({"uniflo_task_workspace_id": w})
+
+        async def _on_access_request(payload: dict[str, Any]) -> None:
+            if isinstance(payload, dict):
+                await _enqueue_sse({"uniflo_access_request": payload})
+
+        async def _on_file_blocked(payload: dict[str, Any]) -> None:
+            if isinstance(payload, dict):
+                await _enqueue_sse({"uniflo_file_blocked": payload})
 
         async def _enqueue_sse(part: dict[str, Any] | None) -> bool:
             if client_disconnected:
@@ -704,13 +775,13 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 phase = ev.get("phase", "")
                 name = ev.get("name") or "?"
                 if phase == "start":
-                    lines.append(f"调用工具：{name}")
+                    lines.append(f"Calling tool: {name}")
                 elif phase == "end":
                     err = ev.get("error")
                     if err:
-                        lines.append(f"工具结束：{name}（失败）")
+                        lines.append(f"Tool finished: {name} (failed)")
                     else:
-                        lines.append(f"工具结束：{name}（完成）")
+                        lines.append(f"Tool finished: {name} (completed)")
             if not lines:
                 return
             await _enqueue_sse({"uniflo_progress": "\n".join(lines)})
@@ -727,9 +798,9 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
         wait_msg = (
             os.environ.get(
                 "UNIFLO_SESSION_LOCK_WAIT_MESSAGE",
-                "当前会话正在处理上一轮请求，排队中…",
+                "Current session is handling the previous request, queued...",
             ).strip()
-            or "当前会话正在处理上一轮请求，排队中…"
+            or "Current session is handling the previous request, queued..."
         )
 
         async def _run() -> None:
@@ -747,7 +818,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             stream_failed = True
                             await _enqueue_sse(
                                 {
-                                    "uniflo_progress": "排队等待超时，请稍后再试。",
+                                    "uniflo_progress": "Queue wait timeout, please try again later.",
                                     "uniflo_heartbeat": True,
                                 }
                             )
@@ -760,8 +831,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                             }
                         )
                 persist_holder["t0"] = time.monotonic()
-                await _enqueue_sse({"uniflo_progress": "校验会话与上下文…"})
-                await _enqueue_sse({"uniflo_progress": "已就绪，正在调用模型…"})
+                await _enqueue_sse({"uniflo_progress": "Validating session and context..."})
+                await _enqueue_sse({"uniflo_progress": "Ready, invoking model..."})
                 outbound_holder["msg"] = await asyncio.wait_for(
                     agent_loop.process_direct(
                         content=text,
@@ -780,6 +851,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         omit_workspace_run_ledger=omit_workspace_run_ledger,
                         force_task_workspace=task_workspace_mode,
                         on_api_task_workspace=_on_api_task_workspace,
+                        on_access_request=_on_access_request,
+                        on_file_blocked=_on_file_blocked,
                     ),
                     timeout=stream_total_s,
                 )
@@ -829,10 +902,12 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                     th = (part.get("uniflo_thinking") or "").strip()
                     hb_raw = part.get("uniflo_heartbeat")
                     tw = (part.get("uniflo_task_workspace_id") or "").strip()
+                    access_request = part.get("uniflo_access_request") if isinstance(part.get("uniflo_access_request"), dict) else None
+                    file_blocked = part.get("uniflo_file_blocked") if isinstance(part.get("uniflo_file_blocked"), dict) else None
                     if c:
                         first_content_event.set()
                         stream_had_content = True
-                    if c or p or th or hb_raw is not None or tw:
+                    if c or p or th or hb_raw is not None or tw or access_request or file_blocked:
                         stream_had_body = True
                     try:
                         await resp.write(
@@ -846,6 +921,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                                     True if hb_raw is True else (hb_raw if isinstance(hb_raw, str) else None)
                                 ),
                                 uniflo_task_workspace_id=tw or None,
+                                uniflo_access_request=access_request,
+                                uniflo_file_blocked=file_blocked,
                             )
                         )
                     except _CLIENT_DISCONNECT_ERRORS:
@@ -930,7 +1007,7 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                 if time.monotonic() >= ns_deadline:
                     return _error_json(
                         503,
-                        "会话繁忙：等待同会话锁超时，请稍后再试。",
+                        "Session busy: timed out waiting for the same-session lock. Please try again.",
                         err_type="session_busy",
                     )
         try:
@@ -1089,6 +1166,16 @@ async def handle_render_markdown(request: web.Request) -> web.Response:
         text = body.get("text", "")
     if not isinstance(text, str):
         return _error_json(400, "markdown must be a string")
+    rt = request.app.get("runtime_config")
+    max_chars = 500_000
+    if rt is not None and getattr(rt, "api", None) is not None:
+        max_chars = int(rt.api.markdown_render_max_chars)
+    if len(text) > max_chars:
+        return _error_json(
+            413,
+            f"markdown exceeds maximum length ({max_chars} characters)",
+            err_type="payload_too_large",
+        )
     try:
         from uniflo.utils.fancy_markdown import markdown_to_fancy_html
 
@@ -1431,18 +1518,68 @@ def _chat_tools_for_workspace_root(
     base_tools: ToolRegistry,
     request: web.Request,
     root_id: str | None,
+    subpath: str | None = None,
 ) -> tuple[ToolRegistry | None, Path | None]:
-    """Return per-request read/search tools rooted at the Storage selection."""
-    if not root_id or root_id.strip().lower() == "workspace":
+    """Return per-request read/search tools rooted at the selected folder scope."""
+    rel = _normalize_workspace_subpath_for_scope(subpath)
+    if not rel and (not root_id or root_id.strip().lower() == "workspace"):
         return None, None
 
-    root = _resolve_browser_root(request, root_id)
+    base = _resolve_browser_root(request, root_id or "workspace")
+    root = _safe_subpath(base, rel or "")
+    if not root.exists():
+        raise FileNotFoundError("workspace_subpath does not exist")
+    if not root.is_dir():
+        raise NotADirectoryError("workspace_subpath must point to a directory")
     tools = base_tools.clone()
-    tools.register(ReadFileTool(workspace=root, allowed_dir=root))
-    tools.register(ListDirTool(workspace=root, allowed_dir=root))
-    tools.register(GlobTool(workspace=root, allowed_dir=root))
-    tools.register(GrepTool(workspace=root, allowed_dir=root))
+    loop = request.app.get("agent_loop")
+    base_policy = getattr(loop, "access_policy", None)
+    if isinstance(base_policy, ToolAccessPolicy):
+        policy = base_policy.scoped_read_search_only(root)
+    else:
+        policy = ToolAccessPolicy.build(workspace=_workspace_root(request)).scoped_read_search_only(root)
+    workspace = root
+    tools.register(ReadFileTool(workspace=workspace, access_policy=policy))
+    tools.register(ListDirTool(workspace=workspace, access_policy=policy))
+    tools.register(GlobTool(workspace=workspace, access_policy=policy))
+    tools.register(GrepTool(workspace=workspace, access_policy=policy))
     return tools, root
+
+
+def _runtime_transcription_flags(rt: Config | None) -> dict[str, Any]:
+    """Non-secret booleans for Web UI (e.g. 提炼页) — aligns with AgentLoop._transcribe_av_media_for_prompt."""
+    env_override = (os.environ.get("UNIFLO_TRANSCRIPTION_PROVIDER") or "").strip().lower()
+    cfg_provider = "openai"
+    if rt is not None:
+        ch = getattr(rt, "channels", None)
+        if ch is not None:
+            raw = getattr(ch, "transcription_provider", None)
+            if isinstance(raw, str) and raw.strip():
+                cfg_provider = raw.strip().lower()
+    effective = env_override or cfg_provider
+    openai = bool((os.environ.get("OPENAI_API_KEY") or "").strip())
+    groq = bool((os.environ.get("GROQ_API_KEY") or "").strip())
+    legacy_volc = (
+        effective.startswith("volcengine")
+        or effective
+        in frozenset({"byte", "bytedance", "volcengine-flash", "volcengine_auc", "volcengine", "volcengine_standard"})
+    )
+    if legacy_volc:
+        any_backend = openai or groq
+    elif effective == "groq":
+        any_backend = groq
+    elif effective == "openai":
+        any_backend = openai
+    else:
+        any_backend = openai or groq
+    return {
+        "env_override": env_override or None,
+        "config_provider": cfg_provider,
+        "effective_provider": effective,
+        "openai_api_key_set": openai,
+        "groq_api_key_set": groq,
+        "any_backend_configured": any_backend,
+    }
 
 
 async def handle_runtime_status(request: web.Request) -> web.Response:
@@ -1465,6 +1602,7 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
         "allow_public_registration": False,
         "chat_run_store": "json",
         "workspace_write_requires_admin": False,
+        "login_rate_limit_per_minute": 0,
     }
     rt = request.app.get("runtime_config")
     if rt is not None and getattr(rt, "dbms", None) is not None:
@@ -1476,7 +1614,16 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
             "allow_public_registration": bool(getattr(d, "allow_public_registration", False)),
             "chat_run_store": str(getattr(d, "chat_run_store", "json")),
             "workspace_write_requires_admin": bool(getattr(d, "workspace_write_requires_admin", False)),
+            "login_rate_limit_per_minute": int(getattr(d, "login_rate_limit_per_minute", 0)),
         }
+    cors_mode = "wildcard"
+    if rt is not None and getattr(rt, "api", None) is not None:
+        o = list(getattr(rt.api, "cors_allow_origins", []) or [])
+        if o and o != ["*"]:
+            cors_mode = "allowlist"
+    guard_sl = bool(getattr(getattr(loop, "_tools_config", None), "guard_second_level_writes", False))
+    access_policy = getattr(loop, "access_policy", None)
+    tool_access = access_policy.describe() if isinstance(access_policy, ToolAccessPolicy) else None
     return web.json_response(
         {
             "model": request.app.get("model_name"),
@@ -1488,8 +1635,204 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
             "extra_storage_roots_configured": len(_parse_uniflo_web_extra_roots()),
             "extra_storage_roots_active": len(_get_extra_roots_resolved()),
             "dbms": dbms_payload,
+            "cors_mode": cors_mode,
+            "guard_second_level_writes": guard_sl,
+            "tool_access": tool_access,
+            "transcription": _runtime_transcription_flags(rt),
         }
     )
+
+
+def _get_tool_access_service(request: web.Request) -> Any:
+    svc = request.app.get("tool_access_service")
+    if svc is None:
+        loop = request.app.get("agent_loop")
+        svc = getattr(loop, "tool_access", None)
+    if svc is None:
+        raise RuntimeError("tool access service unavailable")
+    return svc
+
+
+async def handle_tool_access_request_get(request: web.Request) -> web.Response:
+    request_id = request.match_info.get("request_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).get_request(request_id)
+    except KeyError:
+        return _error_json(404, "Tool access request not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "request": payload})
+
+
+async def handle_tool_access_decision(request: web.Request) -> web.Response:
+    request_id = request.match_info.get("request_id", "").strip()
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    approved = bool(body.get("approved"))
+    user = request.get("dbms_user")
+    approved_by = None
+    if isinstance(user, dict):
+        approved_by = str(user.get("id") or user.get("username") or "") or None
+    try:
+        svc = _get_tool_access_service(request)
+        session_grant_payload = body.get("session_grant")
+        session_grant = None
+        if approved and isinstance(session_grant_payload, dict):
+            session_grant = svc.create_session_grant_for_request(
+                request_id,
+                kind=str(session_grant_payload.get("kind") or ""),
+                roots=[
+                    str(path)
+                    for path in (session_grant_payload.get("roots") or [])
+                    if str(path).strip()
+                ],
+                operations=[
+                    str(op)
+                    for op in (session_grant_payload.get("operations") or [])
+                    if str(op).strip()
+                ],
+                created_by=approved_by,
+            )
+        grant = svc.decide(
+            request_id,
+            approved=approved,
+            approved_by=approved_by,
+        )
+    except KeyError:
+        return _error_json(404, "Tool access request not found")
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response(
+        {
+            "ok": True,
+            "grant": grant.to_dict(),
+            "session_grant": session_grant.to_dict() if session_grant is not None else None,
+        }
+    )
+
+
+async def handle_tool_access_grants(request: web.Request) -> web.Response:
+    session_key = request.query.get("session_key")
+    try:
+        grants = _get_tool_access_service(request).list_session_grants(session_key=session_key)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grants": grants})
+
+
+async def handle_tool_access_grant_create(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    user = request.get("dbms_user")
+    created_by = None
+    if isinstance(user, dict):
+        created_by = str(user.get("id") or user.get("username") or "") or None
+    try:
+        grant = _get_tool_access_service(request).create_session_grant(
+            kind=str(body.get("kind") or ""),
+            session_key=str(body.get("session_key") or "") or None,
+            roots=[str(path) for path in (body.get("roots") or []) if str(path).strip()],
+            operations=[str(op) for op in (body.get("operations") or []) if str(op).strip()],
+            created_by=created_by,
+        )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grant": grant.to_dict()})
+
+
+async def handle_tool_access_grant_delete(request: web.Request) -> web.Response:
+    grant_id = request.match_info.get("grant_id", "").strip()
+    try:
+        grant = _get_tool_access_service(request).delete_session_grant(grant_id)
+    except KeyError:
+        return _error_json(404, "Tool access grant not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grant": grant})
+
+
+async def handle_tool_access_grants_revoke_session(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    session_key = str(body.get("session_key") or "").strip() or None
+    try:
+        count = _get_tool_access_service(request).revoke_session_grants(session_key=session_key)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "revoked": count})
+
+
+async def handle_tool_access_file_blocked_decision(request: web.Request) -> web.Response:
+    event_id = request.match_info.get("event_id", "").strip()
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    retry = bool(body.get("retry"))
+    try:
+        retry_value = _get_tool_access_service(request).decide_file_blocked(
+            event_id,
+            retry=retry,
+        )
+    except KeyError:
+        return _error_json(404, "File blocked event not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "retry": retry_value})
+
+
+async def handle_tool_access_snapshots(request: web.Request) -> web.Response:
+    try:
+        limit = int(request.query.get("limit", "50"))
+        offset = int(request.query.get("offset", "0"))
+    except ValueError:
+        return _error_json(400, "limit and offset must be integers")
+    try:
+        items = _get_tool_access_service(request).snapshots.list_snapshots(limit=limit, offset=offset)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "snapshots": items})
+
+
+async def handle_tool_access_snapshot_get(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info.get("snapshot_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).snapshots.get_public_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, "Snapshot not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "snapshot": payload})
+
+
+async def handle_tool_access_snapshot_restore(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info.get("snapshot_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).snapshots.restore_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, "Snapshot not found")
+    except LocalSnapshotConflictError as exc:
+        return web.json_response({"ok": False, "conflicts": exc.conflicts}, status=409)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "snapshot": payload})
+
+
+async def handle_tool_access_snapshot_delete(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info.get("snapshot_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).snapshots.delete_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, "Snapshot not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "deleted": snapshot_id, "snapshot": payload})
 
 
 def _safe_subpath(root: Path, rel: str) -> Path:
@@ -1508,29 +1851,29 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
         {
             "id": "workspace",
             "source": "builtin",
-            "label": "AI 默认工作区",
-            "description": "助手和技能共用的主工作目录（最常用）",
+            "label": "AI Default Workspace",
+            "description": "Primary working directory shared by assistant and skills (most commonly used)",
             "path": str(ws),
         },
         {
             "id": "media",
             "source": "builtin",
-            "label": "聊天与上传缓存",
-            "description": "对话里上传的文件、图片等媒体缓存",
+            "label": "Chat and Upload Cache",
+            "description": "Media cache for files and images uploaded in conversations",
             "path": str(get_media_dir().resolve()),
         },
         {
             "id": "data",
             "source": "builtin",
-            "label": "程序数据目录",
-            "description": "Uniflo 在本机的数据与配置存储",
+            "label": "Program Data Directory",
+            "description": "Local data and configuration storage used by Uniflo",
             "path": str(get_data_dir().resolve()),
         },
         {
             "id": "home",
             "source": "builtin",
-            "label": "我的用户文件夹",
-            "description": "当前登录用户的家目录（桌面、文档等常见位置）",
+            "label": "My Home Folder",
+            "description": "Home directory of the current user (Desktop, Documents, and other common locations)",
             "path": str(Path.home().resolve()),
         },
     ]
@@ -1543,7 +1886,7 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
                 "id": rid,
                 "source": "extra",
                 "label": spec["label"],
-                "description": "环境变量 UNIFLO_WEB_EXTRA_ROOTS 配置的挂载点（如云盘同步目录）",
+                "description": "Mount point configured via UNIFLO_WEB_EXTRA_ROOTS (for example cloud-sync directories)",
                 "path": str(p) if p else spec["path"],
                 "available": p is not None,
             }
@@ -1557,7 +1900,7 @@ async def handle_workspace_roots(request: web.Request) -> web.Response:
                 "id": rid,
                 "source": "custom",
                 "label": spec["label"],
-                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                "description": "Asset root added in the frontend; used as task context base path and relative-path anchor, not as an access boundary",
                 "path": str(p) if p else spec["path"],
                 "available": p is not None,
             }
@@ -1580,7 +1923,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
     if not resolved.is_dir():
         return _error_json(400, "Field 'path' must point to an existing directory")
 
-    label = str(body.get("label") or resolved.name or "资料目录").strip()
+    label = str(body.get("label") or resolved.name or "Asset Root").strip()
     requested_id = _normalize_root_id(body.get("id"))
     reserved = {"workspace", "media", "data", "home"}
     existing = _read_custom_roots(request)
@@ -1595,7 +1938,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
                             "id": item["id"],
                             "source": "custom",
                             "label": item["label"],
-                            "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                            "description": "Asset root added in the frontend; used as task context base path and relative-path anchor, not as an access boundary",
                             "path": str(resolved),
                             "available": True,
                         }
@@ -1616,7 +1959,7 @@ async def handle_create_workspace_root(request: web.Request) -> web.Response:
             "root": {
                 **root,
                 "source": "custom",
-                "description": "你在前端添加的资料目录；对应任务上下文的磁盘主目录与相对路径基准，并非限定可访问范围",
+                "description": "Asset root added in the frontend; used as task context base path and relative-path anchor, not as an access boundary",
                 "available": True,
             }
         }
@@ -1759,7 +2102,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
         if not semantic_quick and provider is None:
             return _error_json(
                 503,
-                "语义检索需要已配置的大模型（请检查 API Key 与 provider）；或关闭语义检索后重试。",
+                "Semantic search requires a configured large model (check API key and provider), or disable semantic search and retry.",
             )
 
         collect_q = q
@@ -1782,6 +2125,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
             include_large=include_large,
             common_dirs_only=common_dirs_only,
             allowed_suffixes=exts_allowed,
+            mtime_fallback=True,
         )
         empty_semantic: dict[str, Any] = {
             "data": [],
@@ -1804,6 +2148,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
 
         if semantic_quick:
             data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+            can_rank = provider is not None
             quick_body: dict[str, Any] = {
                 "data": data,
                 "candidates": candidates,
@@ -1815,16 +2160,18 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
                 "semantic": True,
                 "ranked_by_ai": False,
                 "candidate_count": len(candidates),
-                "rank_pending": True,
+                "rank_pending": can_rank and len(candidates) > 0,
             }
+            if not can_rank:
+                quick_body["semantic_warning"] = "no_llm"
             if expansion_terms:
                 quick_body["semantic_expansion"] = expansion_terms
             if expansion_warn:
                 quick_body["semantic_expansion_warning"] = expansion_warn
             return web.json_response(quick_body)
 
-        shallow = select_shallow_path_candidates(candidates, limit=30)
-        enriched = await attach_previews_to_candidates(shallow)
+        rank_pool = select_rank_pool(candidates, q, limit=30)
+        enriched = await attach_previews_to_candidates(rank_pool)
         model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
         rer = await rerank_candidates_by_llm(
             provider,
@@ -1836,12 +2183,22 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
         )
         ranked_by_ai = False
         semantic_warning: str | None = None
-        if rer.get("warning") or not rer.get("items"):
-            data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
-            semantic_warning = rer.get("warning") or "fallback"
+        rer_items = rer.get("items") or []
+        if rer_items:
+            data = rer_items
+            ranked_by_ai = any(
+                isinstance(row, dict) and row.get("relevance_score") is not None for row in rer_items
+            )
+            semantic_warning = rer.get("warning")
         else:
-            data = rer["items"]
-            ranked_by_ai = True
+            h = heuristic_rank_candidates(q, enriched or rank_pool, top_k=20)
+            if h:
+                data = h
+                ranked_by_ai = True
+                semantic_warning = rer.get("warning")
+            else:
+                data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+                semantic_warning = rer.get("warning") or "fallback"
         body: dict[str, Any] = {
             "data": data,
             "truncated": cand_truncated,
@@ -1968,14 +2325,14 @@ async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
     if provider is None:
         return _error_json(
             503,
-            "语义排序需要已配置的大模型（请检查 API Key 与 provider）。",
+            "Semantic ranking requires a configured large model (check API key and provider).",
         )
     rm = body.get("rerank_model")
     rerank_model_override = rm.strip() if isinstance(rm, str) and rm.strip() else None
     _, rerank_to_s = _semantic_search_llm_timeouts()
 
-    shallow = select_shallow_path_candidates(normalized, limit=30)
-    enriched = await attach_previews_to_candidates(shallow)
+    rank_pool = select_rank_pool(normalized, q, limit=30)
+    enriched = await attach_previews_to_candidates(rank_pool)
     model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
     rer = await rerank_candidates_by_llm(
         provider,
@@ -1987,12 +2344,22 @@ async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
     )
     ranked_by_ai = False
     semantic_warning: str | None = None
-    if rer.get("warning") or not rer.get("items"):
-        data = stable_fallback_items(normalized, top_k=min(200, len(normalized)))
-        semantic_warning = rer.get("warning") or "fallback"
+    rer_items = rer.get("items") or []
+    if rer_items:
+        data = rer_items
+        ranked_by_ai = any(
+            isinstance(row, dict) and row.get("relevance_score") is not None for row in rer_items
+        )
+        semantic_warning = rer.get("warning")
     else:
-        data = rer["items"]
-        ranked_by_ai = True
+        h = heuristic_rank_candidates(q, enriched or rank_pool, top_k=20)
+        if h:
+            data = h
+            ranked_by_ai = True
+            semantic_warning = rer.get("warning")
+        else:
+            data = stable_fallback_items(normalized, top_k=min(200, len(normalized)))
+            semantic_warning = rer.get("warning") or "fallback"
     out_body: dict[str, Any] = {
         "data": data,
         "truncated": False,
@@ -2359,6 +2726,10 @@ def _workspace_service(request: web.Request) -> TaskWorkspaceService:
     return request.app["workspace_service"]
 
 
+def _workflow_service(request: web.Request) -> WorkflowService:
+    return request.app["workflow_service"]
+
+
 async def handle_create_run(request: web.Request) -> web.Response:
     """POST /api/runs.
 
@@ -2443,6 +2814,83 @@ async def handle_get_second_level_skill(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+async def handle_create_second_level_skill(request: web.Request) -> web.Response:
+    """POST /api/second-level-skills — 手动新建二级技能（不依赖 Run）。"""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return _error_json(400, "Field 'name' must be a non-empty string")
+    description = body.get("description")
+    content = body.get("content")
+    if description is not None and not isinstance(description, str):
+        return _error_json(400, "Field 'description' must be a string when provided")
+    if content is not None and not isinstance(content, str):
+        return _error_json(400, "Field 'content' must be a string when provided")
+    try:
+        metadata = _second_level_service(request).create_manual(
+            name=name.strip(),
+            description=description.strip() if isinstance(description, str) else None,
+            content=content if isinstance(content, str) else None,
+        )
+    except OSError as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(metadata, status=201)
+
+
+async def handle_patch_second_level_skill(request: web.Request) -> web.Response:
+    """PATCH /api/second-level-skills/{skill_id} — 更新名称、描述或整份 SKILL.md。"""
+    skill_id = request.match_info["skill_id"]
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    kw: dict[str, Any] = {"name": _MISSING, "description": _MISSING, "content": _MISSING}
+    if "name" in body:
+        v = body.get("name")
+        if not isinstance(v, str):
+            return _error_json(400, "Field 'name' must be a string when provided")
+        kw["name"] = v
+    if "description" in body:
+        v = body.get("description")
+        if v is not None and not isinstance(v, str):
+            return _error_json(400, "Field 'description' must be a string or null when provided")
+        kw["description"] = v
+    if "content" in body:
+        v = body.get("content")
+        if not isinstance(v, str):
+            return _error_json(400, "Field 'content' must be a string when provided")
+        kw["content"] = v
+    if kw["name"] is _MISSING and kw["description"] is _MISSING and kw["content"] is _MISSING:
+        return _error_json(400, "Provide at least one of: name, description, content")
+    try:
+        meta = _second_level_service(request).update(
+            skill_id,
+            name=kw["name"],
+            description=kw["description"],
+            content=kw["content"],
+        )
+    except TypeError as exc:
+        return _error_json(400, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except KeyError:
+        return _error_json(404, f"Second-level Skill not found: {skill_id}")
+    return web.json_response(meta)
+
+
+async def handle_delete_second_level_skill(request: web.Request) -> web.Response:
+    """DELETE /api/second-level-skills/{skill_id}."""
+    skill_id = request.match_info["skill_id"]
+    try:
+        _second_level_service(request).delete(skill_id)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except KeyError:
+        return _error_json(404, f"Second-level Skill not found: {skill_id}")
+    return web.json_response({"ok": True})
+
+
 async def handle_list_assets(request: web.Request) -> web.Response:
     """GET /api/assets."""
     return web.json_response(
@@ -2457,6 +2905,381 @@ async def handle_get_asset(request: web.Request) -> web.Response:
     if record is None:
         return _error_json(404, f"Asset not found: {asset_id}")
     return web.json_response(record.to_dict())
+
+
+_ALLOWED_CATALOG_KINDS = frozenset(
+    {
+        "asset_application",
+        "asset_file",
+        "skill",
+        "workflow_app",
+        "second_level_run_skill",
+        "mcp_server",
+    }
+)
+
+
+async def handle_catalog_schema(_request: web.Request) -> web.Response:
+    """GET /api/catalog/schema — static AppItem field contract (no secrets)."""
+    from uniflo.catalog.builder import catalog_schema
+
+    return web.json_response({"ok": True, "data": catalog_schema()})
+
+
+async def handle_catalog_items(request: web.Request) -> web.Response:
+    """GET /api/catalog/items — unified AppItem list for management / store UIs.
+
+    Query:
+        kinds — comma-separated subset of AppItem.kind (optional)
+        limit — max rows (default 500, cap 2000)
+    """
+    from uniflo.catalog.builder import build_catalog
+
+    q = request.rel_url.query
+    kinds_param = (q.get("kinds") or "").strip()
+    kinds_filter: set[str] | None = None
+    if kinds_param:
+        kinds_filter = {x.strip() for x in kinds_param.split(",") if x.strip()}
+        kinds_filter = {k for k in kinds_filter if k in _ALLOWED_CATALOG_KINDS}
+        if not kinds_filter:
+            kinds_filter = None
+    try:
+        limit = int(q.get("limit", "500"))
+    except ValueError:
+        limit = 500
+    limit = max(1, min(limit, 2000))
+    workspace = Path(request.app["workspace_root"])
+    asset_store: AssetStore = request.app["asset_store"]
+    rt = request.app.get("runtime_config")
+    rows = build_catalog(
+        workspace=workspace,
+        asset_store=asset_store,
+        runtime_config=rt,
+        kinds=kinds_filter,
+        limit=limit,
+    )
+    return web.json_response({"ok": True, "data": rows, "count": len(rows)})
+
+
+async def handle_market_meta(_request: web.Request) -> web.Response:
+    """GET /api/market/meta — 各来源 data_mode（live / mock）与持久化边界说明。"""
+    from uniflo.market.service import get_market_meta
+
+    return web.json_response({"ok": True, "data": get_market_meta()})
+
+
+async def handle_market_items(request: web.Request) -> web.Response:
+    """GET /api/market/items — 聚合市场行；q 搜索；source=uniflo|clawhub|skillmp 筛选。"""
+    from uniflo.config.env_bootstrap import load_uniflo_dotenv
+    from uniflo.market.clawhub_client import clawhub_live_enabled, fetch_clawhub_market_rows
+    from uniflo.market.installed_store import InstalledStore
+    from uniflo.market.service import list_market_items
+    from uniflo.market.skillmp_client import (
+        _skillmp_meta_from_payload,
+        fetch_skillmp_market_rows,
+        resolve_skillmp_api_key,
+    )
+
+    load_uniflo_dotenv()
+    q = request.rel_url.query.get("q")
+    source = request.rel_url.query.get("source")
+    skillmp_search = (request.rel_url.query.get("skillmp_search") or "keyword").strip().lower()
+    if skillmp_search not in ("keyword", "ai"):
+        skillmp_search = "keyword"
+    skillmp_sort = (request.rel_url.query.get("skillmp_sort") or request.rel_url.query.get("sort") or "").strip()
+    skillmp_append_only = (request.rel_url.query.get("skillmp_append_only") or "").strip() == "1"
+    raw_page = request.rel_url.query.get("skillmp_page") or "1"
+    try:
+        skillmp_page = max(1, min(int(str(raw_page).strip()), 100_000))
+    except ValueError:
+        skillmp_page = 1
+    clawhub_cursor_raw = request.rel_url.query.get("clawhub_cursor")
+    clawhub_cursor = (clawhub_cursor_raw or "").strip() or None
+    clawhub_search = (request.rel_url.query.get("clawhub_search") or "keyword").strip().lower()
+    if clawhub_search not in ("keyword", "ai"):
+        clawhub_search = "keyword"
+    clawhub_sort = (request.rel_url.query.get("clawhub_sort") or "stars").strip()
+    workspace = Path(request.app["workspace_root"])
+    asset_store: AssetStore = request.app["asset_store"]
+    rt = request.app.get("runtime_config")
+    store = InstalledStore(workspace / "market" / "installed.json")
+
+    src_l = (source or "").strip().lower()
+    skill_key = resolve_skillmp_api_key()
+    skillmp_live: list[dict] | None = None
+    skillmp_use_live = False
+    skillmp_meta_out: dict[str, Any] = {}
+    clawhub_live: list[dict] | None = None
+    clawhub_use_live = False
+    clawhub_meta_out: dict[str, Any] = {}
+    warnings: list[str] = []
+
+    if skillmp_append_only:
+        if src_l != "skillmp":
+            return _error_json(400, "skillmp_append_only 仅可与 source=skillmp 连用")
+        if not skill_key:
+            return _error_json(400, "需要 UNIFLO_SKILLMP_API_KEY 才能加载更多 SkillsMP 结果")
+        rows_live, err, skillmp_notes, skillmp_meta_out = await fetch_skillmp_market_rows(
+            skill_key,
+            q if isinstance(q, str) else None,
+            mode=skillmp_search,
+            installed=store,
+            limit=40,
+            keyword_sort_by=skillmp_sort if skillmp_search == "keyword" else None,
+            page=skillmp_page,
+        )
+        if err:
+            warnings.append(err)
+        for note in skillmp_notes:
+            if note:
+                warnings.append(note)
+        payload: dict[str, Any] = {
+            "ok": True,
+            "data": rows_live or [],
+            "count": len(rows_live or []),
+            "skillmp_meta": skillmp_meta_out,
+            "append_only": True,
+        }
+        if warnings:
+            payload["warnings"] = warnings
+        return web.json_response(payload)
+
+    want_clawhub = clawhub_live_enabled() and (not src_l or src_l == "clawhub" or src_l == "")
+    want_skillmp = skill_key and (not src_l or src_l == "skillmp" or src_l == "")
+
+    if want_clawhub and want_skillmp:
+        ch_coro = fetch_clawhub_market_rows(
+            q if isinstance(q, str) else None,
+            store,
+            limit=48,
+            cursor=clawhub_cursor,
+            browse_sort=clawhub_sort,
+            search_mode=clawhub_search,
+        )
+        sm_coro = fetch_skillmp_market_rows(
+            skill_key,
+            q if isinstance(q, str) else None,
+            mode=skillmp_search,
+            installed=store,
+            limit=40,
+            keyword_sort_by=skillmp_sort if skillmp_search == "keyword" else None,
+            page=skillmp_page,
+        )
+        ch_out, sm_out = await asyncio.gather(ch_coro, sm_coro)
+        ch_rows, ch_err, ch_warn, ch_meta = ch_out
+        clawhub_meta_out = ch_meta
+        if ch_err:
+            warnings.append(ch_err)
+        else:
+            clawhub_live = ch_rows
+            clawhub_use_live = True
+            for w in ch_warn:
+                if w:
+                    warnings.append(w)
+        rows_live, err, skillmp_notes, skillmp_meta_out = sm_out
+        if err:
+            warnings.append(err)
+        else:
+            skillmp_live = rows_live
+            skillmp_use_live = True
+            for note in skillmp_notes:
+                if note:
+                    warnings.append(note)
+    elif want_clawhub:
+        ch_rows, ch_err, ch_warn, ch_meta = await fetch_clawhub_market_rows(
+            q if isinstance(q, str) else None,
+            store,
+            limit=48,
+            cursor=clawhub_cursor,
+            browse_sort=clawhub_sort,
+            search_mode=clawhub_search,
+        )
+        clawhub_meta_out = ch_meta
+        if ch_err:
+            warnings.append(ch_err)
+        else:
+            clawhub_live = ch_rows
+            clawhub_use_live = True
+            for w in ch_warn:
+                if w:
+                    warnings.append(w)
+    elif want_skillmp:
+        rows_live, err, skillmp_notes, skillmp_meta_out = await fetch_skillmp_market_rows(
+            skill_key,
+            q if isinstance(q, str) else None,
+            mode=skillmp_search,
+            installed=store,
+            limit=40,
+            keyword_sort_by=skillmp_sort if skillmp_search == "keyword" else None,
+            page=skillmp_page,
+        )
+        if err:
+            warnings.append(err)
+        else:
+            skillmp_live = rows_live
+            skillmp_use_live = True
+            for note in skillmp_notes:
+                if note:
+                    warnings.append(note)
+
+    rows = list_market_items(
+        workspace,
+        asset_store,
+        rt,
+        q=q if isinstance(q, str) else None,
+        source=source,
+        skillmp_live_rows=skillmp_live,
+        skillmp_use_live=skillmp_use_live,
+        clawhub_live_rows=clawhub_live,
+        clawhub_use_live=clawhub_use_live,
+    )
+    payload = {"ok": True, "data": rows, "count": len(rows)}
+    if want_skillmp and skillmp_search == "keyword" and not skillmp_meta_out:
+        skillmp_meta_out = _skillmp_meta_from_payload(
+            None,
+            mode_eff="keyword",
+            page_n=skillmp_page,
+            lim=40,
+            skills_count=0,
+        )
+    if skillmp_meta_out:
+        payload["skillmp_meta"] = skillmp_meta_out
+    if want_clawhub and clawhub_meta_out:
+        payload["clawhub_meta"] = clawhub_meta_out
+    if warnings:
+        payload["warnings"] = warnings
+    return web.json_response(payload)
+
+
+async def handle_market_install(request: web.Request) -> web.Response:
+    """POST /api/market/install — clawhub 支持 mock / 自定义 / 实时 slug；skillmp 规则见代码。"""
+    from uniflo.market.service import market_install
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    item_id = body.get("item_id")
+    if not isinstance(source, str) or not isinstance(item_id, str):
+        return _error_json(400, "Fields 'source' and 'item_id' must be strings")
+    workspace = Path(request.app["workspace_root"])
+    ok, err = market_install(workspace, source, item_id)
+    if not ok:
+        return _error_json(400, err or "install failed")
+    return web.json_response({"ok": True})
+
+
+async def handle_market_uninstall(request: web.Request) -> web.Response:
+    """POST /api/market/uninstall — 移除 mock 安装记录。"""
+    from uniflo.market.service import market_uninstall
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    item_id = body.get("item_id")
+    if not isinstance(source, str) or not isinstance(item_id, str):
+        return _error_json(400, "Fields 'source' and 'item_id' must be strings")
+    workspace = Path(request.app["workspace_root"])
+    ok, err = market_uninstall(workspace, source, item_id)
+    if not ok:
+        return _error_json(400, err or "uninstall failed")
+    return web.json_response({"ok": True})
+
+
+async def handle_market_user_items_create(request: web.Request) -> web.Response:
+    """POST /api/market/user-items — Clawhub / SkillMp 自定义条目（写入 market/user_market_items.json）。"""
+    from uniflo.market.user_items import create_user_item
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    if source not in ("clawhub", "skillmp"):
+        return _error_json(400, "Field 'source' must be 'clawhub' or 'skillmp'")
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return _error_json(400, "Field 'name' must be a non-empty string")
+    description = body.get("description")
+    if description is not None and not isinstance(description, str):
+        return _error_json(400, "Field 'description' must be a string when provided")
+    item_id = body.get("item_id")
+    if item_id is not None and not isinstance(item_id, str):
+        return _error_json(400, "Field 'item_id' must be a string when provided")
+    workspace = Path(request.app["workspace_root"])
+    entry, err = create_user_item(
+        workspace,
+        source,
+        name=name,
+        description=description if isinstance(description, str) else "",
+        item_id=item_id if isinstance(item_id, str) else None,
+    )
+    if entry is None:
+        return _error_json(400, err or "create failed")
+    return web.json_response({"ok": True, "data": entry}, status=201)
+
+
+async def handle_market_user_items_patch(request: web.Request) -> web.Response:
+    """PATCH /api/market/user-items — 更新自定义条目的名称或描述。"""
+    from uniflo.market.user_items import update_user_item
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    if source not in ("clawhub", "skillmp"):
+        return _error_json(400, "Field 'source' must be 'clawhub' or 'skillmp'")
+    item_id = body.get("item_id")
+    if not isinstance(item_id, str) or not item_id.strip():
+        return _error_json(400, "Field 'item_id' must be a non-empty string")
+    if "name" not in body and "description" not in body:
+        return _error_json(400, "Provide at least one of: name, description")
+    name: str | None = None
+    description: str | None = None
+    if "name" in body:
+        v = body.get("name")
+        if not isinstance(v, str):
+            return _error_json(400, "Field 'name' must be a string when provided")
+        name = v
+    if "description" in body:
+        v = body.get("description")
+        if v is not None and not isinstance(v, str):
+            return _error_json(400, "Field 'description' must be a string or null when provided")
+        description = v if isinstance(v, str) else ""
+    workspace = Path(request.app["workspace_root"])
+    entry, err = update_user_item(
+        workspace,
+        source,
+        item_id.strip(),
+        name=name,
+        description=description,
+    )
+    if entry is None:
+        return _error_json(400, err or "update failed")
+    return web.json_response({"ok": True, "data": entry})
+
+
+async def handle_market_user_items_delete(request: web.Request) -> web.Response:
+    """DELETE /api/market/user-items — 删除自定义条目并移除安装记录（若有）。"""
+    from uniflo.market.installed_store import InstalledStore
+    from uniflo.market.user_items import delete_user_item
+
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    source = body.get("source")
+    if source not in ("clawhub", "skillmp"):
+        return _error_json(400, "Field 'source' must be 'clawhub' or 'skillmp'")
+    item_id = body.get("item_id")
+    if not isinstance(item_id, str) or not item_id.strip():
+        return _error_json(400, "Field 'item_id' must be a non-empty string")
+    workspace = Path(request.app["workspace_root"])
+    iid = item_id.strip()
+    ok_del, err = delete_user_item(workspace, source, iid)
+    if not ok_del:
+        return _error_json(400, err or "delete failed")
+    InstalledStore(workspace / "market" / "installed.json").remove(source, iid)
+    return web.json_response({"ok": True})
 
 
 async def handle_create_workspace(request: web.Request) -> web.Response:
@@ -2586,7 +3409,7 @@ def _context_status(value: Any, default: str) -> str | None:
 
 def _filesystem_context_title(rel_path: str, entry_type: str) -> str:
     if not rel_path:
-        return "资料根目录"
+        return "Asset Root"
     name = Path(rel_path).name or rel_path
     return f"{name}/" if entry_type == "directory" else name
 
@@ -2642,7 +3465,7 @@ async def handle_add_workspace_file_context(request: web.Request) -> web.Respons
             ref_id=asset.id,
             status=status_value,
             title=title,
-            description=f"{'文件夹' if entry_type == 'directory' else '文件'} · {root_id}:{rel_path or '/'}",
+            description=f"{'Folder' if entry_type == 'directory' else 'File'} · {root_id}:{rel_path or '/'}",
             metadata={
                 "source": "manual_file_context",
                 "asset_type": "file",
@@ -2699,7 +3522,7 @@ async def handle_upload_workspace_context(request: web.Request) -> web.Response:
             rel_path = f"api/{digest}"
         asset = asset_service.create_filesystem_asset(
             title=base,
-            description=f"上传文件 · {base}",
+            description=f"Uploaded File · {base}",
             storage_root="media",
             rel_path=rel_path,
             abs_path=str(dest.resolve()),
@@ -2712,7 +3535,7 @@ async def handle_upload_workspace_context(request: web.Request) -> web.Response:
             ref_id=asset.id,
             status=status_value,
             title=base,
-            description=f"上传文件 · {base}",
+            description=f"Uploaded File · {base}",
             metadata={
                 "source": "manual_upload_context",
                 "asset_type": "file",
@@ -2876,6 +3699,19 @@ async def handle_generate_workspace_plan(request: web.Request) -> web.Response:
     return web.json_response(record.to_dict())
 
 
+async def handle_confirm_workspace_plan(request: web.Request) -> web.Response:
+    """POST /api/workspaces/{workspace_id}/plan/confirm."""
+    try:
+        record = _workspace_service(request).confirm_execution_plan(request.match_info["workspace_id"])
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(record.to_dict())
+
+
 async def handle_update_plan_step(request: web.Request) -> web.Response:
     """PATCH /api/workspaces/{workspace_id}/plan/steps/{step_id}."""
     body = await _json_body(request)
@@ -2934,6 +3770,8 @@ async def handle_run_plan_step(request: web.Request) -> web.Response:
         )
     except KeyError as exc:
         return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
     except Exception as exc:
         return _error_json(500, f"Step execution failed: {exc}")
     return web.json_response(record.to_dict())
@@ -2955,9 +3793,163 @@ async def handle_execute_plan_step(request: web.Request) -> web.Response:
         )
     except KeyError as exc:
         return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
     except Exception as exc:
         return _error_json(500, f"Step execution failed: {exc}")
     return web.json_response(record.to_dict())
+
+
+async def handle_create_workflow_plan(request: web.Request) -> web.Response:
+    """POST /api/workflows/plans."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    svc = _workflow_service(request)
+    try:
+        workspace_id = body.get("workspace_id") if isinstance(body.get("workspace_id"), str) else None
+        if isinstance(body.get("plan"), dict):
+            raw_plan = dict(body["plan"])
+            if workspace_id:
+                raw_plan["workspace_id"] = workspace_id
+                created_from = raw_plan.get("created_from")
+                if isinstance(created_from, dict):
+                    raw_plan["created_from"] = {**created_from, "workspace_id": workspace_id}
+            plan = svc.save_plan(raw_plan)
+        else:
+            goal = str(body.get("goal") or body.get("task") or "").strip()
+            user_input = str(body.get("user_input") or body.get("request") or goal).strip()
+            if not goal:
+                return _error_json(400, "goal is required")
+            variables = body.get("variables") if isinstance(body.get("variables"), dict) else {}
+            plan = await svc.generate_plan(
+                provider=request.app["agent_loop"].provider,
+                goal=goal,
+                user_input=user_input,
+                title=str(body.get("title") or goal),
+                scenario=str(body.get("scenario") or "general"),
+                variables=variables,
+                workspace_id=workspace_id,
+            )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Workflow plan creation failed: {exc}")
+    return web.json_response(plan.to_dict())
+
+
+async def handle_list_workflow_plans(request: web.Request) -> web.Response:
+    """GET /api/workflows/plans."""
+    workspace_id = request.query.get("workspace_id")
+    plans = _workflow_service(request).plan_store.list(workspace_id=workspace_id)
+    return web.json_response({"data": [plan.to_dict() for plan in plans]})
+
+
+async def handle_update_workflow_plan(request: web.Request) -> web.Response:
+    """PATCH /api/workflows/plans/{plan_id}."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    plan_id = request.match_info["plan_id"]
+    try:
+        current = _workflow_service(request).plan_store.get(plan_id)
+        if current is None:
+            return _error_json(404, f"Workflow plan not found: {plan_id}")
+        raw = current.to_dict()
+        raw.update(body)
+        raw["id"] = plan_id
+        plan = _workflow_service(request).save_plan(raw)
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(plan.to_dict())
+
+
+async def handle_confirm_workflow_plan(request: web.Request) -> web.Response:
+    """POST /api/workflows/plans/{plan_id}/confirm."""
+    try:
+        plan = _workflow_service(request).confirm_plan(request.match_info["plan_id"])
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(plan.to_dict())
+
+
+async def handle_create_workflow_run(request: web.Request) -> web.Response:
+    """POST /api/workflows/runs."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    plan_id = str(body.get("plan_id") or body.get("workflow_plan_id") or "").strip()
+    if not plan_id:
+        return _error_json(400, "plan_id is required")
+    workspace_id = body.get("workspace_id") if isinstance(body.get("workspace_id"), str) else None
+    try:
+        run = _workflow_service(request).create_run(plan_id=plan_id, workspace_id=workspace_id)
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(run.to_dict())
+
+
+async def handle_list_workflow_runs(request: web.Request) -> web.Response:
+    """GET /api/workflows/runs."""
+    workspace_id = request.query.get("workspace_id")
+    runs = _workflow_service(request).run_store.list(workspace_id=workspace_id)
+    return web.json_response({"data": [run.to_dict() for run in runs]})
+
+
+async def handle_run_workflow_step(request: web.Request) -> web.Response:
+    """POST /api/workflows/runs/{run_id}/steps/{step_id}/run."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        run = await _workflow_service(request).run_step(
+            run_id=request.match_info["run_id"],
+            step_id=request.match_info["step_id"],
+            agent_loop=request.app["agent_loop"],
+            user_input=body.get("user_input") if isinstance(body.get("user_input"), str) else None,
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Workflow step execution failed: {exc}")
+    return web.json_response(run.to_dict())
+
+
+async def handle_resume_workflow_run(request: web.Request) -> web.Response:
+    """POST /api/workflows/runs/{run_id}/resume."""
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    try:
+        run = await _workflow_service(request).resume_run(
+            run_id=request.match_info["run_id"],
+            agent_loop=request.app["agent_loop"],
+            user_input=body.get("user_input") if isinstance(body.get("user_input"), str) else None,
+        )
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, f"Workflow resume failed: {exc}")
+    return web.json_response(run.to_dict())
+
+
+async def handle_get_workflow_run(request: web.Request) -> web.Response:
+    """GET /api/workflows/runs/{run_id}."""
+    try:
+        payload = _workflow_service(request).run_payload(request.match_info["run_id"])
+    except KeyError as exc:
+        return _error_json(404, str(exc))
+    except Exception as exc:
+        return _error_json(500, str(exc))
+    return web.json_response(payload)
 
 
 async def handle_get_workspace_undo_history(request: web.Request) -> web.Response:
@@ -3042,21 +4034,39 @@ async def handle_run_second_level_skill(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 
 
+def _cors_allow_origin_for_request(request: web.Request) -> str | None:
+    """Return ``Access-Control-Allow-Origin`` value, or None to omit (strict allowlist)."""
+    rt = request.app.get("runtime_config")
+    origins: list[str] = []
+    if rt is not None and getattr(rt, "api", None) is not None:
+        raw = getattr(rt.api, "cors_allow_origins", None) or []
+        if isinstance(raw, (list, tuple)):
+            origins = [str(x).strip() for x in raw if str(x).strip()]
+    if not origins or origins == ["*"]:
+        return "*"
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and origin in origins:
+        return origin
+    return None
+
+
 @web.middleware
 async def _cors_allow_browser_middleware(request: web.Request, handler):
-    """Allow SPA / static frontends to call this API cross-origin."""
+    """Allow SPA / static frontends to call this API cross-origin (configurable)."""
+    acao = _cors_allow_origin_for_request(request)
+    base_headers = {
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept",
+        "Access-Control-Max-Age": "86400",
+    }
     if request.method == "OPTIONS":
-        return web.Response(
-            status=204,
-            headers={
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept",
-                "Access-Control-Max-Age": "86400",
-            },
-        )
+        h = dict(base_headers)
+        if acao is not None:
+            h["Access-Control-Allow-Origin"] = acao
+        return web.Response(status=204, headers=h)
     resp = await handler(request)
-    resp.headers.setdefault("Access-Control-Allow-Origin", "*")
+    if acao is not None:
+        resp.headers.setdefault("Access-Control-Allow-Origin", acao)
     return resp
 
 
@@ -3068,13 +4078,19 @@ async def _require_dbms_local_data_auth_middleware(request: web.Request, handler
     if not (
         request.path.startswith("/api/library")
         or request.path.startswith("/api/desktop-organize")
+        or request.path.startswith("/api/tool-access")
     ):
         return await handler(request)
     if request.method == "OPTIONS":
         return await handler(request)
     user = request.get("dbms_user") or get_dbms_user_from_token(request)
     if not user:
-        target = "desktop organize" if request.path.startswith("/api/desktop-organize") else "library"
+        if request.path.startswith("/api/desktop-organize"):
+            target = "desktop organize"
+        elif request.path.startswith("/api/tool-access"):
+            target = "tool access"
+        else:
+            target = "library"
         return web.json_response(
             {
                 "ok": False,
@@ -3124,6 +4140,22 @@ def _mount_web_ui(app: web.Application, root: Path) -> None:
     app.router.add_get("/", _web_index)
 
     async def _web_spa(request: web.Request) -> web.StreamResponse:
+        """非 API 路径回退到 ``index.html``。
+
+        若某条 ``/api/*`` 未注册（例如旧进程未含市场路由），不得返回 HTML，否则前端会误判为「非 JSON」。
+        """
+        path = request.path or ""
+        if path.startswith("/api/") or path.startswith("/v1/"):
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": {
+                        "code": "NOT_FOUND",
+                        "message": f"No handler for {request.method} {path}. Restart uniflo serve after upgrade.",
+                    },
+                },
+                status=404,
+            )
         raw = request.match_info.get("tail", "") or ""
         if ".." in raw or raw.startswith("/"):
             raise web.HTTPNotFound()
@@ -3142,6 +4174,422 @@ def _mount_web_ui(app: web.Application, root: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Task 19: Runtime Config APIs
+# ---------------------------------------------------------------------------
+
+async def handle_get_config(request: web.Request) -> web.Response:
+    """GET /api/config - 获取当前运行时配置（供前端设置页使用）"""
+    from uniflo.config.loader import load_config, get_config_path
+    try:
+        config = load_config()
+        config_path = get_config_path()
+        
+        # 定义哪些字段修改后需要重启
+        restart_required_fields = [
+            "agents.workspace",  # 工作区修改需要重启
+            "api.port",        # 端口修改需要重启
+            "api.host",        # 绑定地址修改需要重启
+            "dbms.enabled",    # DBMS 开关需要重启
+        ]
+        
+        # 构建 providers 信息（脱敏，只返回是否配置）
+        providers_info = {}
+        if hasattr(config, 'providers') and config.providers:
+            for name in dir(config.providers):
+                if name.startswith("_"):
+                    continue
+                provider_cfg = getattr(config.providers, name, None)
+                # 只包含有 api_key 属性的 ProviderConfig 对象
+                if provider_cfg and hasattr(provider_cfg, "api_key"):
+                    has_key = bool(getattr(provider_cfg, "api_key", None))
+                    api_base = getattr(provider_cfg, "api_base", None)
+                    providers_info[name] = {
+                        "configured": has_key,
+                        "api_base": api_base,
+                    }
+        
+        # 构建 MCP 服务器列表
+        mcp_servers = []
+        tools_cfg = getattr(config, 'tools', None)
+        if tools_cfg and getattr(tools_cfg, 'mcp_servers', None):
+            for name, cfg in tools_cfg.mcp_servers.items():
+                server_type = getattr(cfg, "type", "stdio")
+                if server_type not in ("stdio", "sse", "streamableHttp"):
+                    server_type = "stdio"
+                mcp_servers.append({
+                    "name": name,
+                    "type": server_type,
+                    "enabled": getattr(cfg, "enabled", True),
+                })
+        
+        return web.json_response({
+            "ok": True,
+            "data": {
+                "meta": {
+                    "config_path": str(config_path),
+                    "restart_required_fields": restart_required_fields,
+                },
+                "agents": {
+                    "provider": config.agents.defaults.provider,
+                    "model": config.agents.defaults.model,
+                    "workspace": config.agents.defaults.workspace,
+                    "temperature": config.agents.defaults.temperature,
+                    "max_tokens": config.agents.defaults.max_tokens,
+                    "timezone": config.agents.defaults.timezone,
+                    "context_window_tokens": config.agents.defaults.context_window_tokens,
+                    "max_tool_results": config.agents.defaults.max_tool_result_chars,
+                    "max_iterations": config.agents.defaults.max_tool_iterations,
+                    "retry_mode": config.agents.defaults.provider_retry_mode,
+                },
+                "api": {
+                    "port": config.api.port,
+                    "host": config.api.host,
+                    "timeout": config.api.timeout,
+                },
+                "providers": providers_info,
+                "dbms": {
+                    "enabled": config.dbms.enabled,
+                    "ui_auth_scope": config.dbms.ui_auth_scope,
+                    "require_auth_for_chat": config.dbms.require_auth_for_chat,
+                },
+                "mcp": {
+                    "servers": mcp_servers,
+                },
+                "tools": {
+                    "mcp_servers": {name: {"enabled": getattr(cfg, "enabled", True)} 
+                                    for name, cfg in (getattr(config, 'tools', None) and getattr(config.tools, 'mcp_servers', None) or {}).items()},
+                    "disabled_skills": getattr(config.agents.defaults, 'disabled_skills', None) or [],
+                },
+                "storage": {
+                    "assets_roots": (getattr(config, 'storage', None) and config.storage.assets_roots) or [],
+                },
+            }
+        })
+    except Exception as e:
+        logger.error(f"Failed to load config: {e}")
+        return _error_json(500, "Failed to load configuration")
+
+
+async def handle_save_config(request: web.Request) -> web.Response:
+    """POST /api/config - 保存运行时配置"""
+    from uniflo.config.loader import load_config, save_config
+    try:
+        body = await request.json()
+        config = load_config()
+        
+        affected_fields = []
+        warnings = []
+        
+        # Update agent config (新格式: agents直接包含字段)
+        if "agents" in body:
+            agents = body["agents"]
+            if "provider" in agents:
+                config.agents.defaults.provider = agents["provider"]
+                affected_fields.append("agents.provider")
+            if "model" in agents:
+                config.agents.defaults.model = agents["model"]
+                affected_fields.append("agents.model")
+            if "workspace" in agents:
+                config.agents.defaults.workspace = agents["workspace"]
+                affected_fields.append("agents.workspace")
+            if "temperature" in agents:
+                config.agents.defaults.temperature = float(agents["temperature"])
+                affected_fields.append("agents.temperature")
+            if "max_tokens" in agents:
+                config.agents.defaults.max_tokens = int(agents["max_tokens"])
+                affected_fields.append("agents.max_tokens")
+            if "timezone" in agents:
+                config.agents.defaults.timezone = agents["timezone"]
+                affected_fields.append("agents.timezone")
+            if "context_window_tokens" in agents:
+                config.agents.defaults.context_window_tokens = int(agents["context_window_tokens"])
+                affected_fields.append("agents.context_window_tokens")
+            if "max_iterations" in agents:
+                config.agents.defaults.max_tool_iterations = int(agents["max_iterations"])
+                affected_fields.append("agents.max_iterations")
+            if "retry_mode" in agents:
+                config.agents.defaults.provider_retry_mode = agents["retry_mode"]
+                affected_fields.append("agents.retry_mode")
+        
+        # Update API config
+        if "api" in body:
+            api = body["api"]
+            if "port" in api:
+                config.api.port = int(api["port"])
+                affected_fields.append("api.port")
+            if "host" in api:
+                config.api.host = api["host"]
+                affected_fields.append("api.host")
+            if "timeout" in api:
+                config.api.timeout = float(api["timeout"])
+                affected_fields.append("api.timeout")
+        
+        # Update provider API keys
+        if "providers" in body:
+            for provider_name, provider_data in body["providers"].items():
+                if not hasattr(config.providers, provider_name):
+                    continue
+                provider_cfg = getattr(config.providers, provider_name)
+                if provider_cfg and isinstance(provider_data, dict):
+                    if "api_key" in provider_data and provider_data["api_key"]:
+                        # 只更新非空的 API key
+                        provider_cfg.api_key = provider_data["api_key"]
+                        affected_fields.append(f"providers.{provider_name}.api_key")
+        
+        # Update DBMS config
+        if "dbms" in body:
+            dbms = body["dbms"]
+            if "enabled" in dbms:
+                config.dbms.enabled = bool(dbms["enabled"])
+                affected_fields.append("dbms.enabled")
+            if "ui_auth_scope" in dbms:
+                config.dbms.ui_auth_scope = dbms["ui_auth_scope"]
+                affected_fields.append("dbms.ui_auth_scope")
+            if "require_auth_for_chat" in dbms:
+                config.dbms.require_auth_for_chat = bool(dbms["require_auth_for_chat"])
+                affected_fields.append("dbms.require_auth_for_chat")
+        
+        # Update tools
+        if "tools" in body:
+            if "disabled_skills" in body["tools"]:
+                config.tools.disabled_skills = body["tools"]["disabled_skills"]
+                affected_fields.append("tools.disabled_skills")
+        
+        # Update storage
+        if "storage" in body and "assets_roots" in body["storage"]:
+            config.storage.assets_roots = body["storage"]["assets_roots"]
+            affected_fields.append("storage.assets_roots")
+        
+        # 检查哪些字段需要重启
+        restart_required_fields = [
+            "agents.workspace",
+            "api.port",
+            "api.host",
+            "dbms.enabled",
+        ]
+        requires_restart = any(
+            f == field or f.startswith(f"{field}.")
+            for field in affected_fields
+            for f in restart_required_fields
+        )
+        
+        # 保存配置到文件
+        save_config(config)
+        
+        # Hot reload config (对于某些字段)
+        if not requires_restart:
+            try:
+                from uniflo.agent.loop import reload_config_all
+                reload_config_all(config)
+            except Exception as e:
+                logger.warning(f"Failed to hot reload config: {e}")
+                warnings.append(f"热重载失败: {e}")
+        
+        return web.json_response({
+            "ok": True,
+            "success": True,
+            "message": "Configuration saved successfully",
+            "requires_restart": requires_restart,
+            "affected_fields": affected_fields,
+            "warnings": warnings if warnings else None,
+        })
+    except Exception as e:
+        logger.error(f"Failed to save config: {e}")
+        return _error_json(500, f"Failed to save configuration: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Task 20: Cron Tasks APIs
+# ---------------------------------------------------------------------------
+
+def _format_cron_interval(ms: int | None) -> str:
+    if not ms or ms <= 0:
+        return "every"
+    units = [
+        ("d", 86_400_000),
+        ("h", 3_600_000),
+        ("m", 60_000),
+        ("s", 1_000),
+    ]
+    for suffix, unit_ms in units:
+        if ms % unit_ms == 0:
+            return f"{ms // unit_ms}{suffix}"
+    return f"{ms}ms"
+
+
+def _format_cron_schedule(schedule: Any) -> str:
+    kind = getattr(schedule, "kind", None)
+    if kind == "every":
+        return f"every {_format_cron_interval(getattr(schedule, 'every_ms', None))}"
+    if kind == "cron":
+        expr = getattr(schedule, "expr", None) or "* * * * *"
+        tz = getattr(schedule, "tz", None)
+        return f"Cron: {expr}" + (f" ({tz})" if tz else "")
+    if kind == "at":
+        return f"at {getattr(schedule, 'at_ms', '')}".strip()
+    return str(schedule) if schedule is not None else "unknown"
+
+
+def _format_cron_time(ms: int | None) -> str | None:
+    if not ms:
+        return None
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ms / 1000))
+
+
+def _cron_job_payload(job: Any) -> dict[str, Any]:
+    payload = getattr(job, "payload", None)
+    state = getattr(job, "state", None)
+    message = getattr(payload, "message", "") if payload is not None else ""
+    preview = message[:50] + "..." if len(message) > 50 else message
+    payload_kind = getattr(payload, "kind", "agent_turn") if payload is not None else "agent_turn"
+    is_system = payload_kind == "system_event" or getattr(job, "name", None) == "dream"
+    run_history = []
+    for record in getattr(state, "run_history", []) if state is not None else []:
+        run_history.append({
+            "run_at_display": _format_cron_time(getattr(record, "run_at_ms", None)),
+            "status": getattr(record, "status", None),
+            "duration_ms": getattr(record, "duration_ms", None),
+            "error": getattr(record, "error", None),
+        })
+    return {
+        "id": getattr(job, "id", ""),
+        "name": getattr(job, "name", None) or getattr(job, "id", ""),
+        "enabled": bool(getattr(job, "enabled", False)),
+        "is_system": is_system,
+        "schedule": {"display": _format_cron_schedule(getattr(job, "schedule", None))},
+        "payload": {
+            "kind": "system_event" if is_system else "agent",
+            "message_preview": preview,
+            "deliver": getattr(payload, "deliver", False) if payload is not None else False,
+            "channel": getattr(payload, "channel", None) if payload is not None else None,
+        },
+        "state": {
+            "next_run_display": _format_cron_time(getattr(state, "next_run_at_ms", None)) if state is not None else None,
+            "last_run_display": _format_cron_time(getattr(state, "last_run_at_ms", None)) if state is not None else None,
+            "last_status": getattr(state, "last_status", None) if state is not None else None,
+            "last_error": getattr(state, "last_error", None) if state is not None else None,
+            "run_history": run_history,
+        },
+    }
+
+
+def _cron_service_status(cron_service: Any, tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    if cron_service is None:
+        return {"enabled": False, "jobs_count": 0}
+    status = cron_service.status() if hasattr(cron_service, "status") else {}
+    return {
+        "enabled": True,
+        "jobs_count": int(status.get("jobs_count", len(tasks))),
+    }
+
+
+async def handle_cron_tasks(request: web.Request) -> web.Response:
+    """GET /api/cron/tasks - 获取所有定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        payload = {"tasks": [], "service_status": {"enabled": False, "jobs_count": 0}}
+        return web.json_response({"ok": True, "data": payload, **payload})
+    
+    try:
+        jobs = cron_service.list_jobs(include_disabled=True) if hasattr(cron_service, "list_jobs") else []
+        tasks = [_cron_job_payload(job) for job in jobs]
+        payload = {"tasks": tasks, "service_status": _cron_service_status(cron_service, tasks)}
+        return web.json_response({"ok": True, "data": payload, **payload})
+    except Exception as e:
+        logger.error(f"Failed to get cron tasks: {e}")
+        return _error_json(500, f"Failed to get cron tasks: {e}")
+
+
+async def handle_cron_task_get(request: web.Request) -> web.Response:
+    """GET /api/cron/tasks/{task_id} - 获取单个定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return _error_json(404, "Cron task not found")
+    task_id = request.match_info.get("task_id", "")
+    job = cron_service.get_job(task_id) if hasattr(cron_service, "get_job") else None
+    if job is None:
+        return _error_json(404, "Cron task not found")
+    return web.json_response(_cron_job_payload(job))
+
+
+async def handle_cron_task_enable(request: web.Request) -> web.Response:
+    """POST /api/cron/tasks/{task_id}/enable - 启用/禁用定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return _error_json(404, "Cron task not found")
+    
+    task_id = request.match_info.get("task_id", "")
+    try:
+        body = await request.json()
+        enabled = bool(body.get("enabled", True))
+        job = cron_service.enable_job(task_id, enabled) if hasattr(cron_service, "enable_job") else None
+        if job is None:
+            return _error_json(404, "Cron task not found")
+        task = _cron_job_payload(job)
+        return web.json_response({
+            "ok": True,
+            "success": True,
+            "task": task,
+            "data": task,
+        })
+    except Exception as e:
+        logger.error(f"Failed to enable/disable cron task: {e}")
+        return _error_json(500, f"Failed to update task: {e}")
+
+
+async def handle_cron_task_delete(request: web.Request) -> web.Response:
+    """DELETE /api/cron/tasks/{task_id} - 删除定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return web.json_response({"ok": True, "success": False, "result": "not_found"})
+    
+    task_id = request.match_info.get("task_id", "")
+    try:
+        job = cron_service.get_job(task_id) if hasattr(cron_service, "get_job") else None
+        if job is not None and (getattr(getattr(job, "payload", None), "kind", None) == "system_event" or getattr(job, "name", None) == "dream"):
+            return web.json_response({"ok": True, "success": False, "result": "protected"})
+        result = cron_service.remove_job(task_id) if hasattr(cron_service, "remove_job") else "not_found"
+        return web.json_response({
+            "ok": True,
+            "success": result == "removed",
+            "result": result,
+        })
+    except Exception as e:
+        logger.error(f"Failed to delete cron task: {e}")
+        return _error_json(500, f"Failed to delete task: {e}")
+
+
+async def handle_cron_task_run(request: web.Request) -> web.Response:
+    """POST /api/cron/tasks/{task_id}/run - 手动运行定时任务"""
+    cron_service = request.app.get("cron_service")
+    if cron_service is None:
+        return _error_json(404, "Cron task not found")
+    
+    task_id = request.match_info.get("task_id", "")
+    try:
+        body = await request.json() if request.can_read_body else {}
+        job = cron_service.get_job(task_id) if hasattr(cron_service, "get_job") else None
+        if job is None:
+            return _error_json(404, "Cron task not found")
+        force = bool(body.get("force", False)) if isinstance(body, dict) else False
+        if not force and not getattr(job, "enabled", False):
+            return web.json_response({"ok": True, "success": False, "status": "disabled"})
+        success = await cron_service.run_job(task_id, force=force) if hasattr(cron_service, "run_job") else False
+        return web.json_response({
+            "ok": True,
+            "success": bool(success),
+            "status": "queued" if success else "not_found",
+        })
+    except Exception as e:
+        logger.error(f"Failed to run cron task: {e}")
+        return web.json_response({
+            "ok": True,
+            "success": False,
+            "error": str(e)
+        })
+
+
+# ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
 
@@ -3152,6 +4600,7 @@ def create_app(
     request_timeout: float = 480.0,
     *,
     runtime_config: Config | None = None,
+    cron_service=None,
 ) -> web.Application:
     """Create the aiohttp application.
 
@@ -3161,8 +4610,13 @@ def create_app(
         request_timeout: Non-stream and base cap (seconds). Streaming uses
         ``max(request_timeout, 480)`` unless ``UNIFLO_API_STREAM_TOTAL_TIMEOUT_S`` is set.
         runtime_config: Full uniflo config (optional). When ``dbms.enabled``, registers
-            DBMS routes, pool lifecycle, and optional chat JWT gate.
+        DBMS routes, pool lifecycle, and optional chat JWT gate.
+        cron_service: CronService instance for task scheduling (optional).
     """
+    from uniflo.config.env_bootstrap import load_uniflo_dotenv
+
+    load_uniflo_dotenv()
+
     middlewares: list[Any] = [_cors_allow_browser_middleware]
     if runtime_config is not None and runtime_config.dbms.enabled:
         from uniflo.dbms.audit_async import dbms_request_audit_middleware, workspace_write_admin_middleware
@@ -3178,10 +4632,12 @@ def create_app(
 
     app = web.Application(
         middlewares=middlewares,
-        client_max_size=20 * 1024 * 1024,  # 20MB for base64 images
+        # 须 ≥ 单文件 ``MAX_FILE_SIZE`` + multipart 边界与表单字段开销，否则 aiohttp 先 413。
+        client_max_size=MAX_FILE_SIZE + 32 * 1024 * 1024,
     )
     app["runtime_config"] = runtime_config
     app["agent_loop"] = agent_loop
+    app["tool_access_service"] = getattr(agent_loop, "tool_access", None)
     app["model_name"] = model_name
     app["request_timeout"] = request_timeout
     app["session_locks"] = {}  # per-user locks, keyed by session_key
@@ -3196,6 +4652,8 @@ def create_app(
     app["asset_store"] = asset_store
     app["run_service"] = RunService(store=run_store, trace_store=trace_store)
     app["workspace_service"] = TaskWorkspaceService.for_runtime_workspace(workspace)
+    app["workflow_service"] = WorkflowService.for_runtime_workspace(workspace)
+    app["workspace_service"].workflow_service = app["workflow_service"]
     app["library_service"] = LibraryService()
     app["desktop_organize_service"] = DesktopOrganizeService(
         provider_getter=lambda: getattr(agent_loop, "provider", None),
@@ -3205,6 +4663,8 @@ def create_app(
         root=workspace / "skills" / "second_level",
         run_store=run_store,
     )
+    # Task 20: Cron service for task scheduling
+    app["cron_service"] = cron_service
 
     app.router.add_get("/v1/chat/completions", handle_chat_completions_get)
     app.router.add_options("/v1/chat/completions", handle_chat_completions_options)
@@ -3228,6 +4688,17 @@ def create_app(
     app.router.add_get("/api/workspace/stats", handle_workspace_stats)
     app.router.add_post("/api/library/import", handle_library_import)
     register_library_routes(app)
+    app.router.add_get("/api/tool-access/requests/{request_id}", handle_tool_access_request_get)
+    app.router.add_post("/api/tool-access/requests/{request_id}/decision", handle_tool_access_decision)
+    app.router.add_get("/api/tool-access/grants", handle_tool_access_grants)
+    app.router.add_post("/api/tool-access/grants", handle_tool_access_grant_create)
+    app.router.add_delete("/api/tool-access/grants/{grant_id}", handle_tool_access_grant_delete)
+    app.router.add_post("/api/tool-access/grants/revoke-session", handle_tool_access_grants_revoke_session)
+    app.router.add_post("/api/tool-access/file-blocked/{event_id}/decision", handle_tool_access_file_blocked_decision)
+    app.router.add_get("/api/tool-access/snapshots", handle_tool_access_snapshots)
+    app.router.add_get("/api/tool-access/snapshots/{snapshot_id}", handle_tool_access_snapshot_get)
+    app.router.add_post("/api/tool-access/snapshots/{snapshot_id}/restore", handle_tool_access_snapshot_restore)
+    app.router.add_delete("/api/tool-access/snapshots/{snapshot_id}", handle_tool_access_snapshot_delete)
     app.router.add_get("/api/desktop-organize/status", handle_desktop_organize_status)
     app.router.add_post("/api/desktop-organize/plan", handle_desktop_organize_plan)
     app.router.add_post("/api/desktop-organize/apply", handle_desktop_organize_apply)
@@ -3241,6 +4712,24 @@ def create_app(
     app.router.add_get("/api/runs/{run_id}", handle_get_run)
     app.router.add_get("/api/assets", handle_list_assets)
     app.router.add_get("/api/assets/{asset_id}", handle_get_asset)
+    app.router.add_get("/api/catalog/schema", handle_catalog_schema)
+    app.router.add_get("/api/catalog/items", handle_catalog_items)
+    # Task 19: Runtime Config APIs
+    app.router.add_get("/api/config", handle_get_config)
+    app.router.add_post("/api/config", handle_save_config)
+    # Task 20: Cron Tasks APIs
+    app.router.add_get("/api/cron/tasks", handle_cron_tasks)
+    app.router.add_get("/api/cron/tasks/{task_id}", handle_cron_task_get)
+    app.router.add_post("/api/cron/tasks/{task_id}/enable", handle_cron_task_enable)
+    app.router.add_delete("/api/cron/tasks/{task_id}", handle_cron_task_delete)
+    app.router.add_post("/api/cron/tasks/{task_id}/run", handle_cron_task_run)
+    app.router.add_get("/api/market/meta", handle_market_meta)
+    app.router.add_get("/api/market/items", handle_market_items)
+    app.router.add_post("/api/market/install", handle_market_install)
+    app.router.add_post("/api/market/uninstall", handle_market_uninstall)
+    app.router.add_post("/api/market/user-items", handle_market_user_items_create)
+    app.router.add_patch("/api/market/user-items", handle_market_user_items_patch)
+    app.router.add_delete("/api/market/user-items", handle_market_user_items_delete)
     app.router.add_post("/api/workspaces", handle_create_workspace)
     app.router.add_get("/api/workspaces", handle_list_workspaces)
     app.router.add_get("/api/workspaces/{workspace_id}", handle_get_workspace)
@@ -3267,6 +4756,7 @@ def create_app(
     app.router.add_get("/api/workspaces/{workspace_id}/runs", handle_get_workspace_runs)
     app.router.add_get("/api/workspaces/{workspace_id}/ledger", handle_get_workspace_ledger)
     app.router.add_post("/api/workspaces/{workspace_id}/generate-plan", handle_generate_workspace_plan)
+    app.router.add_post("/api/workspaces/{workspace_id}/plan/confirm", handle_confirm_workspace_plan)
     app.router.add_post("/api/workspaces/{workspace_id}/plan/steps", handle_append_plan_step)
     app.router.add_patch("/api/workspaces/{workspace_id}/plan/steps/{step_id}", handle_update_plan_step)
     app.router.add_delete("/api/workspaces/{workspace_id}/plan/steps/{step_id}", handle_delete_plan_step)
@@ -3276,14 +4766,32 @@ def create_app(
     app.router.add_post("/api/workspaces/{workspace_id}/undo", handle_undo_workspace)
     app.router.add_post("/api/workspaces/{workspace_id}/lock-root", handle_lock_workspace_root)
     app.router.add_delete("/api/workspaces/{workspace_id}/lock-root", handle_unlock_workspace_root)
+    app.router.add_post("/api/workflows/plans", handle_create_workflow_plan)
+    app.router.add_get("/api/workflows/plans", handle_list_workflow_plans)
+    app.router.add_patch("/api/workflows/plans/{plan_id}", handle_update_workflow_plan)
+    app.router.add_post("/api/workflows/plans/{plan_id}/confirm", handle_confirm_workflow_plan)
+    app.router.add_post("/api/workflows/runs", handle_create_workflow_run)
+    app.router.add_get("/api/workflows/runs", handle_list_workflow_runs)
+    app.router.add_post("/api/workflows/runs/{run_id}/steps/{step_id}/run", handle_run_workflow_step)
+    app.router.add_post("/api/workflows/runs/{run_id}/resume", handle_resume_workflow_run)
+    app.router.add_get("/api/workflows/runs/{run_id}", handle_get_workflow_run)
     app.router.add_post(
         "/api/second-level-skills/from-run",
         handle_create_second_level_skill_from_run,
     )
+    app.router.add_post("/api/second-level-skills", handle_create_second_level_skill)
     app.router.add_get("/api/second-level-skills", handle_list_second_level_skills)
     app.router.add_post(
         "/api/second-level-skills/{skill_id}/run",
         handle_run_second_level_skill,
+    )
+    app.router.add_patch(
+        "/api/second-level-skills/{skill_id}",
+        handle_patch_second_level_skill,
+    )
+    app.router.add_delete(
+        "/api/second-level-skills/{skill_id}",
+        handle_delete_second_level_skill,
     )
     app.router.add_get(
         "/api/second-level-skills/{skill_id}",
@@ -3298,6 +4806,9 @@ def create_app(
         async def _dbms_startup(app_: web.Application) -> None:
             await init_dbms_pool(app_, runtime_config.dbms.database_url)
             start_dbms_audit_worker(app_)
+            from uniflo.dbms.login_rate_limit import LoginRateLimiter
+
+            app_["dbms_login_limiter"] = LoginRateLimiter(runtime_config.dbms.login_rate_limit_per_minute)
 
         async def _dbms_cleanup(app_: web.Application) -> None:
             await stop_dbms_audit_worker(app_)

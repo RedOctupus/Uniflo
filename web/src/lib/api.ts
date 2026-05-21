@@ -6,6 +6,13 @@ import type {
   DbmsSessionRow,
   DbmsUsersListPayload,
 } from "@/types/dbms";
+import type { AppItem, AppItemKind, CatalogSchemaPayload } from "@/types/catalog";
+import type { MarketItemRow, MarketMetaPayload, MarketSource } from "@/types/market";
+import type { SecondLevelSkillDetail, SecondLevelSkillMeta } from "@/types/secondLevelSkill";
+
+export type { AppItem, AppItemKind, CatalogSchemaPayload };
+export type { MarketItemRow, MarketMetaPayload, MarketSource };
+export type { SecondLevelSkillDetail, SecondLevelSkillMeta };
 
 /** 与 `uniflo serve` 默认端口一致。
  * 开发：`npm run dev` 时由 Vite 代理到 `VITE_API_PROXY_TARGET`（默认直连 :8900）。
@@ -62,17 +69,40 @@ export type ChatSessionSnapshot = {
 /** Assistant reply from non-stream chat (Markdown + optional server-rendered HTML). */
 export type ChatAssistantPayload = { content: string; html?: string; taskWorkspaceId?: string };
 
+/** multipart 上传与等待模型时的前端进度（XHR upload / upload 完成） */
+export type ChatMultipartProgressEvent =
+  | { kind: "upload"; loaded: number; total: number; lengthComputable: boolean }
+  | { kind: "waiting" };
+
 /** 与后端 `enable_web_search` / `enable_workspace_search` 对应；缺省由服务端视为开启 */
 export type ChatSearchOptions = {
   enableWebSearch?: boolean;
   enableWorkspaceSearch?: boolean;
   workspaceRootId?: string;
+  workspaceSubpath?: string;
   workspaceId?: string;
   recordRunsInWorkspace?: boolean;
   taskWorkspaceMode?: boolean;
   /** 中止本次请求（流式 / multipart / 非流式回退） */
   signal?: AbortSignal;
+  /** 提供时 multipart 改用 XHR，以便上报上传字节进度 */
+  onMultipartProgress?: (e: ChatMultipartProgressEvent) => void;
+  /** 为 true 时不请求 /api/render/markdown（大段正文避免二次请求与超时） */
+  skipClientMarkdownRender?: boolean;
 };
+
+function workspaceScopeForRequest(search?: ChatSearchOptions): {
+  rootId?: string;
+  subpath?: string;
+} {
+  if (!search || search.enableWorkspaceSearch === false) return {};
+  const rootId = search.workspaceRootId?.trim();
+  const subpath = search.workspaceSubpath?.trim();
+  return {
+    ...(rootId ? { rootId } : {}),
+    ...(subpath ? { subpath } : {}),
+  };
+}
 
 export type HealthInfo = {
   status: string;
@@ -216,7 +246,9 @@ export async function chatCompletionNonStream(
   if (opts?.fancyHtml) body.uniflo_render = "fancy_html";
   if (opts?.enableWebSearch !== undefined) body.enable_web_search = opts.enableWebSearch;
   if (opts?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = opts.enableWorkspaceSearch;
-  if (opts?.workspaceRootId) body.workspace_root_id = opts.workspaceRootId;
+  const workspaceScope = workspaceScopeForRequest(opts);
+  if (workspaceScope.rootId) body.workspace_root_id = workspaceScope.rootId;
+  if (workspaceScope.subpath) body.workspace_subpath = workspaceScope.subpath;
   if (opts?.workspaceId) body.workspace_id = opts.workspaceId;
   if (opts?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = opts.recordRunsInWorkspace;
   if (opts?.taskWorkspaceMode !== undefined) body.task_workspace_mode = opts.taskWorkspaceMode;
@@ -316,10 +348,41 @@ export type StreamDelta = {
   progress?: string;
   thinking?: string;
   taskWorkspaceId?: string;
+  accessRequest?: ToolAccessRequest;
+  fileBlocked?: FileBlockedEvent;
   /** 后端 keep-alive；用于刷新加载动画，避免界面静止 */
   heartbeat?: boolean | string;
   finishReason?: string | null;
   rawPayload?: string;
+};
+
+export type ToolAccessRequest = {
+  request_id: string;
+  session_key?: string | null;
+  tool_name: string;
+  operation: string;
+  paths: string[];
+  reason: string;
+  matched_rule: string;
+  risk_level?: "low" | "medium" | "high" | string;
+  context?: Record<string, unknown>;
+  requested_at?: string;
+  expires_at?: string | null;
+  status?: string;
+  plan_hash?: string | null;
+};
+
+export type FileBlockedEvent = {
+  event_id: string;
+  session_key?: string | null;
+  tool_name: string;
+  operation: string;
+  path: string;
+  reason: "file_locked" | string;
+  message: string;
+  retryable?: boolean;
+  context?: Record<string, unknown>;
+  created_at?: string;
 };
 
 const _SSE_RAW_MAX = 12_000;
@@ -344,6 +407,8 @@ function* yieldSseDataLine(
           uniflo_thinking?: string;
           uniflo_heartbeat?: boolean | string;
           uniflo_task_workspace_id?: string;
+          uniflo_access_request?: ToolAccessRequest;
+          uniflo_file_blocked?: FileBlockedEvent;
         };
         finish_reason?: string | null;
       }>;
@@ -376,6 +441,12 @@ function* yieldSseDataLine(
       if (typeof delta.uniflo_task_workspace_id === "string" && delta.uniflo_task_workspace_id.trim()) {
         out.taskWorkspaceId = delta.uniflo_task_workspace_id.trim();
       }
+      if (delta.uniflo_access_request && typeof delta.uniflo_access_request === "object") {
+        out.accessRequest = delta.uniflo_access_request;
+      }
+      if (delta.uniflo_file_blocked && typeof delta.uniflo_file_blocked === "object") {
+        out.fileBlocked = delta.uniflo_file_blocked;
+      }
       if ("uniflo_heartbeat" in delta && delta.uniflo_heartbeat !== undefined && delta.uniflo_heartbeat !== null) {
         const hb = delta.uniflo_heartbeat;
         out.heartbeat = typeof hb === "boolean" ? hb : hb;
@@ -387,6 +458,8 @@ function* yieldSseDataLine(
       out.progress ||
       out.thinking ||
       out.taskWorkspaceId ||
+      out.accessRequest ||
+      out.fileBlocked ||
       out.heartbeat !== undefined ||
       (out.finishReason != null && out.finishReason !== "");
 
@@ -421,7 +494,9 @@ export async function* chatCompletionStream(
   const includeRaw = search?.includeRawPayload !== false;
   if (search?.enableWebSearch !== undefined) body.enable_web_search = search.enableWebSearch;
   if (search?.enableWorkspaceSearch !== undefined) body.enable_workspace_search = search.enableWorkspaceSearch;
-  if (search?.workspaceRootId) body.workspace_root_id = search.workspaceRootId;
+  const workspaceScope = workspaceScopeForRequest(search);
+  if (workspaceScope.rootId) body.workspace_root_id = workspaceScope.rootId;
+  if (workspaceScope.subpath) body.workspace_subpath = workspaceScope.subpath;
   if (search?.workspaceId) body.workspace_id = search.workspaceId;
   if (search?.recordRunsInWorkspace !== undefined) body.record_runs_in_workspace = search.recordRunsInWorkspace;
   if (search?.taskWorkspaceMode !== undefined) body.task_workspace_mode = search.taskWorkspaceMode;
@@ -841,6 +916,256 @@ export async function generateWorkspacePlan(workspaceId: string): Promise<TaskWo
   return (await r.json()) as TaskWorkspaceRecord;
 }
 
+export async function confirmWorkspacePlan(workspaceId: string): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(workspaceId)}/plan/confirm`, {
+    method: "POST",
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as TaskWorkspaceRecord;
+}
+
+export type WorkflowStep = {
+  id: string;
+  kind: "agent" | "skill" | "tool" | "human" | "reflection" | string;
+  name: string;
+  input: unknown;
+  expected_output: string;
+  depends_on?: string[];
+  output_key?: string | null;
+  teaching_note?: string | null;
+};
+
+export type WorkflowPlanCanvas = {
+  nodes?: Array<{
+    id: string;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }>;
+  edges?: Array<{
+    id?: string;
+    from: string;
+    to: string;
+  }>;
+};
+
+export type WorkflowPlan = {
+  id: string;
+  workflow_id?: string;
+  workspace_id?: string | null;
+  title: string;
+  goal: string;
+  scenario: string;
+  variables?: Record<string, unknown>;
+  created_from?: Record<string, unknown>;
+  status: string;
+  steps: WorkflowStep[];
+  canvas?: WorkflowPlanCanvas;
+};
+
+export type WorkflowStepRun = {
+  step_id: string;
+  status: string;
+  input?: unknown;
+  output?: string | null;
+  error?: string | null;
+  attempts?: number;
+  started_at?: string | null;
+  completed_at?: string | null;
+  last_run_id?: string | null;
+};
+
+export type WorkflowRun = {
+  id: string;
+  plan_id: string;
+  workspace_id?: string | null;
+  status: string;
+  step_runs: WorkflowStepRun[];
+  outputs: Record<string, unknown>;
+  final_output?: string | null;
+  error?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkflowTraceEvent = {
+  id?: string;
+  type?: string;
+  timestamp?: string;
+  data?: unknown;
+  details?: unknown;
+};
+
+export async function createWorkflowPlan(payload: {
+  plan?: Record<string, unknown>;
+  title?: string;
+  goal?: string;
+  user_input?: string;
+  scenario?: string;
+  variables?: Record<string, unknown>;
+  workspace_id?: string;
+}): Promise<WorkflowPlan> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowPlan;
+}
+
+export async function fetchWorkflowPlans(params: { workspace_id?: string } = {}): Promise<WorkflowPlan[]> {
+  const query = new URLSearchParams();
+  if (params.workspace_id) query.set("workspace_id", params.workspace_id);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans${suffix}`);
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  const j = (await r.json()) as { data?: WorkflowPlan[] };
+  return Array.isArray(j.data) ? j.data : [];
+}
+
+export async function confirmWorkflowPlan(planId: string): Promise<WorkflowPlan> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans/${encodeURIComponent(planId)}/confirm`, {
+    method: "POST",
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowPlan;
+}
+
+export async function updateWorkflowPlan(
+  planId: string,
+  payload: Partial<WorkflowPlan>,
+): Promise<WorkflowPlan> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/plans/${encodeURIComponent(planId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowPlan;
+}
+
+export async function createWorkflowRun(payload: { plan_id: string; workspace_id?: string }): Promise<WorkflowRun> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowRun;
+}
+
+export async function fetchWorkflowRuns(params: { workspace_id?: string } = {}): Promise<WorkflowRun[]> {
+  const query = new URLSearchParams();
+  if (params.workspace_id) query.set("workspace_id", params.workspace_id);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs${suffix}`);
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  const j = (await r.json()) as { data?: WorkflowRun[] };
+  return Array.isArray(j.data) ? j.data : [];
+}
+
+export async function runWorkflowStep(
+  runId: string,
+  stepId: string,
+  payload: { user_input?: string } = {},
+): Promise<WorkflowRun> {
+  const r = await fetch(
+    `${API_PREFIX}/api/workflows/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/run`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowRun;
+}
+
+export async function resumeWorkflowRun(runId: string, payload: { user_input?: string } = {}): Promise<WorkflowRun> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs/${encodeURIComponent(runId)}/resume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as WorkflowRun;
+}
+
+export async function fetchWorkflowRun(runId: string): Promise<{
+  run: WorkflowRun;
+  plan?: WorkflowPlan | null;
+  trace?: WorkflowTraceEvent[];
+}> {
+  const r = await fetch(`${API_PREFIX}/api/workflows/runs/${encodeURIComponent(runId)}`);
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as {
+    run: WorkflowRun;
+    plan?: WorkflowPlan | null;
+    trace?: WorkflowTraceEvent[];
+  };
+}
+
+function _postFormDataMultipart(
+  url: string,
+  fd: FormData,
+  headers: Record<string, string>,
+  signal: AbortSignal | undefined,
+  onProgress: ((e: ChatMultipartProgressEvent) => void) | undefined,
+): Promise<{ ok: boolean; status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.responseType = "text";
+    for (const [k, v] of Object.entries(headers)) {
+      if (v) xhr.setRequestHeader(k, v);
+    }
+    let abortListener: (() => void) | undefined;
+    if (signal) {
+      if (signal.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      abortListener = () => {
+        xhr.abort();
+      };
+      signal.addEventListener("abort", abortListener);
+    }
+    const cleanup = () => {
+      if (signal && abortListener) signal.removeEventListener("abort", abortListener);
+    };
+    xhr.upload.onprogress = (ev) => {
+      onProgress?.({
+        kind: "upload",
+        loaded: ev.loaded,
+        total: ev.total,
+        lengthComputable: ev.lengthComputable,
+      });
+    };
+    xhr.upload.onload = () => {
+      onProgress?.({ kind: "waiting" });
+    };
+    xhr.onload = () => {
+      cleanup();
+      resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        text: typeof xhr.response === "string" ? xhr.response : String(xhr.response ?? ""),
+      });
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error("网络错误：无法连接 API"));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    xhr.send(fd);
+  });
+}
+
 /** multipart：与 JSON 单条消息二选一；适合音视频/多文件（服务端当前为非流式） */
 export async function chatMultipart(
   message: string,
@@ -857,7 +1182,9 @@ export async function chatMultipart(
   if (search?.enableWorkspaceSearch !== undefined) {
     fd.append("enable_workspace_search", search.enableWorkspaceSearch ? "true" : "false");
   }
-  if (search?.workspaceRootId) fd.append("workspace_root_id", search.workspaceRootId);
+  const workspaceScope = workspaceScopeForRequest(search);
+  if (workspaceScope.rootId) fd.append("workspace_root_id", workspaceScope.rootId);
+  if (workspaceScope.subpath) fd.append("workspace_subpath", workspaceScope.subpath);
   if (search?.workspaceId) fd.append("workspace_id", search.workspaceId);
   if (search?.recordRunsInWorkspace !== undefined) {
     fd.append("record_workspace_runs", search.recordRunsInWorkspace ? "true" : "false");
@@ -866,28 +1193,52 @@ export async function chatMultipart(
     fd.append("task_workspace_mode", search.taskWorkspaceMode ? "true" : "false");
   }
   for (const f of files) fd.append("files", f);
-  const r = await fetch(`${API_PREFIX}/v1/chat/completions`, {
-    method: "POST",
-    headers: { ...sessionDbmsAuthHeaders() },
-    body: fd,
-    signal: search?.signal,
-  });
-  if (!r.ok) {
-    const t = await r.text();
-    throw new Error(t || `HTTP ${r.status}`);
+  const headers = { ...sessionDbmsAuthHeaders() };
+  const url = buildApiPath("/v1/chat/completions");
+  const useXhr = Boolean(search?.onMultipartProgress);
+  let responseText: string;
+  let ok: boolean;
+  let status: number;
+  if (useXhr) {
+    const out = await _postFormDataMultipart(url, fd, headers, search?.signal, search?.onMultipartProgress);
+    ok = out.ok;
+    status = out.status;
+    responseText = out.text;
+  } else {
+    const r = await fetch(url, {
+      method: "POST",
+      headers,
+      body: fd,
+      signal: search?.signal,
+    });
+    ok = r.ok;
+    status = r.status;
+    responseText = await r.text();
   }
-  const j = (await r.json()) as {
+  if (!ok) {
+    throw new Error(responseText || `HTTP ${status}`);
+  }
+  let j: {
     choices?: { message?: { content?: string; uniflo_html?: string; uniflo_task_workspace_id?: string } }[];
   };
+  try {
+    j = JSON.parse(responseText) as typeof j;
+  } catch {
+    throw new Error("服务返回非 JSON（multipart 完成态应为 JSON）；请检查 uniflo serve 日志或代理是否截断响应");
+  }
   const msg = j.choices?.[0]?.message;
   const content = msg?.content ?? "";
   const taskWorkspaceId =
     typeof msg?.uniflo_task_workspace_id === "string" ? msg.uniflo_task_workspace_id : undefined;
   let html: string | undefined =
     typeof msg?.uniflo_html === "string" ? msg.uniflo_html : undefined;
-  if (!html && content.trim()) {
-    const rendered = await renderMarkdownToHtml(content);
-    if (rendered) html = rendered;
+  if (!search?.skipClientMarkdownRender && !html && content.trim()) {
+    try {
+      const rendered = await renderMarkdownToHtml(content);
+      if (rendered) html = rendered;
+    } catch {
+      /* 避免异常内容导致整页崩溃 */
+    }
   }
   return { content, html, taskWorkspaceId };
 }
@@ -928,6 +1279,17 @@ export type RuntimeDbmsFlags = {
   allow_public_registration?: boolean;
   chat_run_store?: "json" | "pg" | "both";
   workspace_write_requires_admin?: boolean;
+  login_rate_limit_per_minute?: number;
+};
+
+/** GET /api/runtime/status 中的转写配置摘要（不含密钥） */
+export type RuntimeTranscriptionFlags = {
+  env_override: string | null;
+  config_provider: string;
+  effective_provider: string;
+  openai_api_key_set: boolean;
+  groq_api_key_set: boolean;
+  any_backend_configured: boolean;
 };
 
 export type RuntimeStatus = {
@@ -940,7 +1302,442 @@ export type RuntimeStatus = {
   extra_storage_roots_configured: number;
   extra_storage_roots_active: number;
   dbms?: RuntimeDbmsFlags;
+  cors_mode?: "wildcard" | "allowlist";
+  guard_second_level_writes?: boolean;
+  transcription?: RuntimeTranscriptionFlags;
 };
+
+export async function fetchCatalogSchema(): Promise<CatalogSchemaPayload | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/catalog/schema`);
+    if (!r.ok) return null;
+    const j = (await r.json()) as { ok?: boolean; data?: CatalogSchemaPayload };
+    return j.ok && j.data ? j.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** GET /api/catalog/items — 统一目录（应用管理 / 商店列表） */
+export async function fetchCatalogItems(options?: {
+  kinds?: AppItemKind[];
+  limit?: number;
+}): Promise<{ data: AppItem[]; count: number } | null> {
+  try {
+    const q = new URLSearchParams();
+    if (options?.kinds?.length) q.set("kinds", options.kinds.join(","));
+    if (options?.limit != null) q.set("limit", String(options.limit));
+    const qs = q.toString();
+    const url = `${API_PREFIX}/api/catalog/items${qs ? `?${qs}` : ""}`;
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const j = (await r.json()) as { ok?: boolean; data?: AppItem[]; count?: number };
+    if (!j.ok || !Array.isArray(j.data)) return null;
+    return { data: j.data, count: typeof j.count === "number" ? j.count : j.data.length };
+  } catch {
+    return null;
+  }
+}
+
+/** GET /api/market/meta — 各来源 live / mock 边界说明 */
+export async function fetchMarketMeta(): Promise<MarketMetaPayload | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/market/meta`);
+    if (!r.ok) return null;
+    const j = (await r.json()) as { ok?: boolean; data?: MarketMetaPayload };
+    return j.ok && j.data ? j.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** GET /api/market/items — 聚合市场列表 */
+export async function fetchMarketItems(options?: {
+  q?: string;
+  source?: MarketSource;
+  /** SkillsMP：`keyword`（默认）或 `ai`（需 API 密钥） */
+  skillmpSearch?: "keyword" | "ai";
+  /** SkillsMP 关键词检索：`sortBy`（仅 keyword 模式；见 GET /api/v1/skills/search） */
+  skillmpSort?: "stars" | "recent";
+  /** SkillsMP 关键词分页，从 1 起（与官方 `page` 一致） */
+  skillmpPage?: number;
+  /** 仅拉取 SkillsMP 当前页结果并追加到列表（须 `source=skillmp`） */
+  skillmpAppendOnly?: boolean;
+  /** Clawhub：浏览模式下一页游标（GET /api/v1/skills?cursor=） */
+  clawhubCursor?: string | null;
+  /** Clawhub：`keyword` | `ai`（与官方能力对齐；部分场景与关键词共用接口） */
+  clawhubSearch?: "keyword" | "ai";
+  /** Clawhub 浏览排序：`stars` | `recent`（映射为官方 sort） */
+  clawhubSort?: "stars" | "recent";
+}): Promise<{
+  data: MarketItemRow[];
+  count: number;
+  warnings?: string[];
+  skillmpMeta?: {
+    page: number;
+    limit: number;
+    hasMore: boolean;
+    mode?: string;
+    total?: number;
+    totalPages?: number;
+    totalIsExact?: boolean;
+  };
+  clawhubMeta?: {
+    hasMore: boolean;
+    nextCursor?: string | null;
+    limit: number;
+    mode?: string;
+    sort?: string;
+    searchMode?: string;
+  };
+  appendOnly?: boolean;
+  /** HTTP 非 2xx 或 JSON 异常时的可读说明（仍可能带部分 data） */
+  error?: string;
+} | null> {
+  try {
+    const q = new URLSearchParams();
+    if (options?.q?.trim()) q.set("q", options.q.trim());
+    if (options?.source) q.set("source", options.source);
+    if (options?.skillmpSearch) q.set("skillmp_search", options.skillmpSearch);
+    if (options?.skillmpSort) q.set("skillmp_sort", options.skillmpSort);
+    if (typeof options?.skillmpPage === "number" && options.skillmpPage >= 1) {
+      q.set("skillmp_page", String(Math.floor(options.skillmpPage)));
+    }
+    if (options?.skillmpAppendOnly) q.set("skillmp_append_only", "1");
+    if (options?.clawhubCursor) q.set("clawhub_cursor", options.clawhubCursor);
+    if (options?.clawhubSearch) q.set("clawhub_search", options.clawhubSearch);
+    if (options?.clawhubSort) q.set("clawhub_sort", options.clawhubSort);
+    const qs = q.toString();
+    const url = `${API_PREFIX}/api/market/items${qs ? `?${qs}` : ""}`;
+    const r = await fetch(url);
+    const trimmed = (await r.text()).trimStart();
+    let j: {
+      ok?: boolean;
+      data?: MarketItemRow[];
+      count?: number;
+      warnings?: string[];
+      skillmp_meta?: {
+        page?: number;
+        limit?: number;
+        has_more?: boolean;
+        mode?: string;
+        total?: number;
+        total_pages?: number;
+        total_is_exact?: boolean;
+      };
+      clawhub_meta?: {
+        has_more?: boolean;
+        next_cursor?: string | null;
+        limit?: number;
+        mode?: string;
+        sort?: string;
+        search_mode?: string;
+      };
+      append_only?: boolean;
+    };
+    try {
+      j = JSON.parse(trimmed) as typeof j;
+    } catch {
+      const looksHtml = trimmed.startsWith("<") || trimmed.startsWith("<!");
+      return {
+        data: [],
+        count: 0,
+        error: r.ok
+          ? looksHtml
+            ? "市场接口返回了网页(HTML)而非 JSON：多为未命中 uniflo serve（检查 Vite 代理/VITE_API_PROXY_TARGET），或 8900 上跑的是旧版本进程，请重启 uniflo serve 并执行 npm run build"
+            : "市场接口返回非 JSON，请确认请求到达了本仓库的 uniflo serve"
+          : `市场接口不可用（HTTP ${r.status}），请确认 uniflo serve 已启动且 Vite 代理指向正确端口`,
+      };
+    }
+    if (!r.ok) {
+      const errBody = j as { error?: { message?: string } };
+      const detail =
+        typeof errBody.error === "object" && errBody.error?.message
+          ? String(errBody.error.message)
+          : `HTTP ${r.status}`;
+      return {
+        data: Array.isArray(j.data) ? j.data : [],
+        count: 0,
+        error: `市场接口 ${detail}`,
+        warnings: j.warnings,
+      };
+    }
+    if (!j.ok || !Array.isArray(j.data)) {
+      const errBody = j as { error?: { message?: string } };
+      const detail =
+        typeof errBody.error === "object" && errBody.error?.message
+          ? String(errBody.error.message)
+          : "市场接口返回异常";
+      return {
+        data: [],
+        count: 0,
+        error: detail,
+        warnings: j.warnings,
+      };
+    }
+    const base = {
+      data: j.data,
+      count: typeof j.count === "number" ? j.count : j.data.length,
+      warnings: Array.isArray(j.warnings) ? j.warnings : undefined,
+    };
+    let skillmpMeta:
+      | {
+          page: number;
+          limit: number;
+          hasMore: boolean;
+          mode?: string;
+          total?: number;
+          totalPages?: number;
+          totalIsExact?: boolean;
+        }
+      | undefined;
+    const sm = j.skillmp_meta;
+    if (sm && typeof sm === "object") {
+      const hasM = typeof sm.has_more === "boolean";
+      const hasP = typeof sm.page === "number";
+      if (hasM || hasP) {
+        skillmpMeta = {
+          page: typeof sm.page === "number" ? sm.page : 1,
+          limit: typeof sm.limit === "number" ? sm.limit : 40,
+          hasMore: sm.has_more === true,
+          mode: typeof sm.mode === "string" ? sm.mode : undefined,
+          total: typeof sm.total === "number" ? sm.total : undefined,
+          totalPages: typeof sm.total_pages === "number" ? sm.total_pages : undefined,
+          totalIsExact: sm.total_is_exact === true,
+        };
+      }
+    }
+    let clawhubMeta:
+      | {
+          hasMore: boolean;
+          nextCursor?: string | null;
+          limit: number;
+          mode?: string;
+          sort?: string;
+          searchMode?: string;
+        }
+      | undefined;
+    const ch = j.clawhub_meta;
+    if (ch && typeof ch === "object" && typeof ch.has_more === "boolean") {
+      clawhubMeta = {
+        hasMore: ch.has_more === true,
+        nextCursor: typeof ch.next_cursor === "string" ? ch.next_cursor : undefined,
+        limit: typeof ch.limit === "number" ? ch.limit : 48,
+        mode: typeof ch.mode === "string" ? ch.mode : undefined,
+        sort: typeof ch.sort === "string" ? ch.sort : undefined,
+        searchMode: typeof ch.search_mode === "string" ? ch.search_mode : undefined,
+      };
+    }
+    if (skillmpMeta || clawhubMeta || j.append_only === true) {
+      return {
+        ...base,
+        ...(skillmpMeta ? { skillmpMeta } : {}),
+        ...(clawhubMeta ? { clawhubMeta } : {}),
+        appendOnly: j.append_only === true,
+      };
+    }
+    return base;
+  } catch {
+    return null;
+  }
+}
+
+export async function postMarketInstall(body: {
+  source: MarketSource;
+  item_id: string;
+}): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/market/install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+      body: JSON.stringify({ source: body.source, item_id: body.item_id }),
+    });
+    const j = (await r.json()) as { ok?: boolean };
+    return r.ok && j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function postMarketUninstall(body: {
+  source: MarketSource;
+  item_id: string;
+}): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/market/uninstall`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+      body: JSON.stringify({ source: body.source, item_id: body.item_id }),
+    });
+    const j = (await r.json()) as { ok?: boolean };
+    return r.ok && j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+function _parseApiErrorMessage(_r: Response, text: string): string {
+  try {
+    const j = JSON.parse(text) as { error?: { message?: string } };
+    if (j.error && typeof j.error.message === "string") return j.error.message;
+  } catch {
+    /* ignore */
+  }
+  return `HTTP ${_r.status}`;
+}
+
+/** POST /api/market/user-items — Clawhub / SkillMp 工作区自定义条目 */
+export async function postMarketUserItem(body: {
+  source: "clawhub" | "skillmp";
+  name: string;
+  description?: string;
+  item_id?: string;
+}): Promise<{ ok: true; data: { item_id: string; name: string; description: string } } | { ok: false; message: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/market/user-items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+      body: JSON.stringify(body),
+    });
+    const text = await r.text();
+    let j: { ok?: boolean; data?: { item_id: string; name: string; description: string }; error?: { message?: string } };
+    try {
+      j = JSON.parse(text) as typeof j;
+    } catch {
+      return { ok: false, message: r.ok ? "市场接口返回非 JSON" : `HTTP ${r.status}` };
+    }
+    if (!r.ok || !j.ok || !j.data) return { ok: false, message: _parseApiErrorMessage(r, text) };
+    return { ok: true, data: j.data };
+  } catch {
+    return { ok: false, message: "网络错误" };
+  }
+}
+
+/** PATCH /api/market/user-items */
+export async function patchMarketUserItem(body: {
+  source: "clawhub" | "skillmp";
+  item_id: string;
+  name?: string;
+  description?: string;
+}): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/market/user-items`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+      body: JSON.stringify(body),
+    });
+    const text = await r.text();
+    let j: { ok?: boolean };
+    try {
+      j = JSON.parse(text) as typeof j;
+    } catch {
+      return { ok: false, message: r.ok ? "市场接口返回非 JSON" : `HTTP ${r.status}` };
+    }
+    if (!r.ok || !j.ok) return { ok: false, message: _parseApiErrorMessage(r, text) };
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "网络错误" };
+  }
+}
+
+/** DELETE /api/market/user-items */
+export async function deleteMarketUserItem(body: {
+  source: "clawhub" | "skillmp";
+  item_id: string;
+}): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/market/user-items`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+      body: JSON.stringify(body),
+    });
+    const text = await r.text();
+    let j: { ok?: boolean };
+    try {
+      j = JSON.parse(text) as typeof j;
+    } catch {
+      return { ok: false, message: r.ok ? "市场接口返回非 JSON" : `HTTP ${r.status}` };
+    }
+    if (!r.ok || !j.ok) return { ok: false, message: _parseApiErrorMessage(r, text) };
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "网络错误" };
+  }
+}
+
+/** GET /api/second-level-skills — 二级技能列表 */
+export async function fetchSecondLevelSkills(): Promise<SecondLevelSkillMeta[] | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/second-level-skills`);
+    if (!r.ok) return null;
+    const j = (await r.json()) as { data?: SecondLevelSkillMeta[] };
+    return Array.isArray(j.data) ? j.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** GET /api/second-level-skills/{id} — 含 SKILL.md 全文 */
+export async function fetchSecondLevelSkill(id: string): Promise<SecondLevelSkillDetail | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/second-level-skills/${encodeURIComponent(id)}`);
+    if (!r.ok) return null;
+    return (await r.json()) as SecondLevelSkillDetail;
+  } catch {
+    return null;
+  }
+}
+
+/** POST /api/second-level-skills — 新建 */
+export async function createSecondLevelSkill(body: {
+  name: string;
+  description?: string;
+  content?: string;
+}): Promise<SecondLevelSkillMeta | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/second-level-skills`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as SecondLevelSkillMeta;
+  } catch {
+    return null;
+  }
+}
+
+/** PATCH /api/second-level-skills/{id} */
+export async function patchSecondLevelSkill(
+  id: string,
+  body: { name?: string; description?: string | null; content?: string },
+): Promise<SecondLevelSkillMeta | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/second-level-skills/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...sessionDbmsAuthHeaders() },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as SecondLevelSkillMeta;
+  } catch {
+    return null;
+  }
+}
+
+/** DELETE /api/second-level-skills/{id} */
+export async function deleteSecondLevelSkill(id: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/second-level-skills/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { ...sessionDbmsAuthHeaders() },
+    });
+    const j = (await r.json()) as { ok?: boolean };
+    return r.ok && j.ok === true;
+  } catch {
+    return false;
+  }
+}
 
 /** GET /api/runtime/status — MCP、配置路径、额外挂载配置数量（无密钥） */
 export async function fetchRuntimeStatus(): Promise<RuntimeStatus | null> {
@@ -1969,4 +2766,467 @@ export async function dbmsListSessionRuns(
     throw new Error(_dbmsJsonError(json, "读取会话 Runs 失败"));
   }
   return (json as { data: { items: DbmsChatRunRow[]; total: number; page: number; size: number } }).data;
+}
+
+// ===== Task 19: Runtime Config API =====
+
+/** Provider info from backend (masked, no api_key) */
+export type ProviderInfo = {
+  configured: boolean;
+  api_base?: string | null;
+};
+
+/** MCP server info from config */
+export type MCPServerInfo = {
+  name: string;
+  type: "stdio" | "sse" | "streamableHttp";
+  enabled: boolean;
+};
+
+/** Meta info about config */
+export type ConfigMeta = {
+  config_path: string;
+  restart_required_fields: string[];
+};
+
+/** Agent 配置 */
+export type AgentsConfig = {
+  provider: string;
+  model: string;
+  workspace: string;
+  temperature: number;
+  max_tokens: number;
+  timezone: string;
+  context_window_tokens: number;
+  max_tool_results: number;
+  max_iterations: number;
+  retry_mode: string;
+};
+
+/** API 配置 */
+export type ApiConfig = {
+  port: number;
+  host: string;
+  timeout: number;
+};
+
+/** DBMS 配置 */
+export type DbmsConfig = {
+  enabled: boolean;
+  ui_auth_scope: string;
+  require_auth_for_chat: boolean;
+};
+
+/** MCP 配置 */
+export type McpConfig = {
+  servers: MCPServerInfo[];
+};
+
+export type ConfigResponse = {
+  meta: ConfigMeta;
+  agents: AgentsConfig;
+  api: ApiConfig;
+  providers: Record<string, ProviderInfo>;
+  dbms: DbmsConfig;
+  mcp: McpConfig;
+  tools?: {
+    mcp_servers?: Record<string, { enabled: boolean }>;
+    disabled_skills?: string[];
+  };
+  storage?: {
+    assets_roots?: string[];
+  };
+};
+
+/** 可编辑的配置节 */
+export type ConfigEditableSection = "agents" | "api" | "providers" | "dbms" | "tools" | "storage";
+
+export type ConfigPayload = {
+  agents?: Partial<AgentsConfig>;
+  api?: Partial<ApiConfig>;
+  providers?: Record<string, { api_key?: string }>;
+  dbms?: Partial<DbmsConfig>;
+  tools?: {
+    disabled_skills?: string[];
+  };
+  storage?: {
+    assets_roots?: string[];
+  };
+};
+
+export async function fetchConfig(): Promise<ConfigResponse | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/config`);
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; data?: ConfigResponse };
+    return j.ok ? j.data ?? null : null;
+  } catch { return null; }
+}
+
+export async function saveConfig(config: ConfigPayload): Promise<{ 
+  ok: boolean; 
+  success?: boolean;
+  requires_restart?: boolean; 
+  affected_fields?: string[];
+  warnings?: string[];
+  message?: string;
+  error?: string;
+}> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config),
+    });
+    if (!r.ok) {
+      const text = await r.text();
+      return { ok: false, error: text || `HTTP ${r.status}` };
+    }
+    const j = await r.json() as { 
+      ok?: boolean; 
+      success?: boolean;
+      requires_restart?: boolean; 
+      affected_fields?: string[];
+      warnings?: string[];
+      message?: string;
+      error?: string;
+    };
+    return { 
+      ok: j.ok ?? j.success ?? true, 
+      success: j.success ?? j.ok ?? true,
+      requires_restart: j.requires_restart, 
+      affected_fields: j.affected_fields,
+      warnings: j.warnings,
+      message: j.message,
+      error: j.error,
+    };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+// ===== Task 20: Cron Tasks API =====
+export type CronTaskSchedule = { display: string };
+export type CronTaskPayload = {
+  kind: "system_event" | "agent";
+  message_preview: string;
+  deliver?: boolean;
+  channel?: string;
+};
+export type CronTaskState = {
+  next_run_display?: string;
+  last_run_display?: string;
+  last_status?: "ok" | "error" | "skipped";
+  last_error?: string;
+  run_history: {
+    run_at_display: string;
+    status: "ok" | "error" | "skipped";
+    duration_ms?: number;
+    error?: string;
+  }[];
+};
+export type CronTask = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  is_system: boolean;
+  schedule: CronTaskSchedule;
+  payload: CronTaskPayload;
+  state: CronTaskState;
+};
+export type CronServiceStatus = { enabled: boolean; jobs_count: number };
+export type ListCronTasksResponse = { tasks: CronTask[]; service_status: CronServiceStatus };
+
+export async function fetchCronTasks(): Promise<ListCronTasksResponse | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks`);
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; data?: ListCronTasksResponse };
+    return j.ok ? j.data ?? null : null;
+  } catch { return null; }
+}
+
+export async function enableCronTask(taskId: string, enabled: boolean): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks/${encodeURIComponent(taskId)}/enable`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    const j = await r.json() as { ok?: boolean };
+    return r.ok && j.ok === true;
+  } catch { return false; }
+}
+
+export async function deleteCronTask(taskId: string): Promise<{ result: "removed" | "protected" | "not_found" } | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; result?: "removed" | "protected" | "not_found" };
+    return j.ok ? { result: j.result ?? "removed" } : null;
+  } catch { return null; }
+}
+
+export async function runCronTask(taskId: string, _async: boolean): Promise<{ success: boolean; error?: string } | null> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/cron/tasks/${encodeURIComponent(taskId)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ async: _async }),
+    });
+    if (!r.ok) return null;
+    const j = await r.json() as { ok?: boolean; success?: boolean; error?: string };
+    return j.ok ? { success: j.success ?? true, error: j.error } : null;
+  } catch { return null; }
+}
+
+export type ToolAccessSnapshotOperation = {
+  action?: string;
+  source?: string | null;
+  dest?: string | null;
+  source_exists?: boolean;
+  dest_exists?: boolean;
+  source_before?: Record<string, unknown> | null;
+  dest_before?: Record<string, unknown> | null;
+};
+
+export type ToolAccessSnapshot = {
+  snapshot_id: string;
+  tool_name?: string;
+  operation?: string;
+  created_at?: string;
+  restored_at?: string | null;
+  plan_hash?: string;
+  operation_count?: number;
+  folder_root?: string | null;
+  is_folder_organize?: boolean;
+  actions?: string[];
+  preview_paths?: string[];
+  operations?: ToolAccessSnapshotOperation[];
+};
+
+export type ToolAccessGrantKind = "local_file_tools" | "local_exec";
+
+export type ToolAccessSessionGrant = {
+  grant_id: string;
+  kind: ToolAccessGrantKind | string;
+  session_key?: string | null;
+  roots: string[];
+  operations: string[];
+  risk_level?: "low" | "medium" | "high" | string;
+  created_by?: string | null;
+  created_at?: string;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  status?: string;
+};
+
+export type ToolAccessSessionGrantPayload = {
+  kind: ToolAccessGrantKind;
+  session_key?: string | null;
+  roots: string[];
+  operations?: string[];
+};
+
+export async function decideToolAccessRequest(
+  requestId: string,
+  approved: boolean,
+  options?: { sessionGrant?: ToolAccessSessionGrantPayload | null },
+): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/requests/${encodeURIComponent(requestId)}/decision`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({
+      approved,
+      ...(options?.sessionGrant ? { session_grant: options.sessionGrant } : {}),
+    }),
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
+}
+
+export async function fetchToolAccessGrants(sessionKey?: string | null): Promise<ToolAccessSessionGrant[]> {
+  const q = new URLSearchParams();
+  if (sessionKey) q.set("session_key", sessionKey);
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants${q.toString() ? `?${q.toString()}` : ""}`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return [];
+  const j = await r.json() as { ok?: boolean; grants?: ToolAccessSessionGrant[] };
+  return j.ok ? j.grants ?? [] : [];
+}
+
+export async function createToolAccessGrant(payload: ToolAccessSessionGrantPayload): Promise<ToolAccessSessionGrant | null> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) return null;
+  const j = await r.json() as { ok?: boolean; grant?: ToolAccessSessionGrant };
+  return j.ok ? j.grant ?? null : null;
+}
+
+export async function deleteToolAccessGrant(grantId: string): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants/${encodeURIComponent(grantId)}`, {
+    method: "DELETE",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
+}
+
+export async function revokeToolAccessSessionGrants(sessionKey?: string | null): Promise<number> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/grants/revoke-session`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({ session_key: sessionKey || null }),
+  });
+  if (!r.ok) return 0;
+  const j = await r.json() as { ok?: boolean; revoked?: number };
+  return j.ok ? j.revoked ?? 0 : 0;
+}
+
+export async function decideFileBlockedEvent(
+  eventId: string,
+  retry: boolean,
+): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/file-blocked/${encodeURIComponent(eventId)}/decision`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...sessionDbmsAuthHeaders(),
+    },
+    body: JSON.stringify({ retry }),
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
+}
+
+export async function fetchToolAccessSnapshots(): Promise<ToolAccessSnapshot[]> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return [];
+  const j = await r.json() as { ok?: boolean; snapshots?: ToolAccessSnapshot[] };
+  return j.ok ? j.snapshots ?? [] : [];
+}
+
+export async function fetchToolAccessSnapshot(snapshotId: string): Promise<ToolAccessSnapshot | null> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots/${encodeURIComponent(snapshotId)}`, {
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return null;
+  const j = await r.json() as { ok?: boolean; snapshot?: ToolAccessSnapshot };
+  return j.ok ? j.snapshot ?? null : null;
+}
+
+export async function restoreToolAccessSnapshot(snapshotId: string): Promise<{ ok: boolean; conflicts?: unknown[] }> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots/${encodeURIComponent(snapshotId)}/restore`, {
+    method: "POST",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  const j = await r.json().catch(() => ({})) as { ok?: boolean; conflicts?: unknown[] };
+  return { ok: r.ok && j.ok === true, conflicts: j.conflicts };
+}
+
+export async function deleteToolAccessSnapshot(snapshotId: string): Promise<boolean> {
+  const r = await fetch(`${API_PREFIX}/api/tool-access/snapshots/${encodeURIComponent(snapshotId)}`, {
+    method: "DELETE",
+    headers: { ...sessionDbmsAuthHeaders() },
+  });
+  if (!r.ok) return false;
+  const j = await r.json() as { ok?: boolean };
+  return j.ok === true;
+}
+
+// ===== MCP Server API (Task 20) =====
+export type {
+  MCPTransportType,
+  MCPServerSummary,
+  MCPServerConfig,
+  MCPServerPayload,
+  MCPTestResult,
+} from "@/types/mcp";
+
+export async function fetchMCPServers(): Promise<{ ok: boolean; data: { servers: import("@/types/mcp").MCPServerSummary[] }; error?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers`);
+    if (!r.ok) return { ok: false, data: { servers: [] }, error: `HTTP ${r.status}` };
+    const j = await r.json() as { ok?: boolean; data?: { servers?: import("@/types/mcp").MCPServerSummary[] }; error?: string };
+    return { ok: j.ok ?? false, data: { servers: j.data?.servers ?? [] }, error: j.error };
+  } catch (e) {
+    return { ok: false, data: { servers: [] }, error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function fetchMCPServer(name: string): Promise<{ ok: boolean; data?: import("@/types/mcp").MCPServerConfig; error?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}`);
+    if (!r.ok) return { ok: false, error: `HTTP ${r.status}` };
+    const j = await r.json() as { ok?: boolean; data?: import("@/types/mcp").MCPServerConfig; error?: string };
+    return { ok: j.ok ?? false, data: j.data, error: j.error };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function createMCPServer(server: import("@/types/mcp").MCPServerPayload): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(server),
+    });
+    const j = await r.json() as { ok?: boolean; message?: string };
+    return { ok: j.ok ?? false, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function updateMCPServer(name: string, server: Partial<import("@/types/mcp").MCPServerPayload>): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(server),
+    });
+    const j = await r.json() as { ok?: boolean; message?: string };
+    return { ok: j.ok ?? false, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function deleteMCPServer(name: string): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}`, { method: "DELETE" });
+    const j = await r.json() as { ok?: boolean; message?: string };
+    return { ok: j.ok ?? false, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+export async function testMCPServer(name: string): Promise<{ ok: boolean; data?: import("@/types/mcp").MCPTestResult; message?: string }> {
+  try {
+    const r = await fetch(`${API_PREFIX}/api/mcp/servers/${encodeURIComponent(name)}/test`, { method: "POST" });
+    const j = await r.json() as { ok?: boolean; data?: import("@/types/mcp").MCPTestResult; message?: string };
+    return { ok: j.ok ?? false, data: j.data, message: j.message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Network error" };
+  }
 }

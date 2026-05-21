@@ -22,7 +22,7 @@ class BaseChannel(ABC):
 
     name: str = "base"
     display_name: str = "Base"
-    transcription_provider: str = "groq"
+    transcription_provider: str = "openai"
     transcription_api_key: str = ""
     transcription_api_base: str = ""
     transcription_language: str | None = None
@@ -40,27 +40,48 @@ class BaseChannel(ABC):
         self._running = False
 
     async def transcribe_audio(self, file_path: str | Path) -> str:
-        """Transcribe an audio file via Whisper (OpenAI or Groq). Returns empty string on failure."""
-        if not self.transcription_api_key:
-            return ""
-        try:
-            if self.transcription_provider == "openai":
-                from uniflo.providers.transcription import OpenAITranscriptionProvider
-                provider = OpenAITranscriptionProvider(
-                    api_key=self.transcription_api_key,
-                    api_base=self.transcription_api_base or None,
-                    language=self.transcription_language or None,
-                )
-            else:
+        """Transcribe an audio file (OpenAI Whisper or Groq). Returns empty string on failure."""
+        p = self.transcription_provider.strip().lower()
+        legacy_volc = frozenset(
+            {
+                "volcengine_flash",
+                "volcengine-flash",
+                "volcengine_standard",
+                "volcengine_auc",
+                "volcengine",
+                "byte",
+                "bytedance",
+            },
+        )
+        if p in legacy_volc:
+            logger.warning(
+                "{}: transcription_provider={!r} is no longer supported; use openai or groq",
+                self.name,
+                p,
+            )
+            p = "openai"
+        if p == "groq":
+            try:
                 from uniflo.providers.transcription import GroqTranscriptionProvider
-                provider = GroqTranscriptionProvider(
-                    api_key=self.transcription_api_key,
+
+                return await GroqTranscriptionProvider(
+                    api_key=self.transcription_api_key or None,
                     api_base=self.transcription_api_base or None,
                     language=self.transcription_language or None,
-                )
-            return await provider.transcribe(file_path)
+                ).transcribe(file_path)
+            except Exception as e:
+                logger.warning("{}: Groq transcription failed: {}", self.name, e)
+                return ""
+        try:
+            from uniflo.providers.transcription import OpenAITranscriptionProvider
+
+            return await OpenAITranscriptionProvider(
+                api_key=self.transcription_api_key or None,
+                api_base=self.transcription_api_base or None,
+                language=self.transcription_language or None,
+            ).transcribe(file_path)
         except Exception as e:
-            logger.warning("{}: audio transcription failed: {}", self.name, e)
+            logger.warning("{}: OpenAI transcription failed: {}", self.name, e)
             return ""
 
     async def login(self, force: bool = False) -> bool:

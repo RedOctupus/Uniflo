@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:all": "concurrently -k -n api,vite -c blue,magenta \"cd .. && python3 -m uniflo serve --host 127.0.0.1 --port 8900\" \"vite\"",
-    "dev:with-accel": "concurrently -k -n uniflo,accel,vite -c blue,green,magenta \"cd .. && python3 -m uniflo serve --host 127.0.0.1 --port 8900\" \"cd ../accel-proxy && python3 -m uvicorn app:app --host 127.0.0.1 --port 8001\" \"vite\"",
+    "dev:all": "concurrently -k -n api,vite -c blue,magenta \"cd .. && python3 -m uniflo serve --host 127.0.0.1 --port 8900 --verbose\" \"vite\"",
+    "dev:with-accel": "concurrently -k -n uniflo,accel,vite -c blue,green,magenta \"cd .. && python3 -m uniflo serve --host 127.0.0.1 --port 8900 --verbose\" \"cd ../accel-proxy && python3 -m uvicorn app:app --host 127.0.0.1 --port 8001\" \"vite\"",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest"

@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from uniflo.utils.llm_response_text import assistant_text_for_parse, extract_json_array_blob
+
 if TYPE_CHECKING:
     from uniflo.providers.base import LLMProvider
 
@@ -73,7 +75,7 @@ def _strip_json_fences(text: str) -> str:
 
 
 def _parse_string_array(raw: str) -> list[str] | None:
-    text = _strip_json_fences(raw)
+    text = extract_json_array_blob(_strip_json_fences(raw))
     if not text:
         return None
     try:
@@ -185,8 +187,9 @@ async def expand_workspace_search_coarse_query(
                 messages,
                 tools=None,
                 model=model,
-                max_tokens=400,
+                max_tokens=500,
                 temperature=0.1,
+                reasoning_effort="minimal",
                 tool_choice=None,
             ),
             timeout=timeout_s,
@@ -198,10 +201,17 @@ async def expand_workspace_search_coarse_query(
         logger.warning("expand_workspace_search_coarse_query failed: {}", exc)
         return q, [], "expand_error"
 
-    if getattr(resp, "finish_reason", None) == "error" or not (resp.content or "").strip():
+    raw_text = assistant_text_for_parse(resp)
+    if getattr(resp, "finish_reason", None) == "error" and not raw_text:
+        return q, [], "expand_empty"
+    if not raw_text:
+        logger.warning(
+            "expand_workspace_search_coarse_query empty body finish_reason={}",
+            getattr(resp, "finish_reason", None),
+        )
         return q, [], "expand_empty"
 
-    parsed = _parse_string_array(resp.content or "")
+    parsed = _parse_string_array(raw_text)
     if not parsed:
         return q, [], "expand_parse_failed"
 

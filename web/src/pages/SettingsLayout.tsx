@@ -1,25 +1,32 @@
 import { NavLink, Outlet } from "react-router-dom";
 
 const SUB = [
-  { to: "/settings", end: true, label: "常规" },
-  { to: "/library", end: false, label: "资料库" },
-  { to: "/settings/account", end: false, label: "账号安全" },
-  { to: "/settings/devices", end: false, label: "存储设备" },
-  { to: "/settings/sessions", end: false, label: "会话历史" },
-  { to: "/settings/edit", end: false, label: "安全编辑" },
-  { to: "/settings/health", end: false, label: "磁盘健康" },
-  { to: "/settings/organize", end: false, label: "桌面整理" },
-  { to: "/settings/memory", end: false, label: "记忆" },
-  { to: "/settings/integrations", end: false, label: "集成" },
+  { to: "/settings", end: true, label: "General" },
+  { to: "/settings/runtime", end: false, label: "Runtime" },
+  { to: "/settings/cron", end: false, label: "Scheduled Tasks" },
+  { to: "/settings/library", end: false, label: "Library" },
+  { to: "/settings/account", end: false, label: "Account Security" },
+  { to: "/settings/devices", end: false, label: "Storage Devices" },
+  { to: "/settings/sessions", end: false, label: "Session History" },
+  { to: "/settings/edit", end: false, label: "Safe Edit" },
+  { to: "/settings/local-permissions", end: false, label: "Local Permissions" },
+  { to: "/settings/health", end: false, label: "Disk Health" },
+  { to: "/settings/organize", end: false, label: "Desktop Organize" },
+  { to: "/settings/memory", end: false, label: "Memory" },
+  { to: "/settings/skills", end: false, label: "Second-Level Skills" },
+  { to: "/settings/integrations", end: false, label: "Integrations" },
 ] as const;
 
 export function SettingsLayout({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <h1 className="text-2xl font-bold text-ink dark:text-white">设置</h1>
+    <div className="typeless-page space-y-5">
+      <header className="typeless-shell px-5 py-5 md:px-7">
+        <p className="typeless-kicker">Settings</p>
+        <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">Settings</h1>
+      </header>
 
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <nav className="flex shrink-0 flex-row flex-wrap gap-2 lg:w-44 lg:flex-col lg:gap-1">
+      <div className="typeless-shell flex flex-col gap-5 p-4 md:p-5">
+        <nav className="flex flex-row flex-wrap gap-x-5 gap-y-2">
           {SUB.map((item) => (
             <NavLink
               key={item.to + String(item.end)}
@@ -27,10 +34,10 @@ export function SettingsLayout({ toast }: { toast: (m: string, t?: "ok" | "err" 
               end={item.end}
               className={({ isActive }) =>
                 [
-                  "rounded-xl px-3 py-2 text-sm font-medium transition",
+                  "px-1 py-2 text-sm font-semibold",
                   isActive
-                    ? "bg-brand/15 text-brand"
-                    : "text-ink-muted hover:bg-surface-card hover:text-ink dark:hover:text-slate-200",
+                    ? "typeless-tab-active"
+                    : "typeless-tab",
                 ].join(" ")
               }
             >

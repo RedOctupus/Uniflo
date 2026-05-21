@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 
-from aiohttp import web, ClientSession
+from aiohttp import FormData, web, ClientSession
 
 import uniflo.api.server as server_mod
 from uniflo.api.server import create_app
 from uniflo.agent.loop import AgentLoop
+from uniflo.agent.tool_access import LocalFileSnapshotService, ToolAccessService
 from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.bus.queue import MessageBus
 from uniflo.bus.events import OutboundMessage
@@ -95,6 +96,31 @@ class _ProgressOnlyFinalFakeAgentLoop:
         if on_stream_end:
             await on_stream_end(resuming=False)
         return OutboundMessage(channel="api", chat_id="direct", content="need visible final", metadata={})
+
+
+class _FileBlockedFakeAgentLoop:
+    def __init__(self, root) -> None:
+        self.workspace = root
+        self.sessions = SessionManager(root)
+
+    async def process_direct(self, **kwargs):
+        on_file_blocked = kwargs.get("on_file_blocked")
+        on_stream_end = kwargs.get("on_stream_end")
+        if on_file_blocked:
+            await on_file_blocked(
+                {
+                    "event_id": "file_blocked_test",
+                    "tool_name": "exec",
+                    "operation": "exec",
+                    "path": r"C:\Users\me\Downloads\a.docx",
+                    "reason": "file_locked",
+                    "message": "文件正在被其他程序占用",
+                    "retryable": True,
+                }
+            )
+        if on_stream_end:
+            await on_stream_end(resuming=False)
+        return OutboundMessage(channel="api", chat_id="direct", content="blocked", metadata={})
 
 
 class _NoisyAfterDisconnectFakeAgentLoop:
@@ -226,6 +252,144 @@ async def _test_chat_completions_stream_includes_progress_thinking_content(tmp_p
     assert "[DONE]" in text
 
 
+def test_chat_completions_stream_emits_file_blocked_event(tmp_path) -> None:
+    asyncio.run(_test_chat_completions_stream_emits_file_blocked_event(tmp_path))
+
+
+async def _test_chat_completions_stream_emits_file_blocked_event(tmp_path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    app = create_app(
+        _FileBlockedFakeAgentLoop(root),
+        model_name="uniflo",
+        request_timeout=60.0,
+    )
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        async with ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "session_id": "test-file-blocked-sse",
+                },
+            ) as resp:
+                assert resp.status == 200
+                body = await resp.read()
+    finally:
+        await runner.cleanup()
+
+    text = body.decode("utf-8", errors="replace")
+    assert "uniflo_file_blocked" in text
+    assert "file_blocked_test" in text
+    assert "file_locked" in text
+
+
+def test_tool_access_snapshot_detail_endpoint_hides_backup_paths(tmp_path) -> None:
+    asyncio.run(_test_tool_access_snapshot_detail_endpoint_hides_backup_paths(tmp_path))
+
+
+async def _test_tool_access_snapshot_detail_endpoint_hides_backup_paths(tmp_path) -> None:
+    root = tmp_path / "ws"
+    external = tmp_path / "external"
+    root.mkdir()
+    external.mkdir()
+    src = external / "draft.txt"
+    dst = external / "sorted.txt"
+    src.write_text("local", encoding="utf-8")
+    loop = _FakeAgentLoop(root)
+    loop.tool_access = ToolAccessService(
+        snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"),
+    )
+    snapshot = loop.tool_access.snapshots.create_snapshot(
+        tool_name="file_manage",
+        operation="move",
+        operations=[{"action": "move", "source": str(src), "dest": str(dst)}],
+    )
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/api/tool-access/snapshots/{snapshot['snapshot_id']}"
+        async with ClientSession() as session:
+            async with session.get(url) as resp:
+                assert resp.status == 200
+                body = await resp.json()
+    finally:
+        await runner.cleanup()
+
+    public_snapshot = body["snapshot"]
+    assert public_snapshot["operation_count"] == 1
+    assert public_snapshot["folder_root"] == str(external)
+    assert public_snapshot["is_folder_organize"] is True
+    assert public_snapshot["operations"][0]["source"] == str(src)
+    assert public_snapshot["operations"][0]["dest"] == str(dst)
+    assert "backup_path" not in public_snapshot["operations"][0]
+    assert "dest_backup_path" not in public_snapshot["operations"][0]
+
+
+def test_tool_access_session_grant_api_lifecycle(tmp_path) -> None:
+    asyncio.run(_test_tool_access_session_grant_api_lifecycle(tmp_path))
+
+
+async def _test_tool_access_session_grant_api_lifecycle(tmp_path) -> None:
+    root = tmp_path / "ws"
+    external = tmp_path / "external"
+    root.mkdir()
+    external.mkdir()
+    loop = _FakeAgentLoop(root)
+    loop.tool_access = ToolAccessService(
+        snapshot_service=LocalFileSnapshotService(tmp_path / "tool_access"),
+    )
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        base = f"http://127.0.0.1:{port}/api/tool-access/grants"
+        async with ClientSession() as session:
+            async with session.post(
+                base,
+                json={
+                    "kind": "local_file_tools",
+                    "session_key": "session-a",
+                    "roots": [str(external)],
+                    "operations": ["move"],
+                },
+            ) as resp:
+                assert resp.status == 200
+                created = await resp.json()
+            grant_id = created["grant"]["grant_id"]
+
+            async with session.get(f"{base}?session_key=session-a") as resp:
+                assert resp.status == 200
+                listed = await resp.json()
+            assert [item["grant_id"] for item in listed["grants"]] == [grant_id]
+
+            async with session.delete(f"{base}/{grant_id}") as resp:
+                assert resp.status == 200
+
+            async with session.get(f"{base}?session_key=session-a") as resp:
+                assert resp.status == 200
+                after_delete = await resp.json()
+    finally:
+        await runner.cleanup()
+
+    assert after_delete["grants"] == []
+
+
 def test_chat_completions_applies_storage_root_to_read_tools(tmp_path, monkeypatch) -> None:
     asyncio.run(_test_chat_completions_applies_storage_root_to_read_tools(tmp_path, monkeypatch))
 
@@ -282,6 +446,217 @@ async def _test_chat_completions_applies_storage_root_to_read_tools(tmp_path, mo
 
 def test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monkeypatch) -> None:
     asyncio.run(_test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_path, monkeypatch))
+
+
+def test_chat_completions_applies_storage_subpath_to_read_tools(tmp_path, monkeypatch) -> None:
+    asyncio.run(_test_chat_completions_applies_storage_subpath_to_read_tools(tmp_path, monkeypatch))
+
+
+async def _test_chat_completions_applies_storage_subpath_to_read_tools(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "ws"
+    extra = tmp_path / "documents"
+    project = extra / "ProjectA"
+    root.mkdir()
+    project.mkdir(parents=True)
+    (project / "notes.txt").write_text("project note", encoding="utf-8")
+    (extra / "outside.txt").write_text("outside", encoding="utf-8")
+    monkeypatch.setenv(
+        "UNIFLO_WEB_EXTRA_ROOTS",
+        json.dumps([{"id": "docs", "label": "Docs", "path": str(extra)}]),
+    )
+    monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    loop = _CaptureAgentLoop(root)
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        async with ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "list files"}],
+                    "workspace_root_id": "docs",
+                    "workspace_subpath": "ProjectA",
+                    "session_id": "storage-subpath",
+                },
+            ) as resp:
+                assert resp.status == 200
+                await resp.read()
+    finally:
+        await runner.cleanup()
+        monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    assert loop.last_kwargs is not None
+    assert str(project) in loop.last_kwargs["runtime_context_lines"][0]
+    tools = loop.last_kwargs["tools"]
+    listed = await tools.execute("list_dir", {"path": "."})
+    assert "notes.txt" in listed
+    assert "outside.txt" not in listed
+    blocked = await tools.execute("list_dir", {"path": ".."})
+    assert "outside allowed directory" in blocked
+
+
+def test_chat_completions_multipart_applies_storage_subpath(tmp_path, monkeypatch) -> None:
+    asyncio.run(_test_chat_completions_multipart_applies_storage_subpath(tmp_path, monkeypatch))
+
+
+async def _test_chat_completions_multipart_applies_storage_subpath(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "ws"
+    extra = tmp_path / "documents"
+    project = extra / "ProjectA"
+    root.mkdir()
+    project.mkdir(parents=True)
+    (project / "multipart.txt").write_text("multipart note", encoding="utf-8")
+    monkeypatch.setenv(
+        "UNIFLO_WEB_EXTRA_ROOTS",
+        json.dumps([{"id": "docs", "label": "Docs", "path": str(extra)}]),
+    )
+    monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    loop = _CaptureAgentLoop(root)
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        form = FormData()
+        form.add_field("message", "list files")
+        form.add_field("model", "uniflo")
+        form.add_field("session_id", "storage-subpath-multipart")
+        form.add_field("workspace_root_id", "docs")
+        form.add_field("workspace_subpath", "ProjectA")
+        form.add_field("files", b"hello", filename="note.txt", content_type="text/plain")
+        async with ClientSession() as session:
+            async with session.post(url, data=form) as resp:
+                assert resp.status == 200
+                await resp.read()
+    finally:
+        await runner.cleanup()
+        monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    assert loop.last_kwargs is not None
+    assert str(project) in loop.last_kwargs["runtime_context_lines"][0]
+    listed = await loop.last_kwargs["tools"].execute("list_dir", {"path": "."})
+    assert "multipart.txt" in listed
+
+
+def test_chat_completions_rejects_invalid_storage_subpath(tmp_path, monkeypatch) -> None:
+    asyncio.run(_test_chat_completions_rejects_invalid_storage_subpath(tmp_path, monkeypatch))
+
+
+async def _test_chat_completions_rejects_invalid_storage_subpath(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "ws"
+    extra = tmp_path / "documents"
+    root.mkdir()
+    extra.mkdir()
+    (extra / "file.txt").write_text("not a directory", encoding="utf-8")
+    monkeypatch.setenv(
+        "UNIFLO_WEB_EXTRA_ROOTS",
+        json.dumps([{"id": "docs", "label": "Docs", "path": str(extra)}]),
+    )
+    monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    loop = _CaptureAgentLoop(root)
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        async with ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "escape"}],
+                    "workspace_root_id": "docs",
+                    "workspace_subpath": "../escape",
+                },
+            ) as resp:
+                assert resp.status == 400
+
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "missing"}],
+                    "workspace_root_id": "docs",
+                    "workspace_subpath": "missing",
+                },
+            ) as resp:
+                assert resp.status == 404
+
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "file"}],
+                    "workspace_root_id": "docs",
+                    "workspace_subpath": "file.txt",
+                },
+            ) as resp:
+                assert resp.status == 400
+    finally:
+        await runner.cleanup()
+        monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+
+def test_chat_completions_ignores_scope_when_workspace_search_disabled(tmp_path, monkeypatch) -> None:
+    asyncio.run(_test_chat_completions_ignores_scope_when_workspace_search_disabled(tmp_path, monkeypatch))
+
+
+async def _test_chat_completions_ignores_scope_when_workspace_search_disabled(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "ws"
+    extra = tmp_path / "documents"
+    root.mkdir()
+    extra.mkdir()
+    monkeypatch.setenv(
+        "UNIFLO_WEB_EXTRA_ROOTS",
+        json.dumps([{"id": "docs", "label": "Docs", "path": str(extra)}]),
+    )
+    monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    loop = _CaptureAgentLoop(root)
+    app = create_app(loop, model_name="uniflo", request_timeout=60.0)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        async with ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "model": "uniflo",
+                    "messages": [{"role": "user", "content": "no local search"}],
+                    "enable_workspace_search": False,
+                    "workspace_root_id": "docs",
+                    "workspace_subpath": "../escape",
+                },
+            ) as resp:
+                assert resp.status == 200
+                await resp.read()
+    finally:
+        await runner.cleanup()
+        monkeypatch.setattr(server_mod, "_EXTRA_ROOTS_CACHE", None)
+
+    assert loop.last_kwargs is not None
+    assert loop.last_kwargs["tools"] is None
+    assert loop.last_kwargs["runtime_context_lines"] is None
+    assert {"grep", "glob", "list_dir"}.issubset(loop.last_kwargs["disabled_tool_names"])
 
 
 def test_chat_completions_passes_task_workspace_options(tmp_path) -> None:
@@ -377,7 +752,7 @@ async def _test_chat_completions_uses_storage_root_tools_in_agent_runner(tmp_pat
 
     assert "File not found" in body
     assert "outside allowed directory" not in body
-    assert str(extra) in str(provider.calls[0])
+    assert str(extra).replace("\\", "/") in str(provider.calls[0]).replace("\\\\", "/").replace("\\", "/")
 
 
 def test_stream_progress_only_turn_still_emits_final_content(tmp_path) -> None:

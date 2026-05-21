@@ -166,6 +166,12 @@ class SessionManager:
         """Legacy global session path (~/.uniflo/sessions/)."""
         return self.legacy_sessions_dir / f"{self.safe_key(key)}.jsonl"
 
+    def try_get(self, key: str) -> Session | None:
+        """Return a loaded session if it exists in cache or on disk; do not create."""
+        if key in self._cache:
+            return self._cache[key]
+        return self._load(key)
+
     def get_or_create(self, key: str) -> Session:
         """
         Get an existing session or create a new one.

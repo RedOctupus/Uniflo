@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
 import { Toggle } from "@/components/Toggle";
+import { Library } from "@/pages/Library";
+import { SmartSearch } from "@/pages/SmartSearch";
 import {
   chatCompletionNonStream,
   fetchModelId,
@@ -17,7 +19,14 @@ const VIEW_KEY = "uniflo.storageView";
 const ROOT_ID_KEY = "uniflo.storageRootId";
 const CLOUD_ROOT_KEY = "uniflo.storageCloudRootId";
 
-type StorageView = "local" | "cloud";
+type StorageView =
+  | "local"
+  | "cloud"
+  | "search"
+  | "library"
+  | "library-sources"
+  | "library-source-search"
+  | "organize";
 
 function loadRootId(): string {
   try {
@@ -55,6 +64,16 @@ function loadView(): StorageView {
   }
 }
 
+function storageViewFromPath(pathname: string): StorageView {
+  if (pathname.startsWith("/storage/cloud")) return "cloud";
+  if (pathname.startsWith("/storage/search")) return "search";
+  if (pathname.startsWith("/storage/library/source-search")) return "library-source-search";
+  if (pathname.startsWith("/storage/library/sources")) return "library-sources";
+  if (pathname.startsWith("/storage/library")) return "library";
+  if (pathname.startsWith("/storage/organize")) return "organize";
+  return loadView();
+}
+
 export function StorageFileBrowser({
   roots,
   rootId,
@@ -71,7 +90,7 @@ export function StorageFileBrowser({
   renderEntryActions,
 }: {
   roots: WorkspaceRootInfo[];
-  /** 为 true 且 roots 为空时显示「加载中…」（与 API 失败后的空数组区分） */
+  /** Shows Loading when roots are empty because they are still pending, not because the API failed. */
   rootsPending?: boolean;
   rootId: string;
   onRootChange: (id: string) => void;
@@ -100,9 +119,9 @@ export function StorageFileBrowser({
             className="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm text-ink outline-none dark:bg-ink dark:text-slate-100"
           >
             {rootsPending && roots.length === 0 ? (
-              <option value={rootId}>加载中…</option>
+              <option value={rootId}>Loading...</option>
             ) : roots.length === 0 ? (
-              <option value="workspace">无可用浏览根</option>
+              <option value="workspace">No available browse roots</option>
             ) : (
               roots.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -117,21 +136,21 @@ export function StorageFileBrowser({
           className="rounded-xl border border-surface-border px-3 py-1.5 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
           onClick={() => void onRefresh()}
         >
-          刷新目录
+          Refresh directory
         </button>
       </div>
 
       <p className="rounded-xl border border-surface-border bg-surface-card/80 px-4 py-3 text-sm text-ink-muted">
-        <span className="block">{meta?.description ?? "由后端允许的路径根之一。"}</span>
+        <span className="block">{meta?.description ?? "One of the path roots allowed by the backend."}</span>
         {meta?.path ? (
           <span className="mt-1.5 block">
-            <span className="text-ink-muted">根路径：</span>
+            <span className="text-ink-muted">Root path: </span>
             <code className="break-all text-ink dark:text-slate-100">{meta.path}</code>
           </span>
         ) : null}
         {relPath ? (
           <span className="mt-1.5 block">
-            <span className="text-ink-muted">当前浏览：</span>
+            <span className="text-ink-muted">Current path: </span>
             <code className="break-all text-ink dark:text-slate-100">
               {relPath.split("/").filter(Boolean).join(" / ")}
             </code>
@@ -145,7 +164,7 @@ export function StorageFileBrowser({
           className="font-medium text-brand hover:underline"
           onClick={() => setRelPath("")}
         >
-          根目录
+          Root
         </button>
         {crumbs.map((c, i) => (
           <span key={crumbPrefix(i)} className="flex items-center gap-1">
@@ -169,17 +188,17 @@ export function StorageFileBrowser({
 
       <div className="overflow-hidden rounded-2xl border border-surface-border bg-white dark:bg-ink">
         {listLoading ? (
-          <p className="px-4 py-8 text-center text-sm text-ink-muted">加载中…</p>
+          <p className="px-4 py-8 text-center text-sm text-ink-muted">Loading...</p>
         ) : entries.length === 0 ? (
-          <p className="px-4 py-12 text-center text-sm text-ink-muted">此目录为空或不可读。</p>
+          <p className="px-4 py-12 text-center text-sm text-ink-muted">This directory is empty or unreadable.</p>
         ) : (
           <table className="w-full text-left text-sm">
             <thead className="border-b border-surface-border bg-surface-card/50 text-xs font-semibold text-ink-muted">
               <tr>
-                <th className="px-4 py-2">名称</th>
-                <th className="px-4 py-2">类型</th>
-                <th className="px-4 py-2">大小</th>
-                {renderEntryActions ? <th className="px-4 py-2 text-right">操作</th> : null}
+                <th className="px-4 py-2">Name</th>
+                <th className="px-4 py-2">Type</th>
+                <th className="px-4 py-2">Size</th>
+                {renderEntryActions ? <th className="px-4 py-2 text-right">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -195,7 +214,7 @@ export function StorageFileBrowser({
                         setRelPath(parts.join("/"));
                       }}
                     >
-                      ↑ 上级目录
+                      ↑ Parent directory
                     </button>
                   </td>
                 </tr>
@@ -217,7 +236,7 @@ export function StorageFileBrowser({
                         <span>📄 {e.name}</span>
                       )}
                     </td>
-                    <td className="px-4 py-2 text-ink-muted">{e.type === "dir" ? "文件夹" : "文件"}</td>
+                    <td className="px-4 py-2 text-ink-muted">{e.type === "dir" ? "Folder" : "File"}</td>
                     <td className="px-4 py-2 text-ink-muted">
                       {e.type === "file" ? formatBytes(e.size) : "—"}
                     </td>
@@ -232,7 +251,7 @@ export function StorageFileBrowser({
         )}
         {listTruncated && (
           <p className="border-t border-surface-border px-4 py-2 text-xs text-ink-muted">
-            仅显示前 500 项；请进入子目录浏览更多。
+            Only the first 500 items are shown. Open subfolders to browse more.
           </p>
         )}
       </div>
@@ -243,16 +262,32 @@ export function StorageFileBrowser({
 export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
   const { organizeRules, setOrganizeRule } = useAppState();
   const sessionId = useSessionId();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
 
-  const [view, setView] = useState<StorageView>(loadView);
+  const [view, setView] = useState<StorageView>(() => storageViewFromPath(pathname));
   const setViewPersist = (v: StorageView) => {
     setView(v);
     try {
-      localStorage.setItem(VIEW_KEY, v);
+      if (v === "local" || v === "cloud") localStorage.setItem(VIEW_KEY, v);
     } catch {
       /* ignore */
     }
+    const pathByView: Record<StorageView, string> = {
+      local: "/storage",
+      cloud: "/storage/cloud",
+      search: "/storage/search",
+      library: "/storage/library",
+      "library-sources": "/storage/library/sources",
+      "library-source-search": "/storage/library/source-search",
+      organize: "/storage/organize",
+    };
+    navigate(pathByView[v]);
   };
+
+  useEffect(() => {
+    setView(storageViewFromPath(pathname));
+  }, [pathname]);
 
   const { roots, rootsLoad, refetchRoots } = useWorkspaceRoots();
   const [rootId, setRootId] = useState<string>(() => loadRootId());
@@ -262,9 +297,9 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   const [listTruncated, setListTruncated] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
-  /** 由 GET /api/workspace/list 返回的 root_abs 回填，roots 接口失败时仍能显示各根真实路径 */
+  /** Backfilled from GET /api/workspace/list so paths remain visible if the roots API fails. */
   const [rootAbsById, setRootAbsById] = useState<Record<string, string>>({});
-  /** 忽略切换根目录后仍返回的旧列表请求，避免表格被错误覆盖 */
+  /** Ignores stale list requests after root changes so the table is not overwritten. */
   const listFetchGen = useRef(0);
 
   const builtinRoots = useMemo(
@@ -276,7 +311,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
     [roots],
   );
 
-  /** 本地「浏览位置」：合并 list 返回的 root_abs，切换根时路径与表格同步更新 */
+  /** Local Browse location roots enriched with root_abs from list responses. */
   const localBrowseRoots = useMemo(() => {
     const raw =
       builtinRoots.length > 0 ? builtinRoots : rootsLoad === "pending" ? [] : FALLBACK_BUILTIN_ROOTS;
@@ -412,36 +447,36 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
 
   const runOrganize = useCallback(async () => {
     if (!model) {
-      toast("无法连接 API：请先运行 uniflo serve", "err");
+      toast("Cannot connect to API. Run uniflo serve first.", "err");
       return;
     }
     const parts: string[] = [];
-    if (organizeRules.byTopic) parts.push("按内容主题分类");
-    if (organizeRules.byTime) parts.push("按时间归档");
-    if (organizeRules.autoTag) parts.push("为文件生成标签建议");
-    const prefs = parts.length ? parts.join("、") : "（未勾选具体规则）";
+    if (organizeRules.byTopic) parts.push("group by topic");
+    if (organizeRules.byTime) parts.push("archive by time");
+    if (organizeRules.autoTag) parts.push("suggest file tags");
+    const prefs = parts.length ? parts.join(", ") : "(no specific rules selected)";
     const prompt = [
-      "你是工作区助手。用户整理偏好：" + prefs + "。",
-      "请列出工作区顶层目录与文件概况（不要删除或移动任何文件），",
-      "并给出安全的、可逐步执行的整理建议。回复使用简体中文。",
+      "You are a workspace assistant. User organization preferences: " + prefs + ". ",
+      "List the top-level folders and files in the workspace without deleting or moving anything. ",
+      "Give safe organization suggestions that can be applied step by step. Reply in English.",
     ].join("");
     setOrganizeBusy(true);
     setLastReply(null);
     try {
       const { content: text } = await chatCompletionNonStream(model, prompt, sessionId);
-      setLastReply(text?.trim() ? text : "（空回复）");
-      toast("已获取整理建议", "ok");
+      setLastReply(text?.trim() ? text : "(empty reply)");
+      toast("Organization suggestions received", "ok");
     } catch (e) {
       const aborted =
         (e instanceof DOMException && e.name === "AbortError") ||
         (e instanceof Error && /abort/i.test(e.message));
       const msg = aborted
-        ? "请求超时（约 2 分钟内未返回）。请检查网络、API 密钥或稍后重试。"
+        ? "Request timed out after about 2 minutes. Check network, API key, or try again later."
         : e instanceof Error
           ? e.message
           : String(e);
       toast(msg, "err");
-      setLastReply(`请求失败：${msg}`);
+      setLastReply(`Request failed: ${msg}`);
     } finally {
       setOrganizeBusy(false);
     }
@@ -450,61 +485,55 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <h1 className="text-2xl font-bold text-ink dark:text-white">存储</h1>
-        <div className="flex rounded-xl border border-surface-border bg-surface-card/60 p-1 dark:bg-ink">
-          <button
-            type="button"
-            onClick={() => setViewPersist("local")}
-            className={[
-              "rounded-lg px-4 py-2 text-sm font-semibold transition",
-              view === "local"
-                ? "bg-brand text-white shadow-sm"
-                : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
-            ].join(" ")}
-          >
-            本地存储
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewPersist("cloud")}
-            className={[
-              "rounded-lg px-4 py-2 text-sm font-semibold transition",
-              view === "cloud"
-                ? "bg-brand text-white shadow-sm"
-                : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
-            ].join(" ")}
-          >
-            挂载盘
-          </button>
+        <h1 className="text-2xl font-bold text-ink dark:text-white">File Hub</h1>
+        <div className="flex flex-wrap gap-1 rounded-xl border border-surface-border bg-surface-card/60 p-1 dark:bg-ink">
+          {[
+            ["local", "Browse Files"],
+            ["cloud", "Mounted Drives"],
+            ["search", "Search"],
+            ["library", "Library"],
+            ["library-sources", "Import Sources"],
+            ["library-source-search", "Source Search"],
+            ["organize", "Organize"],
+          ].map(([id, label]) => (
+            <button
+              type="button"
+              key={id}
+              onClick={() => setViewPersist(id as StorageView)}
+              className={[
+                "rounded-lg px-3 py-2 text-sm font-semibold transition active:translate-y-px",
+                view === id
+                  ? "bg-brand text-white shadow-sm"
+                  : "text-ink-muted hover:text-ink dark:hover:text-slate-200",
+              ].join(" ")}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
       {view === "cloud" && extraRoots.length === 0 && (
         <div className="space-y-4">
           <p className="rounded-xl border border-surface-border bg-surface-card/80 px-4 py-3 text-sm text-ink-muted">
-            「挂载盘」通过环境变量 <code className="text-ink">UNIFLO_WEB_EXTRA_ROOTS</code>{" "}
-            声明本机已挂载的目录（如同步盘、外接盘）。配置为 JSON 数组，每项含{" "}
-            <code className="text-ink">id</code>、<code className="text-ink">label</code>、
-            <code className="text-ink">path</code>。修改后需<strong className="text-ink dark:text-white">
-              {" "}
-              重启
-            </strong>
-            <code className="text-ink"> uniflo serve </code>
-            后生效。
+            Mounted drives are configured with <code className="text-ink">UNIFLO_WEB_EXTRA_ROOTS</code>. Provide a JSON array
+            of local mounted directories, each with <code className="text-ink">id</code>,{" "}
+            <code className="text-ink">label</code>, and <code className="text-ink">path</code>. Restart{" "}
+            <code className="text-ink">uniflo serve</code> after changing it.
           </p>
           <pre className="overflow-x-auto rounded-2xl border border-surface-border bg-white p-4 text-left text-xs text-ink shadow-sm dark:bg-ink dark:text-slate-200">
             {`export UNIFLO_WEB_EXTRA_ROOTS='[
-  {"id":"sync","label":"同步目录","path":"/Users/me/Library/CloudStorage/..."}
+  {"id":"sync","label":"Sync directory","path":"/Users/me/Library/CloudStorage/..."}
 ]'`}
           </pre>
           <p className="text-sm text-ink-muted">
-            路径须为当前进程可读的真实目录。配置正确后，本页将列出对应根并可直接浏览文件。
+            Paths must be real directories readable by the current process. Once configured, this page will list those roots for direct browsing.
           </p>
           <Link
             to="/settings/integrations"
             className="inline-block text-sm font-semibold text-brand hover:underline"
           >
-            查看服务与 MCP 运行状态 →
+            View service and MCP runtime status →
           </Link>
         </div>
       )}
@@ -521,26 +550,34 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
           listError={listError}
           listTruncated={listTruncated}
           onRefresh={loadList}
-          selectLabel="挂载根目录"
+          selectLabel="Mounted root"
         />
       )}
+
+      {(view === "library" || view === "library-sources" || view === "library-source-search") && (
+        <Library toast={toast} basePath="/storage/library" embedded />
+      )}
+
+      {view === "search" && <SmartSearch />}
 
       {view === "local" && (
         <>
           {rootsLoad === "err" && !hasPathFromList && (
             <div className="rounded-xl border border-warn/30 bg-warn/5 px-4 py-3 text-sm text-ink">
               <p>
-                当前既拿不到 <code className="text-ink">/api/workspace/roots</code>，也无法列出目录。推荐在 <code className="text-ink">web/</code> 执行{" "}
-                <code className="text-ink">npm run dev:all</code>（一键启动 <code className="text-ink">uniflo serve</code> 与 Vite）；或先在本机运行已配置好密钥的{" "}
-                <code className="text-ink">uniflo serve</code> 再 <code className="text-ink">npm run dev</code>。仓库根 <code className="text-ink">.env.development</code>{" "}
-                已默认 <code className="text-ink">VITE_API_PROXY_TARGET=http://127.0.0.1:8900</code>。亦可 <code className="text-ink">uniflo serve --build-web</code> 后只用终端里的 Web UI 地址。
+                The app cannot load <code className="text-ink">/api/workspace/roots</code> or list directories. From{" "}
+                <code className="text-ink">web/</code>, run <code className="text-ink">npm run dev:all</code> to start both{" "}
+                <code className="text-ink">uniflo serve</code> and Vite, or run <code className="text-ink">uniflo serve</code>{" "}
+                first and then <code className="text-ink">npm run dev</code>. The repository{" "}
+                <code className="text-ink">.env.development</code> defaults to{" "}
+                <code className="text-ink">VITE_API_PROXY_TARGET=http://127.0.0.1:8900</code>.
               </p>
               <details className="mt-2 text-xs text-ink-muted">
                 <summary className="cursor-pointer select-none font-medium text-brand hover:underline">
-                  静态部署与其它说明
+                  Static deployment notes
                 </summary>
                 <ul className="mt-2 list-disc space-y-1 pl-4">
-                  <li>静态包：构建时设置 <code className="text-ink">VITE_API_BASE_URL</code> 指向 API</li>
+                  <li>For static builds, set <code className="text-ink">VITE_API_BASE_URL</code> to the API URL at build time</li>
                 </ul>
               </details>
               <button
@@ -548,20 +585,19 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
                 onClick={() => void refetchRoots()}
                 className="mt-3 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand/15"
               >
-                重试获取根目录
+                Retry loading roots
               </button>
             </div>
           )}
           {rootsLoad === "err" && hasPathFromList && (
             <div className="rounded-xl border border-surface-border bg-surface-card/60 px-4 py-2 text-xs text-ink-muted">
-              <code className="text-ink">/api/workspace/roots</code> 暂不可用，各根的<strong className="text-ink dark:text-slate-100">磁盘路径</strong>
-              已由「刷新目录」时的列表接口同步；切换「浏览位置」会实时更新路径与文件表。
+              <code className="text-ink">/api/workspace/roots</code> is temporarily unavailable. Disk paths were synced from the directory listing API; switching Browse location updates the path and file table live.
               <button
                 type="button"
                 onClick={() => void refetchRoots()}
                 className="ml-2 font-semibold text-brand hover:underline"
               >
-                重试元数据
+                Retry metadata
               </button>
             </div>
           )}
@@ -577,85 +613,85 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             listError={listError}
             listTruncated={listTruncated}
             onRefresh={loadList}
-            selectLabel="浏览位置"
+            selectLabel="Browse location"
           />
-
-          <section className="border-t border-surface-border pt-8">
-            <h2 className="text-lg font-semibold text-ink dark:text-white">整理建议</h2>
-            <p className="mt-2 text-sm text-ink-muted">
-              整理建议<strong className="text-ink dark:text-white"> 始终针对 AI 默认工作区 </strong>
-              （与上方「浏览位置」无关）。根据下方规则生成提示词，经 <code className="text-ink">uniflo serve</code>{" "}
-              调用当前配置的 LLM（与 AI Home 相同）。
-              {model && (
-                <>
-                  {" "}
-                  当前模型：<span className="font-mono text-brand">{model}</span>
-                </>
-              )}
-            </p>
-
-            <button
-              type="button"
-              className="btn-brand mt-4 w-full max-w-md py-3 text-base shadow-lift"
-              disabled={organizeBusy}
-              onClick={() => void runOrganize()}
-            >
-              {organizeBusy ? "请求中…" : "生成整理建议"}
-            </button>
-            {organizeBusy && (
-              <p className="mt-2 text-xs text-ink-muted">
-                正在等待模型完整回复（非流式），最长约 2 分钟。
-              </p>
-            )}
-            {!model && (
-              <p className="mt-2 text-sm text-danger">未检测到模型，请先启动 uniflo serve 并配置 LLM。</p>
-            )}
-
-            {lastReply && (
-              <div className="mt-4 rounded-2xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
-                <p className="mb-2 text-xs font-semibold text-ink-muted">最近一次回复</p>
-                <div className="whitespace-pre-wrap">{lastReply}</div>
-              </div>
-            )}
-
-            <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-white">整理规则（写入提示词）</h3>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-                <div>
-                  <p className="font-medium text-ink dark:text-white">按内容主题</p>
-                  <p className="text-xs text-ink-muted">按类型或主题分文件夹</p>
-                </div>
-                <Toggle
-                  checked={organizeRules.byTopic}
-                  onChange={(v) => setOrganizeRule("byTopic", v)}
-                  ariaLabel="按主题"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-                <div>
-                  <p className="font-medium text-ink dark:text-white">按时间</p>
-                  <p className="text-xs text-ink-muted">按年/月归档</p>
-                </div>
-                <Toggle
-                  checked={organizeRules.byTime}
-                  onChange={(v) => setOrganizeRule("byTime", v)}
-                  ariaLabel="按时间"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-                <div>
-                  <p className="font-medium text-ink dark:text-white">自动标签</p>
-                  <p className="text-xs text-ink-muted">在提示中请求标签建议</p>
-                </div>
-                <Toggle
-                  checked={organizeRules.autoTag}
-                  onChange={(v) => setOrganizeRule("autoTag", v)}
-                  ariaLabel="自动标签"
-                />
-              </div>
-            </div>
-          </section>
         </>
+      )}
+
+      {view === "organize" && (
+        <section className="border-t border-surface-border pt-8">
+          <h2 className="text-lg font-semibold text-ink dark:text-white">Organize</h2>
+          <p className="mt-2 text-sm text-ink-muted">
+            Organization suggestions always target the <strong className="text-ink dark:text-white">AI default workspace</strong>. The rules below are written into the prompt and sent to the current LLM through <code className="text-ink">uniflo serve</code>.
+            {model && (
+              <>
+                {" "}
+                Current model: <span className="font-mono text-brand">{model}</span>
+              </>
+            )}
+          </p>
+
+          <button
+            type="button"
+            className="btn-brand mt-4 w-full max-w-md py-3 text-base shadow-lift"
+            disabled={organizeBusy}
+            onClick={() => void runOrganize()}
+          >
+            {organizeBusy ? "Requesting..." : "Generate organization suggestions"}
+          </button>
+          {organizeBusy && (
+            <p className="mt-2 text-xs text-ink-muted">
+              Waiting for the full model response, up to about 2 minutes.
+            </p>
+          )}
+          {!model && (
+            <p className="mt-2 text-sm text-danger">No model detected. Start uniflo serve and configure an LLM first.</p>
+          )}
+
+          {lastReply && (
+            <div className="mt-4 rounded-2xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
+              <p className="mb-2 text-xs font-semibold text-ink-muted">Latest response</p>
+              <div className="whitespace-pre-wrap">{lastReply}</div>
+            </div>
+          )}
+
+          <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-white">Organization rules used in the prompt</h3>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div>
+                <p className="font-medium text-ink dark:text-white">By topic</p>
+                <p className="text-xs text-ink-muted">Group folders by type or topic</p>
+              </div>
+              <Toggle
+                checked={organizeRules.byTopic}
+                onChange={(v) => setOrganizeRule("byTopic", v)}
+                ariaLabel="By topic"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div>
+                <p className="font-medium text-ink dark:text-white">By time</p>
+                <p className="text-xs text-ink-muted">Archive by year or month</p>
+              </div>
+              <Toggle
+                checked={organizeRules.byTime}
+                onChange={(v) => setOrganizeRule("byTime", v)}
+                ariaLabel="By time"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
+              <div>
+                <p className="font-medium text-ink dark:text-white">Auto tags</p>
+                <p className="text-xs text-ink-muted">Ask for tag suggestions in the prompt</p>
+              </div>
+              <Toggle
+                checked={organizeRules.autoTag}
+                onChange={(v) => setOrganizeRule("autoTag", v)}
+                ariaLabel="Auto tags"
+              />
+            </div>
+          </div>
+        </section>
       )}
     </div>
   );

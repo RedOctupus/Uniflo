@@ -22,13 +22,13 @@ export function UnifloMascot({ className, animate = true }: UnifloMascotProps) {
       >
         <defs>
           <linearGradient id={bodyId} x1="22" y1="12" x2="108" y2="132" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#5a988c" />
-            <stop offset="0.45" stopColor="#786b3e" />
-            <stop offset="1" stopColor="#e8a55a" />
+            <stop stopColor="#fff8f3" />
+            <stop offset="0.48" stopColor="#ead5cc" />
+            <stop offset="1" stopColor="#8d67d9" />
           </linearGradient>
           <linearGradient id={scarfId} x1="40" y1="72" x2="92" y2="92" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#786b3e" />
-            <stop offset="1" stopColor="#c4a85c" />
+            <stop stopColor="#24368f" />
+            <stop offset="1" stopColor="#8d67d9" />
           </linearGradient>
         </defs>
         <ellipse cx="64" cy="118" rx="38" ry="11" fill={`url(#${bodyId})`} opacity="0.22" />
@@ -38,11 +38,11 @@ export function UnifloMascot({ className, animate = true }: UnifloMascotProps) {
           fill={`url(#${bodyId})`}
         />
         <path d="M40 74 Q64 90 88 74 L90 82 Q64 98 38 82 Z" fill={`url(#${scarfId})`} opacity="0.96" />
-        <ellipse cx="50" cy="68" rx="7.5" ry="10" fill="#141413" />
-        <ellipse cx="78" cy="68" rx="7.5" ry="10" fill="#141413" />
+        <ellipse cx="50" cy="68" rx="7.5" ry="10" fill="#14134c" />
+        <ellipse cx="78" cy="68" rx="7.5" ry="10" fill="#14134c" />
         <ellipse cx="52.5" cy="65" rx="2.8" ry="3.2" fill="#ffffff" opacity="0.75" />
         <ellipse cx="80.5" cy="65" rx="2.8" ry="3.2" fill="#ffffff" opacity="0.75" />
-        <path d="M54 92 Q64 99 74 92" stroke="#141413" strokeWidth="2.5" strokeLinecap="round" />
+        <path d="M54 92 Q64 99 74 92" stroke="#14134c" strokeWidth="2.5" strokeLinecap="round" />
       </svg>
     </div>
   );
