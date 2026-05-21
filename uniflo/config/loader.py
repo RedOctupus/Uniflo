@@ -5,6 +5,10 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
+    import tomli as tomllib  # type: ignore[no-redef]
 
 import pydantic
 from loguru import logger
@@ -114,12 +118,12 @@ def load_config(config_path: Path | None = None) -> Config:
     config = Config()
     if path.exists():
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+            data = _load_config_data(path)
             data = _migrate_config(data)
+            data = _resolve_env_vars(data)
             data = _merge_dbms_env_over_file(data)
             config = Config.model_validate(data)
-        except (json.JSONDecodeError, ValueError, pydantic.ValidationError) as e:
+        except (json.JSONDecodeError, ValueError, pydantic.ValidationError, tomllib.TOMLDecodeError) as e:
             logger.warning(f"Failed to load config from {path}: {e}")
             logger.warning("Using default configuration.")
 
@@ -132,6 +136,15 @@ def load_config(config_path: Path | None = None) -> Config:
 
     _apply_ssrf_whitelist(config)
     return config
+
+
+def _load_config_data(path: Path) -> dict[str, Any]:
+    """Load JSON or TOML config data from *path*."""
+    if path.suffix.lower() == ".toml":
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def _apply_ssrf_whitelist(config: Config) -> None:
@@ -159,6 +172,7 @@ def save_config(config: Config, config_path: Path | None = None) -> None:
 
 
 _ENV_REF_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV_VALUE_PATTERN = re.compile(r"^env:([A-Za-z_][A-Za-z0-9_]*)$")
 
 
 def resolve_config_env_vars(config: Config) -> Config:
@@ -207,6 +221,9 @@ def _resolve_in_place(obj: Any) -> Any:
 def _resolve_env_vars(obj: object) -> object:
     """Recursively resolve ``${VAR}`` patterns in plain strings/dicts/lists."""
     if isinstance(obj, str):
+        env_match = _ENV_VALUE_PATTERN.match(obj.strip())
+        if env_match:
+            return _env_replace(env_match)
         return _ENV_REF_PATTERN.sub(_env_replace, obj)
     if isinstance(obj, dict):
         return {k: _resolve_env_vars(v) for k, v in obj.items()}
@@ -227,6 +244,11 @@ def _env_replace(match: re.Match[str]) -> str:
 
 def _migrate_config(data: dict) -> dict:
     """Migrate old config formats to current."""
+    if "llm" in data:
+        data = _migrate_legacy_llm_config(data)
+    data.pop("mcp", None)
+    data.pop("runflow", None)
+
     # Move tools.exec.restrictToWorkspace → tools.restrictToWorkspace
     tools = data.get("tools", {})
     exec_cfg = tools.get("exec", {})
@@ -248,3 +270,55 @@ def _migrate_config(data: dict) -> dict:
             tools.pop("mySet", None)
 
     return data
+
+
+def _migrate_legacy_llm_config(data: dict[str, Any]) -> dict[str, Any]:
+    """Map legacy ``[llm]`` TOML config into the current agents/providers schema."""
+    llm = data.get("llm")
+    if not isinstance(llm, dict):
+        return data
+
+    migrated = dict(data)
+    migrated.pop("llm", None)
+
+    model = llm.get("model")
+    if isinstance(model, str) and model.strip():
+        agents = dict(migrated.get("agents") or {})
+        defaults = dict(agents.get("defaults") or {})
+        defaults.setdefault("model", model)
+        if "max_tokens" in llm:
+            defaults.setdefault("max_tokens", llm["max_tokens"])
+        if "temperature" in llm:
+            defaults.setdefault("temperature", llm["temperature"])
+        agents["defaults"] = defaults
+        migrated["agents"] = agents
+
+    provider_name = _legacy_provider_name(llm)
+    providers = dict(migrated.get("providers") or {})
+    provider = dict(providers.get(provider_name) or {})
+    if "api_key" in llm:
+        provider.setdefault("api_key", llm["api_key"])
+    if "base_url" in llm:
+        provider.setdefault("api_base", llm["base_url"])
+    if "api_base" in llm:
+        provider.setdefault("api_base", llm["api_base"])
+    providers[provider_name] = provider
+    migrated["providers"] = providers
+
+    return migrated
+
+
+def _legacy_provider_name(llm: dict[str, Any]) -> str:
+    model = str(llm.get("model") or "").lower()
+    base = str(llm.get("base_url") or llm.get("api_base") or "").lower()
+    if "deepseek" in model or "deepseek" in base:
+        return "deepseek"
+    if "anthropic" in model or "claude" in model or "anthropic" in base:
+        return "anthropic"
+    if "openrouter" in base:
+        return "openrouter"
+    if "ollama" in model or "11434" in base:
+        return "ollama"
+    if "openai" in model or "openai" in base:
+        return "openai"
+    return "custom"

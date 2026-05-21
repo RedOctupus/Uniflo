@@ -9,6 +9,7 @@ const SUB = [
   { to: "/settings/devices", end: false, label: "Storage Devices" },
   { to: "/settings/sessions", end: false, label: "Session History" },
   { to: "/settings/edit", end: false, label: "Safe Edit" },
+  { to: "/settings/local-permissions", end: false, label: "Local Permissions" },
   { to: "/settings/health", end: false, label: "Disk Health" },
   { to: "/settings/organize", end: false, label: "Desktop Organize" },
   { to: "/settings/memory", end: false, label: "Memory" },

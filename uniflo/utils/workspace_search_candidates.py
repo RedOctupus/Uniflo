@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,36 @@ from uniflo.utils.document import extract_text
 _SEMANTIC_ALLOWED_SUFFIXES: frozenset[str] = frozenset(
     {".pdf", ".docx", ".txt", ".md", ".pptx", ".xlsx", ".csv", ".html", ".htm"}
 )
+# Broader set for semantic coarse / mtime fallback (still skip junk logs)
+_SEMANTIC_COARSE_SUFFIXES: frozenset[str] = _SEMANTIC_ALLOWED_SUFFIXES | frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".mp4",
+        ".mov",
+        ".m4v",
+        ".mkv",
+        ".mp3",
+        ".wav",
+        ".m4a",
+        ".py",
+        ".js",
+        ".ts",
+        ".tsx",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".xml",
+        ".rtf",
+        ".pages",
+        ".key",
+        ".numbers",
+    }
+)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _JUNK_NAME_SUFFIXES: tuple[str, ...] = (".log", ".tmp", ".lock")
 
 _MAX_DEFAULT_FILE_BYTES = 50 * 1024 * 1024
@@ -56,6 +87,7 @@ _HOME_PRIORITY_SUBDIRS: tuple[str, ...] = (
 
 __all__ = (
     "collect_candidates",
+    "coarse_query_tokens",
     "parse_semantic_exts_query",
     "read_file_preview",
     "read_file_preview_head",
@@ -74,14 +106,44 @@ def parse_semantic_exts_query(raw: str | None) -> frozenset[str] | None:
     return inter if inter else None
 
 
-def _path_matches_query(hay: str, query: str) -> bool:
+def coarse_query_tokens(query: str, *, max_tokens: int = 24) -> list[str]:
+    """Split *query* into OR-match tokens (whitespace + CJK bigrams for recall)."""
     qnorm = (query or "").strip().lower()
     if not qnorm:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def push(tok: str) -> None:
+        t = tok.strip().lower()
+        if len(t) < 2 or len(t) > 48:
+            return
+        if t in seen:
+            return
+        seen.add(t)
+        out.append(t)
+
+    for chunk in re.split(r"[\s,，、；;]+", qnorm):
+        if not chunk:
+            continue
+        push(chunk)
+        if len(out) >= max_tokens:
+            return out
+        if _CJK_RE.search(chunk) and len(chunk) > 2:
+            for i in range(len(chunk) - 1):
+                push(chunk[i : i + 2])
+                if len(out) >= max_tokens:
+                    return out
+    if not out and len(qnorm) >= 2:
+        push(qnorm)
+    return out
+
+
+def _path_matches_query(hay: str, query: str) -> bool:
+    tokens = coarse_query_tokens(query)
+    if not tokens:
         return False
-    tokens = [t for t in qnorm.split() if len(t) >= 2]
-    if tokens:
-        return any(t in hay for t in tokens)
-    return qnorm in hay
+    return any(t in hay for t in tokens)
 
 
 def _name_matches_query(filename: str, query: str) -> bool:
@@ -111,6 +173,36 @@ def _initial_scan_stack(root: Path, *, common_dirs_only: bool) -> list[Path]:
     return [root]
 
 
+def _append_candidate_entry(
+    out: list[dict[str, Any]],
+    added_rels: set[str],
+    entry: os.DirEntry[str],
+    rel_posix: str,
+    fn: str,
+    *,
+    max_candidates: int,
+) -> bool:
+    """Append one file row; return True if *max_candidates* reached."""
+    if len(out) >= max_candidates or rel_posix in added_rels:
+        return len(out) >= max_candidates
+    try:
+        st = entry.stat(follow_symlinks=False)
+    except OSError:
+        return False
+    fp = Path(entry.path)
+    out.append(
+        {
+            "abs_path": str(fp.resolve()),
+            "rel_posix": rel_posix,
+            "name": fn,
+            "size": st.st_size,
+            "mtime": int(st.st_mtime),
+        }
+    )
+    added_rels.add(rel_posix)
+    return len(out) >= max_candidates
+
+
 def collect_candidates(
     root: Path,
     query: str,
@@ -119,6 +211,8 @@ def collect_candidates(
     include_large: bool = False,
     common_dirs_only: bool = False,
     allowed_suffixes: frozenset[str] | None = None,
+    mtime_fallback: bool = False,
+    mtime_fallback_min: int = 8,
 ) -> tuple[list[dict[str, Any]], int, bool]:
     """Scan *root* with ``os.scandir`` (stack DFS), skip blacklisted dirs, return loose matches.
 
@@ -130,7 +224,7 @@ def collect_candidates(
     stopped early because *max_candidates* was reached before the scan completed.
     """
     root = root.resolve()
-    suffix_allow = allowed_suffixes if allowed_suffixes is not None else _SEMANTIC_ALLOWED_SUFFIXES
+    suffix_allow = allowed_suffixes if allowed_suffixes is not None else _SEMANTIC_COARSE_SUFFIXES
     max_bytes: int | None = None if include_large else _MAX_DEFAULT_FILE_BYTES
 
     out: list[dict[str, Any]] = []
@@ -147,7 +241,7 @@ def collect_candidates(
         if phase == 1:
             if not _name_matches_query(fn, query):
                 return
-        else:
+        elif phase == 2:
             hay = f"{rel_posix}/{fn}".lower()
             if not _path_matches_query(hay, query):
                 return
@@ -159,17 +253,8 @@ def collect_candidates(
             return
         if max_bytes is not None and st.st_size > max_bytes:
             return
-        fp = Path(entry.path)
-        out.append(
-            {
-                "abs_path": str(fp.resolve()),
-                "rel_posix": rel_posix,
-                "name": fn,
-                "size": st.st_size,
-                "mtime": int(st.st_mtime),
-            }
-        )
-        added_rels.add(rel_posix)
+        if _append_candidate_entry(out, added_rels, entry, rel_posix, fn, max_candidates=max_candidates):
+            truncated = True
 
     def run_phase(phase: int) -> bool:
         """Return True if scan should stop entirely (truncated)."""
@@ -212,6 +297,53 @@ def collect_candidates(
         return out, scanned, truncated
     if len(out) < max_candidates and not truncated:
         run_phase(2)
+
+    need_fallback = mtime_fallback and len(out) < min(mtime_fallback_min, max_candidates)
+    if need_fallback and len(out) < max_candidates:
+        recent: list[tuple[int, os.DirEntry[str], str, str]] = []
+        stack = list(reversed(_initial_scan_stack(root, common_dirs_only=common_dirs_only)))
+        while stack:
+            dir_path = stack.pop()
+            try:
+                with os.scandir(dir_path) as it:
+                    child_dirs: list[Path] = []
+                    for entry in it:
+                        if entry.is_dir(follow_symlinks=False):
+                            if _dir_blacklisted(entry.name):
+                                continue
+                            child_dirs.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            scanned += 1
+                            fn = entry.name
+                            if not _file_allowed_for_semantic(fn, suffix_allow):
+                                continue
+                            try:
+                                st = entry.stat(follow_symlinks=False)
+                            except OSError:
+                                continue
+                            if max_bytes is not None and st.st_size > max_bytes:
+                                continue
+                            fp = Path(entry.path)
+                            try:
+                                rel = fp.relative_to(root)
+                            except ValueError:
+                                continue
+                            rel_posix = str(rel).replace("\\", "/")
+                            if rel_posix in added_rels:
+                                continue
+                            recent.append((int(st.st_mtime), entry, rel_posix, fn))
+                    child_dirs.sort(key=lambda p: p.name.lower())
+                    for p in reversed(child_dirs):
+                        stack.append(p)
+            except OSError as exc:
+                logger.debug("collect_candidates mtime fallback scandir failed {}: {}", dir_path, exc)
+        recent.sort(key=lambda row: -row[0])
+        cap = min(40, max_candidates - len(out))
+        for _mtime, entry, rel_posix, fn in recent[:cap]:
+            if _append_candidate_entry(out, added_rels, entry, rel_posix, fn, max_candidates=max_candidates):
+                truncated = True
+                break
+
     return out, scanned, truncated
 
 

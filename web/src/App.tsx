@@ -22,6 +22,7 @@ import { Storage } from "@/pages/Storage";
 import { Organize } from "@/pages/Organize";
 import { Summarize } from "@/pages/Summarize";
 import { SafeEdit } from "@/pages/SafeEdit";
+import { LocalPermissions } from "@/pages/LocalPermissions";
 import { DriveHealth } from "@/pages/DriveHealth";
 import { Memory } from "@/pages/Memory";
 import { SettingsLayout } from "@/pages/SettingsLayout";
@@ -107,6 +108,14 @@ function Shell() {
     ) : (
       <Organize />
     );
+  const localPermissionsEl =
+    uiScope === "settings" || dbmsEnabled ? (
+      <ProtectedRoute>
+        <LocalPermissions />
+      </ProtectedRoute>
+    ) : (
+      <LocalPermissions />
+    );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -144,6 +153,7 @@ function Shell() {
                 }
               />
               <Route path="edit" element={<SafeEdit />} />
+              <Route path="local-permissions" element={localPermissionsEl} />
               <Route path="health" element={<DriveHealth />} />
               <Route path="organize" element={organizeEl} />
               <Route path="memory" element={<Memory />} />

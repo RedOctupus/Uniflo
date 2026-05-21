@@ -101,7 +101,12 @@ class NotebookEditTool(_FsTool):
                     "Use one of: code, markdown."
                 )
 
-            fp = self._resolve(path)
+            fp = self._resolve(
+                path,
+                "edit",
+                grant=kwargs.get("_access_grant"),
+                session_key=kwargs.get("_runtime_session_key"),
+            )
 
             # Create new notebook if file doesn't exist and mode is insert
             if not fp.exists():

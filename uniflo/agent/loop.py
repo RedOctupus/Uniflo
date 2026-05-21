@@ -19,6 +19,8 @@ _active_loops: weakref.WeakSet[AgentLoop] = weakref.WeakSet()
 
 from loguru import logger
 
+from uniflo.agent.access_policy import ToolAccessPolicy
+from uniflo.agent.tool_access import ToolAccessService
 from uniflo.agent.autocompact import AutoCompact
 from uniflo.agent.context import ContextBuilder
 from uniflo.agent.hook import AgentHook, AgentHookContext, CompositeHook
@@ -38,6 +40,7 @@ from uniflo.agent.tools.cron import CronTool
 from uniflo.agent.tools.chinese_document import WriteChineseDocumentTool
 from uniflo.agent.tools.file_manage import FileManageTool
 from uniflo.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+from uniflo.agent.tools.local_document import LocalDocumentApplyTool
 from uniflo.agent.tools.message import MessageTool
 from uniflo.agent.tools.notebook import NotebookEditTool
 from uniflo.agent.tools.registry import ToolRegistry
@@ -61,7 +64,7 @@ from uniflo.runs.service import RunStore
 from uniflo.session.manager import Session, SessionManager
 from uniflo.trace.store import TraceStore
 from uniflo.library.service import LibraryService
-from uniflo.library.tools import LibraryAttachTool, LibraryIndexTool, LibrarySearchTool
+from uniflo.library.tools import LibraryAttachTool, LibraryImportTool, LibraryIndexTool, LibrarySearchTool
 from uniflo.utils.document import extract_documents
 from uniflo.utils.helpers import detect_image_mime, image_placeholder_text
 from uniflo.utils.helpers import truncate_text as truncate_text_fn
@@ -248,9 +251,10 @@ class AgentLoop:
         provider_snapshot_loader: Callable[[], ProviderSnapshot] | None = None,
         provider_signature: tuple[object, ...] | None = None,
     ):
-        from uniflo.config.schema import ExecToolConfig, ToolsConfig, WebToolsConfig
+        from uniflo.config.schema import ExecToolConfig, ToolAccessConfig, ToolsConfig, WebToolsConfig
 
         _tc = tools_config or ToolsConfig()
+        access_config = ToolAccessConfig() if restrict_to_workspace else _tc.access
         self._tools_config = _tc
         defaults = AgentDefaults()
         self.bus = bus
@@ -298,6 +302,7 @@ class AgentLoop:
             restrict_to_workspace=restrict_to_workspace,
             disabled_skills=disabled_skills,
             guard_second_level_writes=_tc.guard_second_level_writes,
+            access_config=access_config,
         )
         self._unified_session = unified_session
         self._running = False
@@ -339,6 +344,13 @@ class AgentLoop:
             model=self.model,
         )
         self.library = LibraryService()
+        self.access_policy = ToolAccessPolicy.build(
+            workspace=self.workspace,
+            config=access_config,
+            library_root=self.library.root,
+            builtin_skills_root=BUILTIN_SKILLS_DIR,
+        )
+        self.tool_access = ToolAccessService()
         self._register_default_tools()
         if _tc.my.enable:
             self.tools.register(MyTool(loop=self, modify_allowed=_tc.my.allow_set))
@@ -473,15 +485,13 @@ class AgentLoop:
 
     def _register_default_tools(self) -> None:
         """Register the default set of tools."""
-        enforce_workspace_boundary = True
-        allowed_dir = self.workspace if (
-            self.restrict_to_workspace or self.exec_config.sandbox or enforce_workspace_boundary
-        ) else None
-        extra_read = [BUILTIN_SKILLS_DIR, self.library.root] if allowed_dir else None
+        policy = self.access_policy
         self.tools.register(AskUserTool())
         self.tools.register(
             ReadFileTool(
-                workspace=self.workspace, allowed_dir=allowed_dir, extra_allowed_dirs=extra_read
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
             )
         )
         _guard_sl = bool(self._tools_config.guard_second_level_writes)
@@ -489,8 +499,8 @@ class AgentLoop:
             self.tools.register(
                 cls(
                     workspace=self.workspace,
-                    allowed_dir=allowed_dir,
-                    extra_allowed_dirs=extra_read,
+                    access_policy=policy,
+                    tool_access_service=self.tool_access,
                     sessions=self.sessions,
                     guard_second_level_writes=_guard_sl,
                 )
@@ -498,23 +508,56 @@ class AgentLoop:
         self.tools.register(
             ListDirTool(
                 workspace=self.workspace,
-                allowed_dir=allowed_dir,
-                extra_allowed_dirs=extra_read,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
             )
         )
-        self.tools.register(WriteChineseDocumentTool(workspace=self.workspace, allowed_dir=allowed_dir))
-        self.tools.register(FileManageTool(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(
+            WriteChineseDocumentTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
+        self.tools.register(
+            FileManageTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
         for cls in (GlobTool, GrepTool):
             self.tools.register(
                 cls(
                     workspace=self.workspace,
-                    allowed_dir=allowed_dir,
-                    extra_allowed_dirs=extra_read,
+                    access_policy=policy,
+                    tool_access_service=self.tool_access,
                 )
             )
-        self.tools.register(NotebookEditTool(workspace=self.workspace, allowed_dir=allowed_dir))
+        self.tools.register(
+            NotebookEditTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
+        self.tools.register(
+            LocalDocumentApplyTool(
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
         self.tools.register(LibraryIndexTool(service=self.library))
         self.tools.register(LibrarySearchTool(service=self.library))
+        self.tools.register(
+            LibraryImportTool(
+                service=self.library,
+                workspace=self.workspace,
+                access_policy=policy,
+                tool_access_service=self.tool_access,
+            )
+        )
         self.tools.register(
             LibraryAttachTool(
                 service=self.library,
@@ -526,11 +569,14 @@ class AgentLoop:
                 ExecTool(
                     working_dir=str(self.workspace),
                     timeout=self.exec_config.timeout,
-                    restrict_to_workspace=self.restrict_to_workspace or enforce_workspace_boundary,
+                    restrict_to_workspace=policy.exec_scope != "full" or bool(self.exec_config.sandbox),
                     sandbox=self.exec_config.sandbox,
                     path_append=self.exec_config.path_append,
                     allowed_env_keys=self.exec_config.allowed_env_keys,
                     allow_exec_for_file_ops=self.exec_config.allow_exec_for_file_ops,
+                    python_runtime_guard=self.exec_config.python_runtime_guard,
+                    access_policy=policy,
+                    tool_access_service=self.tool_access,
                 )
             )
         if self.web_config.enable:
@@ -700,6 +746,8 @@ class AgentLoop:
         tools: ToolRegistry | None = None,
         task_workspace_id: str | None = None,
         on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
+        on_access_request: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        on_file_blocked: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> tuple[str | None, list[str], list[dict], str, bool]:
         """Run the agent iteration loop.
 
@@ -829,6 +877,18 @@ class AgentLoop:
 
             return items
 
+        async def _tool_access_callback(request: Any) -> Any:
+            self.tool_access.open_request(request)
+            if on_access_request is not None:
+                await on_access_request(request.to_dict())
+            return await self.tool_access.wait_for_decision(request)
+
+        async def _file_blocked_callback(event: Any) -> bool:
+            self.tool_access.open_file_blocked_event(event)
+            if on_file_blocked is not None:
+                await on_file_blocked(event.to_dict())
+            return await self.tool_access.wait_for_file_blocked_decision(event)
+
         try:
             result = await self.runner.run(AgentRunSpec(
                 initial_messages=initial_messages,
@@ -846,6 +906,8 @@ class AgentLoop:
                 provider_retry_mode=self.provider_retry_mode,
                 progress_callback=on_progress,
                 retry_wait_callback=on_retry_wait,
+                access_request_callback=_tool_access_callback,
+                file_blocked_callback=_file_blocked_callback,
                 checkpoint_callback=_checkpoint,
                 injection_callback=_drain_pending,
                 disabled_tool_names=disabled_tool_names,
@@ -1242,6 +1304,8 @@ class AgentLoop:
         tools: ToolRegistry | None = None,
         task_workspace_id: str | None = None,
         on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
+        on_access_request: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        on_file_blocked: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a single inbound message and return the response."""
         self._refresh_provider_snapshot()
@@ -1302,6 +1366,8 @@ class AgentLoop:
                 pending_queue=pending_queue,
                 disabled_tool_names=self._disabled_tools_from_metadata(msg.metadata),
                 tools=tools,
+                on_access_request=on_access_request,
+                on_file_blocked=on_file_blocked,
             )
             self._save_turn(session, all_msgs, 1 + len(history))
             self._clear_runtime_checkpoint(session)
@@ -1488,6 +1554,8 @@ class AgentLoop:
                 tools=tools,
                 task_workspace_id=run_ledger_workspace_id,
                 on_api_task_workspace=on_api_task_workspace,
+                on_access_request=on_access_request,
+                on_file_blocked=on_file_blocked,
             )
         except asyncio.CancelledError:
             if self._restore_runtime_checkpoint(session):
@@ -1771,6 +1839,8 @@ class AgentLoop:
         omit_workspace_run_ledger: bool = False,
         force_task_workspace: bool = False,
         on_api_task_workspace: Callable[[str], Awaitable[None]] | None = None,
+        on_access_request: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        on_file_blocked: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a message directly and return the outbound payload."""
         await self._connect_mcp()
@@ -1804,6 +1874,8 @@ class AgentLoop:
             tools=tools,
             task_workspace_id=workspace_id,
             on_api_task_workspace=on_api_task_workspace,
+            on_access_request=on_access_request,
+            on_file_blocked=on_file_blocked,
         )
 
 

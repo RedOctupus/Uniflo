@@ -20,6 +20,12 @@ type Props = {
   value: WorkspaceFolderScope;
   onApply: (scope: WorkspaceFolderScope) => void;
   onClose: () => void;
+  title?: string;
+  subtitle?: string;
+  kicker?: string;
+  applyLabel?: string;
+  showModeChoices?: boolean;
+  excludeRootIds?: string[];
 };
 
 function normalizeSubpath(path: string): string {
@@ -48,7 +54,18 @@ function parseErrorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Props) {
+export function WorkspaceFolderScopePicker({
+  open,
+  value,
+  onApply,
+  onClose,
+  title = "选择文件夹搜索范围",
+  subtitle = "只限制 read_file、list_dir、glob、grep；不会改变任务工作区和附件。",
+  kicker = "Folder scope",
+  applyLabel = "使用此范围",
+  showModeChoices = true,
+  excludeRootIds = [],
+}: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const rootPickerRef = useRef<HTMLDivElement>(null);
   const [rendered, setRendered] = useState(open);
@@ -62,6 +79,7 @@ export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Pr
   const [loadingRoots, setLoadingRoots] = useState(false);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const excludeRootIdsKey = excludeRootIds.join("\0");
 
   useEffect(() => {
     if (open) {
@@ -121,7 +139,8 @@ export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Pr
     fetchWorkspaceRoots()
       .then((items) => {
         if (!alive) return;
-        setRoots(items.filter((item) => item.available !== false));
+        const excluded = new Set(excludeRootIdsKey.split("\0").filter(Boolean));
+        setRoots(items.filter((item) => item.available !== false && !excluded.has(item.id)));
       })
       .catch((e) => {
         if (!alive) return;
@@ -134,7 +153,7 @@ export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Pr
     return () => {
       alive = false;
     };
-  }, [open]);
+  }, [excludeRootIdsKey, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -192,18 +211,18 @@ export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Pr
         className={`scope-picker-panel ${panelStateClass} w-full max-w-[640px] rounded-[24px] border border-white/60 bg-[linear-gradient(145deg,rgba(255,250,246,0.96),rgba(247,232,225,0.92))] p-4 text-charcoal shadow-[0_24px_70px_rgba(80,62,104,0.22),inset_0_1px_0_rgba(255,255,255,0.82)] outline-none backdrop-blur-xl dark:border-white/14 dark:bg-[linear-gradient(145deg,rgba(35,31,27,0.96),rgba(24,22,20,0.92))] dark:text-onDark dark:shadow-[0_24px_72px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] sm:p-5`}
         role="dialog"
         aria-modal="true"
-        aria-label="选择文件夹搜索范围"
+        aria-label={title}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs uppercase tracking-[0.22em] text-caption dark:text-onDark/58">
-              Folder scope
+              {kicker}
             </p>
             <h2 className="mt-1 text-lg font-semibold text-charcoal dark:text-onDark">
-              选择文件夹搜索范围
+              {title}
             </h2>
             <p className="mt-1 text-xs text-caption dark:text-onDark/64">
-              只限制 read_file、list_dir、glob、grep；不会改变任务工作区和附件。
+              {subtitle}
             </p>
           </div>
           <button
@@ -361,6 +380,7 @@ export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Pr
           </div>
         </div>
 
+        {showModeChoices ? (
         <div className="mt-4 grid gap-2 sm:grid-cols-3">
           {([
             ["turn", "仅本轮", "发送后恢复会话范围"],
@@ -391,18 +411,23 @@ export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Pr
             </button>
           ))}
         </div>
+        ) : null}
 
         <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <button
-            type="button"
-            className="rounded-full border border-charcoal/18 bg-white/62 px-4 py-2 text-sm text-caption transition hover:bg-white/88 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-white/12 dark:bg-white/[0.07] dark:text-onDark/68 dark:hover:bg-white/[0.11]"
-            onClick={() => {
-              onApply({ rootId: "workspace", subpath: "", mode: draftMode });
-              onClose();
-            }}
-          >
-            清除范围
-          </button>
+          {showModeChoices ? (
+            <button
+              type="button"
+              className="rounded-full border border-charcoal/18 bg-white/62 px-4 py-2 text-sm text-caption transition hover:bg-white/88 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 dark:border-white/12 dark:bg-white/[0.07] dark:text-onDark/68 dark:hover:bg-white/[0.11]"
+              onClick={() => {
+                onApply({ rootId: "workspace", subpath: "", mode: draftMode });
+                onClose();
+              }}
+            >
+              清除范围
+            </button>
+          ) : (
+            <span />
+          )}
           <div className="flex gap-2 sm:justify-end">
             <button
               type="button"
@@ -424,7 +449,7 @@ export function WorkspaceFolderScopePicker({ open, value, onApply, onClose }: Pr
                 onClose();
               }}
             >
-              使用此范围
+              {applyLabel}
             </button>
           </div>
         </div>

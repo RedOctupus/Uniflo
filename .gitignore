@@ -27,6 +27,8 @@ htmlcov/
 # Runtime outputs
 logs/
 workspace/
+output/
+config/tool_access/
 legacy/backend_runtime/
 skills_test_local/
 

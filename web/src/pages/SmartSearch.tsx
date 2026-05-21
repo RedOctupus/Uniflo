@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "@/context/AppState";
-import {
-  fetchWorkspaceSearch,
-  fetchWorkspaceSemanticRank,
-  type WorkspaceSearchHit,
-} from "@/lib/api";
+import { fetchWorkspaceSearch, type WorkspaceSearchHit } from "@/lib/api";
+import { runWorkspaceSemanticSearch } from "@/lib/workspaceSemanticSearch";
 import { useWorkspaceRoots } from "@/hooks/useWorkspaceRoots";
 import { isImeComposingKeyEvent } from "@/lib/keyboardIme";
 import { FALLBACK_BUILTIN_ROOTS } from "@/lib/workspaceRootsFallback";
@@ -67,12 +64,20 @@ function formatCoarseExpansionWarning(code: string): string {
 
 function formatSemanticSearchWarning(code: string): string {
   switch (code) {
+    case "no_llm":
+      return "未配置大模型 API，无法做关键词发散与 AI 排序；仅按文件名/路径关键词粗筛。请在 uniflo serve 配置 providers 与 API 密钥后重启。";
+    case "rank_failed":
+      return "AI 排序请求失败，已保留粗筛候选列表（按修改时间排序）。";
     case "fallback":
       return "AI ranking is unavailable. Candidates are sorted by modified time.";
     case "llm_timeout":
       return "LLM ranking timed out. Candidates are sorted by modified time. Increase UNIFLO_SEMANTIC_RERANK_TIMEOUT_S and restart if needed.";
     case "json_parse_failed":
-      return "LLM ranking output could not be parsed. Falling back to modified-time sorting.";
+      return "AI 排序结果无法解析，已改用路径/摘要智能匹配排序。";
+    case "llm_error_empty":
+      return "大模型未返回可用正文（常见于思考模式占满 token）。已按修改时间展示粗筛结果；可在设置中换非思考模型或检查 API 配额后重试。";
+    case "expand_empty":
+      return "关键词发散未返回内容，粗筛仅使用您输入的原词。";
     default:
       if (code.startsWith("llm_error:")) {
         return `Ranking request failed: ${code.slice("llm_error:".length)}. Falling back to modified-time sorting.`;
@@ -227,11 +232,10 @@ export function SmartSearch() {
     try {
       addRecentSearch(term);
       if (useSemantic) {
-        const quick = await fetchWorkspaceSearch(term, rootId, {
+        setWorkPhase("semantic_coarse");
+        const sem = await runWorkspaceSemanticSearch(term, rootId, {
           scope: searchScope,
           style: searchStyle,
-          semantic: true,
-          semanticQuick: true,
           includeLarge,
           commonDirsOnly,
           exts: extsForSemanticChip(semanticExtChip),
@@ -239,37 +243,15 @@ export function SmartSearch() {
           signal: ac.signal,
         });
         if (ac.signal.aborted) return;
-        setHits(quick.data);
-        setTruncated(quick.truncated);
-        setScanned(quick.scanned);
-        setCandidateCount(typeof quick.candidate_count === "number" ? quick.candidate_count : null);
-        if (Array.isArray(quick.semantic_expansion) && quick.semantic_expansion.length > 0) {
-          setCoarseExpansion(quick.semantic_expansion);
-        } else {
-          setCoarseExpansion(null);
-        }
-        setCoarseExpansionWarning(
-          typeof quick.semantic_expansion_warning === "string"
-            ? quick.semantic_expansion_warning
-            : null,
-        );
-        if (quick.semantic_warning) {
-          setSemanticWarning(quick.semantic_warning);
-        }
-        setRankedByAi(false);
-        if (quick.rank_pending && quick.candidates?.length) {
-          setWorkPhase("semantic_llm");
-          setRankingPhase(true);
-          const ranked = await fetchWorkspaceSemanticRank(term, rootId, quick.candidates, {
-            signal: ac.signal,
-          });
-          if (ac.signal.aborted) return;
-          setHits(ranked.data);
-          setRankedByAi(Boolean(ranked.ranked_by_ai));
-          if (ranked.semantic_warning) {
-            setSemanticWarning(ranked.semantic_warning);
-          }
-        }
+        setRankingPhase(Boolean(sem.candidateCount && sem.candidateCount > 0 && !sem.rankedByAi));
+        setHits(sem.hits);
+        setTruncated(sem.truncated);
+        setScanned(sem.scanned);
+        setCandidateCount(sem.candidateCount);
+        setCoarseExpansion(sem.coarseExpansion);
+        setCoarseExpansionWarning(sem.coarseExpansionWarning);
+        setSemanticWarning(sem.semanticWarning);
+        setRankedByAi(sem.rankedByAi);
       } else {
         const res = await fetchWorkspaceSearch(term, rootId, {
           scope: searchScope,

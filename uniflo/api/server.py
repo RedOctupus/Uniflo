@@ -28,6 +28,8 @@ from uniflo.data.json_store import read_json, write_json
 from uniflo.desktop_organize.service import DesktopOrganizeService, RestoreConflictError
 from uniflo.library.api import register_library_routes
 from uniflo.library.service import LibraryService
+from uniflo.agent.access_policy import ToolAccessPolicy
+from uniflo.agent.tool_access import LocalSnapshotConflictError
 from uniflo.agent.tools.filesystem import ListDirTool, ReadFileTool
 from uniflo.agent.tools.registry import ToolRegistry
 from uniflo.agent.tools.search import GlobTool, GrepTool
@@ -38,8 +40,9 @@ from uniflo.utils.helpers import safe_filename
 from uniflo.utils.semantic_query_expand import expand_workspace_search_coarse_query
 from uniflo.utils.semantic_rerank import (
     attach_previews_to_candidates,
+    heuristic_rank_candidates,
     rerank_candidates_by_llm,
-    select_shallow_path_candidates,
+    select_rank_pool,
     stable_fallback_items,
 )
 from uniflo.utils.workspace_search import workspace_search_matches
@@ -239,6 +242,8 @@ def _sse_chunk(
     uniflo_thinking: str | None = None,
     uniflo_heartbeat: bool | str | None = None,
     uniflo_task_workspace_id: str | None = None,
+    uniflo_access_request: dict[str, Any] | None = None,
+    uniflo_file_blocked: dict[str, Any] | None = None,
     finish_reason: str | None = None,
 ) -> bytes:
     """Format a single OpenAI-compatible SSE chunk.
@@ -263,6 +268,10 @@ def _sse_chunk(
     _tw = (uniflo_task_workspace_id or "").strip()
     if _tw:
         delta["uniflo_task_workspace_id"] = _tw
+    if uniflo_access_request:
+        delta["uniflo_access_request"] = uniflo_access_request
+    if uniflo_file_blocked:
+        delta["uniflo_file_blocked"] = uniflo_file_blocked
     payload = {
         "id": chunk_id,
         "object": "chat.completion.chunk",
@@ -681,6 +690,14 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
             if w:
                 await _enqueue_sse({"uniflo_task_workspace_id": w})
 
+        async def _on_access_request(payload: dict[str, Any]) -> None:
+            if isinstance(payload, dict):
+                await _enqueue_sse({"uniflo_access_request": payload})
+
+        async def _on_file_blocked(payload: dict[str, Any]) -> None:
+            if isinstance(payload, dict):
+                await _enqueue_sse({"uniflo_file_blocked": payload})
+
         async def _enqueue_sse(part: dict[str, Any] | None) -> bool:
             if client_disconnected:
                 metrics = request.app.get("_chat_stream_metrics")
@@ -834,6 +851,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                         omit_workspace_run_ledger=omit_workspace_run_ledger,
                         force_task_workspace=task_workspace_mode,
                         on_api_task_workspace=_on_api_task_workspace,
+                        on_access_request=_on_access_request,
+                        on_file_blocked=_on_file_blocked,
                     ),
                     timeout=stream_total_s,
                 )
@@ -883,10 +902,12 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                     th = (part.get("uniflo_thinking") or "").strip()
                     hb_raw = part.get("uniflo_heartbeat")
                     tw = (part.get("uniflo_task_workspace_id") or "").strip()
+                    access_request = part.get("uniflo_access_request") if isinstance(part.get("uniflo_access_request"), dict) else None
+                    file_blocked = part.get("uniflo_file_blocked") if isinstance(part.get("uniflo_file_blocked"), dict) else None
                     if c:
                         first_content_event.set()
                         stream_had_content = True
-                    if c or p or th or hb_raw is not None or tw:
+                    if c or p or th or hb_raw is not None or tw or access_request or file_blocked:
                         stream_had_body = True
                     try:
                         await resp.write(
@@ -900,6 +921,8 @@ async def handle_chat_completions(request: web.Request) -> web.Response:
                                     True if hb_raw is True else (hb_raw if isinstance(hb_raw, str) else None)
                                 ),
                                 uniflo_task_workspace_id=tw or None,
+                                uniflo_access_request=access_request,
+                                uniflo_file_blocked=file_blocked,
                             )
                         )
                     except _CLIENT_DISCONNECT_ERRORS:
@@ -1509,10 +1532,17 @@ def _chat_tools_for_workspace_root(
     if not root.is_dir():
         raise NotADirectoryError("workspace_subpath must point to a directory")
     tools = base_tools.clone()
-    tools.register(ReadFileTool(workspace=root, allowed_dir=root))
-    tools.register(ListDirTool(workspace=root, allowed_dir=root))
-    tools.register(GlobTool(workspace=root, allowed_dir=root))
-    tools.register(GrepTool(workspace=root, allowed_dir=root))
+    loop = request.app.get("agent_loop")
+    base_policy = getattr(loop, "access_policy", None)
+    if isinstance(base_policy, ToolAccessPolicy):
+        policy = base_policy.scoped_read_search_only(root)
+    else:
+        policy = ToolAccessPolicy.build(workspace=_workspace_root(request)).scoped_read_search_only(root)
+    workspace = root
+    tools.register(ReadFileTool(workspace=workspace, access_policy=policy))
+    tools.register(ListDirTool(workspace=workspace, access_policy=policy))
+    tools.register(GlobTool(workspace=workspace, access_policy=policy))
+    tools.register(GrepTool(workspace=workspace, access_policy=policy))
     return tools, root
 
 
@@ -1592,6 +1622,8 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
         if o and o != ["*"]:
             cors_mode = "allowlist"
     guard_sl = bool(getattr(getattr(loop, "_tools_config", None), "guard_second_level_writes", False))
+    access_policy = getattr(loop, "access_policy", None)
+    tool_access = access_policy.describe() if isinstance(access_policy, ToolAccessPolicy) else None
     return web.json_response(
         {
             "model": request.app.get("model_name"),
@@ -1605,9 +1637,202 @@ async def handle_runtime_status(request: web.Request) -> web.Response:
             "dbms": dbms_payload,
             "cors_mode": cors_mode,
             "guard_second_level_writes": guard_sl,
+            "tool_access": tool_access,
             "transcription": _runtime_transcription_flags(rt),
         }
     )
+
+
+def _get_tool_access_service(request: web.Request) -> Any:
+    svc = request.app.get("tool_access_service")
+    if svc is None:
+        loop = request.app.get("agent_loop")
+        svc = getattr(loop, "tool_access", None)
+    if svc is None:
+        raise RuntimeError("tool access service unavailable")
+    return svc
+
+
+async def handle_tool_access_request_get(request: web.Request) -> web.Response:
+    request_id = request.match_info.get("request_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).get_request(request_id)
+    except KeyError:
+        return _error_json(404, "Tool access request not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "request": payload})
+
+
+async def handle_tool_access_decision(request: web.Request) -> web.Response:
+    request_id = request.match_info.get("request_id", "").strip()
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    approved = bool(body.get("approved"))
+    user = request.get("dbms_user")
+    approved_by = None
+    if isinstance(user, dict):
+        approved_by = str(user.get("id") or user.get("username") or "") or None
+    try:
+        svc = _get_tool_access_service(request)
+        session_grant_payload = body.get("session_grant")
+        session_grant = None
+        if approved and isinstance(session_grant_payload, dict):
+            session_grant = svc.create_session_grant_for_request(
+                request_id,
+                kind=str(session_grant_payload.get("kind") or ""),
+                roots=[
+                    str(path)
+                    for path in (session_grant_payload.get("roots") or [])
+                    if str(path).strip()
+                ],
+                operations=[
+                    str(op)
+                    for op in (session_grant_payload.get("operations") or [])
+                    if str(op).strip()
+                ],
+                created_by=approved_by,
+            )
+        grant = svc.decide(
+            request_id,
+            approved=approved,
+            approved_by=approved_by,
+        )
+    except KeyError:
+        return _error_json(404, "Tool access request not found")
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response(
+        {
+            "ok": True,
+            "grant": grant.to_dict(),
+            "session_grant": session_grant.to_dict() if session_grant is not None else None,
+        }
+    )
+
+
+async def handle_tool_access_grants(request: web.Request) -> web.Response:
+    session_key = request.query.get("session_key")
+    try:
+        grants = _get_tool_access_service(request).list_session_grants(session_key=session_key)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grants": grants})
+
+
+async def handle_tool_access_grant_create(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    user = request.get("dbms_user")
+    created_by = None
+    if isinstance(user, dict):
+        created_by = str(user.get("id") or user.get("username") or "") or None
+    try:
+        grant = _get_tool_access_service(request).create_session_grant(
+            kind=str(body.get("kind") or ""),
+            session_key=str(body.get("session_key") or "") or None,
+            roots=[str(path) for path in (body.get("roots") or []) if str(path).strip()],
+            operations=[str(op) for op in (body.get("operations") or []) if str(op).strip()],
+            created_by=created_by,
+        )
+    except ValueError as exc:
+        return _error_json(400, str(exc))
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grant": grant.to_dict()})
+
+
+async def handle_tool_access_grant_delete(request: web.Request) -> web.Response:
+    grant_id = request.match_info.get("grant_id", "").strip()
+    try:
+        grant = _get_tool_access_service(request).delete_session_grant(grant_id)
+    except KeyError:
+        return _error_json(404, "Tool access grant not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "grant": grant})
+
+
+async def handle_tool_access_grants_revoke_session(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    session_key = str(body.get("session_key") or "").strip() or None
+    try:
+        count = _get_tool_access_service(request).revoke_session_grants(session_key=session_key)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "revoked": count})
+
+
+async def handle_tool_access_file_blocked_decision(request: web.Request) -> web.Response:
+    event_id = request.match_info.get("event_id", "").strip()
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    retry = bool(body.get("retry"))
+    try:
+        retry_value = _get_tool_access_service(request).decide_file_blocked(
+            event_id,
+            retry=retry,
+        )
+    except KeyError:
+        return _error_json(404, "File blocked event not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "retry": retry_value})
+
+
+async def handle_tool_access_snapshots(request: web.Request) -> web.Response:
+    try:
+        limit = int(request.query.get("limit", "50"))
+        offset = int(request.query.get("offset", "0"))
+    except ValueError:
+        return _error_json(400, "limit and offset must be integers")
+    try:
+        items = _get_tool_access_service(request).snapshots.list_snapshots(limit=limit, offset=offset)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "snapshots": items})
+
+
+async def handle_tool_access_snapshot_get(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info.get("snapshot_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).snapshots.get_public_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, "Snapshot not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "snapshot": payload})
+
+
+async def handle_tool_access_snapshot_restore(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info.get("snapshot_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).snapshots.restore_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, "Snapshot not found")
+    except LocalSnapshotConflictError as exc:
+        return web.json_response({"ok": False, "conflicts": exc.conflicts}, status=409)
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "snapshot": payload})
+
+
+async def handle_tool_access_snapshot_delete(request: web.Request) -> web.Response:
+    snapshot_id = request.match_info.get("snapshot_id", "").strip()
+    try:
+        payload = _get_tool_access_service(request).snapshots.delete_snapshot(snapshot_id)
+    except KeyError:
+        return _error_json(404, "Snapshot not found")
+    except RuntimeError as exc:
+        return _error_json(503, str(exc))
+    return web.json_response({"ok": True, "deleted": snapshot_id, "snapshot": payload})
 
 
 def _safe_subpath(root: Path, rel: str) -> Path:
@@ -1900,6 +2125,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
             include_large=include_large,
             common_dirs_only=common_dirs_only,
             allowed_suffixes=exts_allowed,
+            mtime_fallback=True,
         )
         empty_semantic: dict[str, Any] = {
             "data": [],
@@ -1922,6 +2148,7 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
 
         if semantic_quick:
             data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+            can_rank = provider is not None
             quick_body: dict[str, Any] = {
                 "data": data,
                 "candidates": candidates,
@@ -1933,16 +2160,18 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
                 "semantic": True,
                 "ranked_by_ai": False,
                 "candidate_count": len(candidates),
-                "rank_pending": True,
+                "rank_pending": can_rank and len(candidates) > 0,
             }
+            if not can_rank:
+                quick_body["semantic_warning"] = "no_llm"
             if expansion_terms:
                 quick_body["semantic_expansion"] = expansion_terms
             if expansion_warn:
                 quick_body["semantic_expansion_warning"] = expansion_warn
             return web.json_response(quick_body)
 
-        shallow = select_shallow_path_candidates(candidates, limit=30)
-        enriched = await attach_previews_to_candidates(shallow)
+        rank_pool = select_rank_pool(candidates, q, limit=30)
+        enriched = await attach_previews_to_candidates(rank_pool)
         model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
         rer = await rerank_candidates_by_llm(
             provider,
@@ -1954,12 +2183,22 @@ async def handle_workspace_search(request: web.Request) -> web.Response:
         )
         ranked_by_ai = False
         semantic_warning: str | None = None
-        if rer.get("warning") or not rer.get("items"):
-            data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
-            semantic_warning = rer.get("warning") or "fallback"
+        rer_items = rer.get("items") or []
+        if rer_items:
+            data = rer_items
+            ranked_by_ai = any(
+                isinstance(row, dict) and row.get("relevance_score") is not None for row in rer_items
+            )
+            semantic_warning = rer.get("warning")
         else:
-            data = rer["items"]
-            ranked_by_ai = True
+            h = heuristic_rank_candidates(q, enriched or rank_pool, top_k=20)
+            if h:
+                data = h
+                ranked_by_ai = True
+                semantic_warning = rer.get("warning")
+            else:
+                data = stable_fallback_items(candidates, top_k=min(200, len(candidates)))
+                semantic_warning = rer.get("warning") or "fallback"
         body: dict[str, Any] = {
             "data": data,
             "truncated": cand_truncated,
@@ -2092,8 +2331,8 @@ async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
     rerank_model_override = rm.strip() if isinstance(rm, str) and rm.strip() else None
     _, rerank_to_s = _semantic_search_llm_timeouts()
 
-    shallow = select_shallow_path_candidates(normalized, limit=30)
-    enriched = await attach_previews_to_candidates(shallow)
+    rank_pool = select_rank_pool(normalized, q, limit=30)
+    enriched = await attach_previews_to_candidates(rank_pool)
     model_for_rank = rerank_model_override or model or str(request.app.get("model_name") or "")
     rer = await rerank_candidates_by_llm(
         provider,
@@ -2105,12 +2344,22 @@ async def handle_workspace_semantic_rank(request: web.Request) -> web.Response:
     )
     ranked_by_ai = False
     semantic_warning: str | None = None
-    if rer.get("warning") or not rer.get("items"):
-        data = stable_fallback_items(normalized, top_k=min(200, len(normalized)))
-        semantic_warning = rer.get("warning") or "fallback"
+    rer_items = rer.get("items") or []
+    if rer_items:
+        data = rer_items
+        ranked_by_ai = any(
+            isinstance(row, dict) and row.get("relevance_score") is not None for row in rer_items
+        )
+        semantic_warning = rer.get("warning")
     else:
-        data = rer["items"]
-        ranked_by_ai = True
+        h = heuristic_rank_candidates(q, enriched or rank_pool, top_k=20)
+        if h:
+            data = h
+            ranked_by_ai = True
+            semantic_warning = rer.get("warning")
+        else:
+            data = stable_fallback_items(normalized, top_k=min(200, len(normalized)))
+            semantic_warning = rer.get("warning") or "fallback"
     out_body: dict[str, Any] = {
         "data": data,
         "truncated": False,
@@ -3829,13 +4078,19 @@ async def _require_dbms_local_data_auth_middleware(request: web.Request, handler
     if not (
         request.path.startswith("/api/library")
         or request.path.startswith("/api/desktop-organize")
+        or request.path.startswith("/api/tool-access")
     ):
         return await handler(request)
     if request.method == "OPTIONS":
         return await handler(request)
     user = request.get("dbms_user") or get_dbms_user_from_token(request)
     if not user:
-        target = "desktop organize" if request.path.startswith("/api/desktop-organize") else "library"
+        if request.path.startswith("/api/desktop-organize"):
+            target = "desktop organize"
+        elif request.path.startswith("/api/tool-access"):
+            target = "tool access"
+        else:
+            target = "library"
         return web.json_response(
             {
                 "ok": False,
@@ -4382,6 +4637,7 @@ def create_app(
     )
     app["runtime_config"] = runtime_config
     app["agent_loop"] = agent_loop
+    app["tool_access_service"] = getattr(agent_loop, "tool_access", None)
     app["model_name"] = model_name
     app["request_timeout"] = request_timeout
     app["session_locks"] = {}  # per-user locks, keyed by session_key
@@ -4432,6 +4688,17 @@ def create_app(
     app.router.add_get("/api/workspace/stats", handle_workspace_stats)
     app.router.add_post("/api/library/import", handle_library_import)
     register_library_routes(app)
+    app.router.add_get("/api/tool-access/requests/{request_id}", handle_tool_access_request_get)
+    app.router.add_post("/api/tool-access/requests/{request_id}/decision", handle_tool_access_decision)
+    app.router.add_get("/api/tool-access/grants", handle_tool_access_grants)
+    app.router.add_post("/api/tool-access/grants", handle_tool_access_grant_create)
+    app.router.add_delete("/api/tool-access/grants/{grant_id}", handle_tool_access_grant_delete)
+    app.router.add_post("/api/tool-access/grants/revoke-session", handle_tool_access_grants_revoke_session)
+    app.router.add_post("/api/tool-access/file-blocked/{event_id}/decision", handle_tool_access_file_blocked_decision)
+    app.router.add_get("/api/tool-access/snapshots", handle_tool_access_snapshots)
+    app.router.add_get("/api/tool-access/snapshots/{snapshot_id}", handle_tool_access_snapshot_get)
+    app.router.add_post("/api/tool-access/snapshots/{snapshot_id}/restore", handle_tool_access_snapshot_restore)
+    app.router.add_delete("/api/tool-access/snapshots/{snapshot_id}", handle_tool_access_snapshot_delete)
     app.router.add_get("/api/desktop-organize/status", handle_desktop_organize_status)
     app.router.add_post("/api/desktop-organize/plan", handle_desktop_organize_plan)
     app.router.add_post("/api/desktop-organize/apply", handle_desktop_organize_apply)
