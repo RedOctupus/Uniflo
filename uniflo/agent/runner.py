@@ -989,6 +989,9 @@ class AgentRunner:
         ):
             params = dict(params)
             params["_runtime_session_key"] = spec.session_key
+        if tool is not None and tool_call.name == "exec" and spec.progress_callback is not None:
+            params = dict(params)
+            params["_progress_callback"] = spec.progress_callback
         try:
             if tool is not None:
                 result = await tool.execute(**params)

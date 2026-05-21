@@ -56,7 +56,7 @@ function LegacyLibraryRedirect() {
 
 function Shell() {
   const toast = useToast();
-  const push = (m: string, t?: "ok" | "err" | "info") => toast.push(m, t);
+  const push = toast.push;
   const { workspaceLedgerAlerts, desktopAlerts } = useAppState();
   const { sessionId } = useChatSession();
   const sessionTaskWorkspaceId = useMemo(() => getTaskWorkspaceBinding(sessionId), [sessionId]);
