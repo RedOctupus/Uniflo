@@ -27,7 +27,13 @@ function formatBytes(n: number): string {
 
 type JobPhase = "idle" | "upload" | "processing";
 
-export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
+export function Summarize({
+  toast,
+  embedded = false,
+}: {
+  toast: (m: string, t?: "ok" | "err" | "info") => void;
+  embedded?: boolean;
+}) {
   const sessionId = useSessionId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -115,12 +121,21 @@ export function Summarize({ toast }: { toast: (m: string, t?: "ok" | "err" | "in
   };
 
   return (
-    <div className="typeless-page space-y-5">
-      <header className="typeless-shell flex flex-wrap items-end justify-between gap-3 px-5 py-5 md:px-7">
+    <div className={embedded ? "space-y-5" : "typeless-page space-y-5"}>
+      {!embedded ? (
+        <header className="typeless-shell flex flex-wrap items-end justify-between gap-3 px-5 py-5 md:px-7">
+          <div>
+            <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">UniFlo Insights</h1>
+          </div>
+        </header>
+      ) : (
         <div>
-          <h1 className="typeless-heading mt-2 text-[34px] md:text-[42px]">UniFlo Insights</h1>
+          <p className="text-sm font-semibold text-ink dark:text-white">Summarize</p>
+          <p className="mt-1 text-sm text-ink-muted">
+            Upload audio or video for transcript-backed summaries. Selected File Hub files can also be summarized from the selection basket.
+          </p>
         </div>
-      </header>
+      )}
 
       {modelOk === false && (
         <p className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-2 text-sm text-danger">

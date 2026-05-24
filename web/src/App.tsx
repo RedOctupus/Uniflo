@@ -18,9 +18,8 @@ import { resolveDbmsUiAuthScope } from "@/lib/dbmsUiScope";
 import type { DbmsUiAuthScope } from "@/types/dbms";
 import { getTaskWorkspaceBinding } from "@/lib/sessionTaskWorkspace";
 import { Workspace } from "@/pages/Workspace";
-import { Storage } from "@/pages/Storage";
+import { FileHub } from "@/pages/Storage";
 import { Organize } from "@/pages/Organize";
-import { Summarize } from "@/pages/Summarize";
 import { SafeEdit } from "@/pages/SafeEdit";
 import { LocalPermissions } from "@/pages/LocalPermissions";
 import { DriveHealth } from "@/pages/DriveHealth";
@@ -47,12 +46,27 @@ function ChatOutletAnchor() {
   return null;
 }
 
-/** 旧版资料库入口重定向到 Storage 内的馆藏子视图。 */
-function LegacyLibraryRedirect() {
-  const { pathname, search, hash } = useLocation();
+/** 旧版资料库入口重定向到 File Hub 内的馆藏子视图。 */
+export function legacyLibraryRedirectTarget(pathname: string, search = "", hash = ""): string {
   const prefix = pathname.startsWith("/settings/library") ? "/settings/library" : "/library";
   const tail = pathname === prefix ? "" : pathname.slice(prefix.length);
-  return <Navigate to={`/storage/library${tail}${search}${hash}`} replace />;
+  return `/file-hub/library${tail}${search}${hash}`;
+}
+
+export function legacyStorageRedirectTarget(pathname: string, search = "", hash = ""): string {
+  const tail = pathname === "/storage" ? "/browse" : pathname.slice("/storage".length);
+  const normalized = tail === "/cloud" ? "/mounted" : tail;
+  return `/file-hub${normalized}${search}${hash}`;
+}
+
+function LegacyLibraryRedirect() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={legacyLibraryRedirectTarget(pathname, search, hash)} replace />;
+}
+
+function LegacyStorageRedirect() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={legacyStorageRedirectTarget(pathname, search, hash)} replace />;
 }
 
 function Shell() {
@@ -116,6 +130,13 @@ function Shell() {
     ) : (
       <LocalPermissions />
     );
+  const fileHubEl = dbmsEnabled ? (
+    <ProtectedRoute>
+      <FileHub toast={push} />
+    </ProtectedRoute>
+  ) : (
+    <FileHub toast={push} />
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -130,12 +151,13 @@ function Shell() {
             <Route path="/welcome" element={<ChatOutletAnchor />} />
             <Route path="/library/*" element={<LegacyLibraryRedirect />} />
             <Route path="/workspace" element={<Workspace toast={push} />} />
-            <Route path="/storage/*" element={<Storage toast={push} />} />
-            <Route path="/drive" element={<Navigate to="/storage" replace />} />
-            <Route path="/organize" element={<Navigate to="/settings/organize" replace />} />
-            <Route path="/search" element={<Navigate to="/storage/search" replace />} />
+            <Route path="/file-hub/*" element={fileHubEl} />
+            <Route path="/storage/*" element={<LegacyStorageRedirect />} />
+            <Route path="/drive" element={<Navigate to="/file-hub/mounted" replace />} />
+            <Route path="/organize" element={<Navigate to="/file-hub/organize" replace />} />
+            <Route path="/search" element={<Navigate to="/file-hub/search" replace />} />
             <Route path="/market" element={<AppMarket toast={push} />} />
-            <Route path="/summarize" element={<Summarize toast={push} />} />
+            <Route path="/summarize" element={<Navigate to="/file-hub/summarize" replace />} />
             <Route path="/settings" element={<SettingsLayout toast={push} />}>
               <Route index element={<SettingsIndex />} />
               <Route path="runtime" element={<SettingsRuntime />} />

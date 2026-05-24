@@ -4,7 +4,7 @@ const SUB = [
   { to: "/settings", end: true, label: "General" },
   { to: "/settings/runtime", end: false, label: "Runtime" },
   { to: "/settings/cron", end: false, label: "Scheduled Tasks" },
-  { to: "/settings/library", end: false, label: "Library" },
+  { to: "/file-hub/library", end: false, label: "Library" },
   { to: "/settings/account", end: false, label: "Account Security" },
   { to: "/settings/devices", end: false, label: "Storage Devices" },
   { to: "/settings/sessions", end: false, label: "Session History" },

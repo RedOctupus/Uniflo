@@ -1,23 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAppState } from "@/context/AppState";
-import { Toggle } from "@/components/Toggle";
 import { Library } from "@/pages/Library";
+import { Organize } from "@/pages/Organize";
 import { SmartSearch } from "@/pages/SmartSearch";
+import { Summarize } from "@/pages/Summarize";
 import {
-  chatCompletionNonStream,
-  fetchModelId,
+  addWorkspaceContext,
+  addWorkspaceFileContext,
+  createTaskWorkspace,
   fetchWorkspaceList,
+  importLibrarySourceFile,
+  type LibraryRecord,
   type WorkspaceEntry,
   type WorkspaceRootInfo,
+  type WorkspaceSearchHit,
 } from "@/lib/api";
 import { useSessionId } from "@/hooks/useSessionId";
 import { useWorkspaceRoots } from "@/hooks/useWorkspaceRoots";
 import { FALLBACK_BUILTIN_ROOTS } from "@/lib/workspaceRootsFallback";
 
-const VIEW_KEY = "uniflo.storageView";
+const FILE_HUB_BASE = "/file-hub";
+const VIEW_KEY = "uniflo.fileHubView";
 const ROOT_ID_KEY = "uniflo.storageRootId";
 const CLOUD_ROOT_KEY = "uniflo.storageCloudRootId";
+const AI_WORKSPACE_SEARCH_ROOT_ID_KEY = "uniflo.aiWorkspaceSearchRootId";
+const AI_WORKSPACE_SEARCH_SUBPATH_KEY = "uniflo.aiWorkspaceSearchSubpath";
+const AI_WORKSPACE_SEARCH_SCOPE_KEY = "uniflo.aiWorkspaceSearchScope";
 
 type StorageView =
   | "local"
@@ -26,7 +35,25 @@ type StorageView =
   | "library"
   | "library-sources"
   | "library-source-search"
+  | "summarize"
   | "organize";
+
+export type FileHubSourceType = "local" | "mounted" | "library" | "cloud_placeholder";
+export type FileHubItemKind = "file" | "directory";
+export type FileHubCapability = "summarize" | "search" | "import_library" | "organize" | "send_chat" | "send_flow";
+
+export type FileHubItem = {
+  id: string;
+  source_type: FileHubSourceType;
+  root_id?: string;
+  rel_path?: string;
+  library_file_id?: string;
+  name: string;
+  kind: FileHubItemKind;
+  size?: number | null;
+  capabilities: FileHubCapability[];
+  provenance: string;
+};
 
 function loadRootId(): string {
   try {
@@ -58,19 +85,37 @@ function formatBytes(n: number | null): string {
 
 function loadView(): StorageView {
   try {
-    return localStorage.getItem(VIEW_KEY) === "cloud" ? "cloud" : "local";
+    const value = localStorage.getItem(VIEW_KEY);
+    if (
+      value === "local" ||
+      value === "cloud" ||
+      value === "search" ||
+      value === "library" ||
+      value === "library-sources" ||
+      value === "library-source-search" ||
+      value === "summarize" ||
+      value === "organize"
+    ) {
+      return value;
+    }
   } catch {
-    return "local";
+    /* ignore */
   }
+  return "local";
 }
 
 function storageViewFromPath(pathname: string): StorageView {
-  if (pathname.startsWith("/storage/cloud")) return "cloud";
-  if (pathname.startsWith("/storage/search")) return "search";
-  if (pathname.startsWith("/storage/library/source-search")) return "library-source-search";
-  if (pathname.startsWith("/storage/library/sources")) return "library-sources";
-  if (pathname.startsWith("/storage/library")) return "library";
-  if (pathname.startsWith("/storage/organize")) return "organize";
+  const normalized = pathname.replace(/^\/storage\b/, FILE_HUB_BASE);
+  if (normalized === FILE_HUB_BASE || normalized === `${FILE_HUB_BASE}/`) return "local";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/mounted`)) return "cloud";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/cloud`)) return "cloud";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/search`)) return "search";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/library/source-search`)) return "library-source-search";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/library/sources`)) return "library-sources";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/library`)) return "library";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/summarize`)) return "summarize";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/organize`)) return "organize";
+  if (normalized.startsWith(`${FILE_HUB_BASE}/browse`)) return "local";
   return loadView();
 }
 
@@ -259,8 +304,188 @@ export function StorageFileBrowser({
   );
 }
 
-export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
-  const { organizeRules, setOrganizeRule } = useAppState();
+function itemFromWorkspaceEntry(
+  entry: WorkspaceEntry,
+  entryRelPath: string,
+  rootId: string,
+  sourceType: "local" | "mounted",
+): FileHubItem {
+  return {
+    id: `${sourceType}:${rootId}:${entryRelPath}`,
+    source_type: sourceType,
+    root_id: rootId,
+    rel_path: entryRelPath,
+    name: entry.name,
+    kind: entry.type === "dir" ? "directory" : "file",
+    size: entry.size,
+    capabilities: entry.type === "file"
+      ? ["summarize", "search", "import_library", "organize", "send_chat", "send_flow"]
+      : ["search", "organize", "send_chat", "send_flow"],
+    provenance: `${rootId}:${entryRelPath || "/"}`,
+  };
+}
+
+function itemFromSearchHit(hit: WorkspaceSearchHit, rootId: string): FileHubItem {
+  return {
+    id: `local:${rootId}:${hit.path}`,
+    source_type: "local",
+    root_id: rootId,
+    rel_path: hit.path,
+    name: hit.name,
+    kind: "file",
+    size: hit.size,
+    capabilities: ["summarize", "search", "import_library", "organize", "send_chat", "send_flow"],
+    provenance: `${rootId}:${hit.path}`,
+  };
+}
+
+function itemFromLibraryRecord(file: LibraryRecord): FileHubItem {
+  return {
+    id: `library:${file.file_id}`,
+    source_type: "library",
+    library_file_id: file.file_id,
+    name: file.display_name || file.filename,
+    kind: "file",
+    size: file.size,
+    capabilities: ["summarize", "search", "send_chat", "send_flow"],
+    provenance: `library:${file.file_id}`,
+  };
+}
+
+function dirname(path: string): string {
+  const parts = path.split("/").filter(Boolean);
+  parts.pop();
+  return parts.join("/");
+}
+
+function commonDirectory(items: FileHubItem[]): { rootId: string; subpath: string } | null {
+  const local = items.filter((item) => item.root_id && (item.source_type === "local" || item.source_type === "mounted"));
+  if (!local.length) return null;
+  const rootId = local[0]!.root_id!;
+  if (!local.every((item) => item.root_id === rootId)) return null;
+  const pathParts = local.map((item) => {
+    const rel = item.rel_path ?? "";
+    const scopePath = item.kind === "directory" ? rel : dirname(rel);
+    return scopePath.split("/").filter(Boolean);
+  });
+  const first = pathParts[0] ?? [];
+  const out: string[] = [];
+  for (let i = 0; i < first.length; i += 1) {
+    if (pathParts.every((parts) => parts[i] === first[i])) out.push(first[i]!);
+    else break;
+  }
+  return { rootId, subpath: out.join("/") };
+}
+
+function describeItemsForPrompt(items: FileHubItem[]): string {
+  return items
+    .map((item, index) => {
+      const id = item.library_file_id ? `, file_id=${item.library_file_id}` : "";
+      const path = item.rel_path ? `, path=${item.root_id}:${item.rel_path}` : "";
+      return `${index + 1}. ${item.name} [${item.source_type}, ${item.kind}${id}${path}]`;
+    })
+    .join("\n");
+}
+
+function FileHubSelectionBasket({
+  items,
+  busy,
+  onRemove,
+  onClear,
+  onSummarize,
+  onSendChat,
+  onSendFlow,
+  onImportLibrary,
+}: {
+  items: FileHubItem[];
+  busy: boolean;
+  onRemove: (id: string) => void;
+  onClear: () => void;
+  onSummarize: () => void;
+  onSendChat: () => void;
+  onSendFlow: () => void;
+  onImportLibrary: () => void;
+}) {
+  return (
+    <section className="rounded-[24px] border border-white/55 bg-white/45 p-4 shadow-[0_20px_60px_rgba(70,54,95,0.13),inset_0_1px_0_rgba(255,255,255,0.72)] backdrop-blur-2xl dark:border-white/[0.07] dark:bg-white/[0.05]">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-ink-muted">Selected Context</p>
+          <h2 className="mt-1 text-lg font-semibold text-ink dark:text-white">
+            {items.length ? `${items.length} selected file context item${items.length > 1 ? "s" : ""}` : "No files selected"}
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            Pick files from Browse, Search, Library, or Import Sources, then send the same context to Chat or Flow.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-brand !py-2" disabled={!items.length || busy} onClick={onSendChat}>
+            Send to Chat
+          </button>
+          <button
+            type="button"
+            className="rounded-xl border border-brand/40 px-3 py-2 text-sm font-semibold text-brand hover:bg-brand/5 disabled:opacity-50"
+            disabled={!items.length || busy}
+            onClick={onSendFlow}
+          >
+            {busy ? "Working..." : "Send to Flow"}
+          </button>
+          <button
+            type="button"
+            className="rounded-xl border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand disabled:opacity-50"
+            disabled={!items.length || busy}
+            onClick={onSummarize}
+          >
+            Summarize
+          </button>
+          <button
+            type="button"
+            className="rounded-xl border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand disabled:opacity-50"
+            disabled={!items.some((item) => item.capabilities.includes("import_library")) || busy}
+            onClick={onImportLibrary}
+          >
+            Import to Library
+          </button>
+          <button
+            type="button"
+            className="rounded-xl border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-danger/40 hover:text-danger disabled:opacity-50"
+            disabled={!items.length || busy}
+            onClick={onClear}
+          >
+            Clear
+          </button>
+        </div>
+      </div>
+
+      {items.length ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {items.map((item) => (
+            <span
+              key={item.id}
+              className="inline-flex max-w-full items-center gap-2 rounded-full border border-surface-border bg-white/70 px-3 py-1.5 text-xs text-ink-muted dark:bg-ink/70"
+              title={item.provenance}
+            >
+              <span className="truncate">
+                {item.name} · {item.source_type} · {item.kind}
+              </span>
+              <button
+                type="button"
+                className="font-semibold text-ink-muted hover:text-danger"
+                onClick={() => onRemove(item.id)}
+                aria-label={`Remove ${item.name}`}
+              >
+                x
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+export function FileHub({ toast }: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
+  const { setPendingChatDraft } = useAppState();
   const sessionId = useSessionId();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -269,18 +494,19 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
   const setViewPersist = (v: StorageView) => {
     setView(v);
     try {
-      if (v === "local" || v === "cloud") localStorage.setItem(VIEW_KEY, v);
+      localStorage.setItem(VIEW_KEY, v);
     } catch {
       /* ignore */
     }
     const pathByView: Record<StorageView, string> = {
-      local: "/storage",
-      cloud: "/storage/cloud",
-      search: "/storage/search",
-      library: "/storage/library",
-      "library-sources": "/storage/library/sources",
-      "library-source-search": "/storage/library/source-search",
-      organize: "/storage/organize",
+      local: `${FILE_HUB_BASE}/browse`,
+      cloud: `${FILE_HUB_BASE}/mounted`,
+      search: `${FILE_HUB_BASE}/search`,
+      library: `${FILE_HUB_BASE}/library`,
+      "library-sources": `${FILE_HUB_BASE}/library/sources`,
+      "library-source-search": `${FILE_HUB_BASE}/library/source-search`,
+      summarize: `${FILE_HUB_BASE}/summarize`,
+      organize: `${FILE_HUB_BASE}/organize`,
     };
     navigate(pathByView[v]);
   };
@@ -435,55 +661,125 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
     }
   }, [loadList, view, extraRoots, cloudRootId, rootId]);
 
-  const [model, setModel] = useState<string | null>(null);
-  const [organizeBusy, setOrganizeBusy] = useState(false);
-  const [lastReply, setLastReply] = useState<string | null>(null);
+  const [selectedItems, setSelectedItems] = useState<FileHubItem[]>([]);
+  const [selectionBusy, setSelectionBusy] = useState(false);
 
-  useEffect(() => {
-    fetchModelId()
-      .then(setModel)
-      .catch(() => setModel(null));
-  }, []);
+  const addSelectedItem = useCallback(
+    (item: FileHubItem) => {
+      setSelectedItems((prev) => {
+        if (prev.some((existing) => existing.id === item.id)) {
+          toast(`${item.name} is already selected`, "info");
+          return prev;
+        }
+        toast(`Selected ${item.name}`, "ok");
+        return [...prev, item];
+      });
+    },
+    [toast],
+  );
 
-  const runOrganize = useCallback(async () => {
-    if (!model) {
-      toast("Cannot connect to API. Run uniflo serve first.", "err");
+  const sendItemsToChat = useCallback(
+    (intent = "Use these file context items for the next task.", overrideItems?: FileHubItem[]) => {
+      const items = overrideItems ?? selectedItems;
+      if (!items.length) return;
+      const scope = commonDirectory(items);
+      if (scope) {
+        try {
+          localStorage.setItem(AI_WORKSPACE_SEARCH_ROOT_ID_KEY, scope.rootId);
+          localStorage.setItem(AI_WORKSPACE_SEARCH_SUBPATH_KEY, scope.subpath);
+          localStorage.setItem(AI_WORKSPACE_SEARCH_SCOPE_KEY, "default");
+        } catch {
+          /* ignore */
+        }
+      }
+      const draft = [
+        intent,
+        "",
+        "Selected File Hub context:",
+        describeItemsForPrompt(items),
+        scope
+          ? `\nFolder search scope has been set to ${scope.rootId}${scope.subpath ? `/${scope.subpath}` : ""}.`
+          : "",
+      ].join("\n");
+      setPendingChatDraft(draft);
+      navigate("/chat");
+    },
+    [navigate, selectedItems, setPendingChatDraft],
+  );
+
+  const sendItemsToFlow = useCallback(async () => {
+    if (!selectedItems.length) return;
+    setSelectionBusy(true);
+    try {
+      const workspace = await createTaskWorkspace({
+        title: `File Hub context (${selectedItems.length})`,
+        goal: "Work with selected File Hub context",
+        user_input: describeItemsForPrompt(selectedItems),
+        session_key: sessionId,
+      });
+      const byRoot = new Map<string, string[]>();
+      const libraryItems: FileHubItem[] = [];
+      for (const item of selectedItems) {
+        if (item.source_type === "library" && item.library_file_id) {
+          libraryItems.push(item);
+        } else if (item.root_id && item.rel_path) {
+          const list = byRoot.get(item.root_id) ?? [];
+          list.push(item.rel_path);
+          byRoot.set(item.root_id, list);
+        }
+      }
+      for (const [root, paths] of byRoot) {
+        await addWorkspaceFileContext(workspace.id, { root, paths, status: "confirmed" });
+      }
+      for (const item of libraryItems) {
+        await addWorkspaceContext(workspace.id, {
+          kind: "library",
+          ref_id: item.library_file_id!,
+          status: "confirmed",
+          title: item.name,
+          description: item.provenance,
+          metadata: {
+            origin: "file_hub",
+            file_id: item.library_file_id,
+          },
+        });
+      }
+      toast("Selected file context was sent to Flow", "ok");
+      navigate("/workspace");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), "err");
+    } finally {
+      setSelectionBusy(false);
+    }
+  }, [navigate, selectedItems, sessionId, toast]);
+
+  const importSelectedToLibrary = useCallback(async () => {
+    const candidates = selectedItems.filter(
+      (item) => item.source_type !== "library" && item.kind === "file" && item.root_id && item.rel_path,
+    );
+    if (!candidates.length) {
+      toast("No selected local files can be imported into Library", "info");
       return;
     }
-    const parts: string[] = [];
-    if (organizeRules.byTopic) parts.push("group by topic");
-    if (organizeRules.byTime) parts.push("archive by time");
-    if (organizeRules.autoTag) parts.push("suggest file tags");
-    const prefs = parts.length ? parts.join(", ") : "(no specific rules selected)";
-    const prompt = [
-      "You are a workspace assistant. User organization preferences: " + prefs + ". ",
-      "List the top-level folders and files in the workspace without deleting or moving anything. ",
-      "Give safe organization suggestions that can be applied step by step. Reply in English.",
-    ].join("");
-    setOrganizeBusy(true);
-    setLastReply(null);
+    setSelectionBusy(true);
     try {
-      const { content: text } = await chatCompletionNonStream(model, prompt, sessionId);
-      setLastReply(text?.trim() ? text : "(empty reply)");
-      toast("Organization suggestions received", "ok");
-    } catch (e) {
-      const aborted =
-        (e instanceof DOMException && e.name === "AbortError") ||
-        (e instanceof Error && /abort/i.test(e.message));
-      const msg = aborted
-        ? "Request timed out after about 2 minutes. Check network, API key, or try again later."
-        : e instanceof Error
-          ? e.message
-          : String(e);
-      toast(msg, "err");
-      setLastReply(`Request failed: ${msg}`);
+      for (const item of candidates) {
+        await importLibrarySourceFile({
+          root: item.root_id!,
+          path: item.rel_path!,
+          source: item.provenance,
+        });
+      }
+      toast(`Imported ${candidates.length} file${candidates.length > 1 ? "s" : ""} into Library`, "ok");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), "err");
     } finally {
-      setOrganizeBusy(false);
+      setSelectionBusy(false);
     }
-  }, [model, organizeRules, sessionId, toast]);
+  }, [selectedItems, toast]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <h1 className="text-2xl font-bold text-ink dark:text-white">File Hub</h1>
         <div className="flex flex-wrap gap-1 rounded-xl border border-surface-border bg-surface-card/60 p-1 dark:bg-ink">
@@ -494,6 +790,7 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             ["library", "Library"],
             ["library-sources", "Import Sources"],
             ["library-source-search", "Source Search"],
+            ["summarize", "Summarize"],
             ["organize", "Organize"],
           ].map(([id, label]) => (
             <button
@@ -512,6 +809,17 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
           ))}
         </div>
       </div>
+
+      <FileHubSelectionBasket
+        items={selectedItems}
+        busy={selectionBusy}
+        onRemove={(id) => setSelectedItems((prev) => prev.filter((item) => item.id !== id))}
+        onClear={() => setSelectedItems([])}
+        onSummarize={() => sendItemsToChat("Summarize these selected files and explain the important points.")}
+        onSendChat={() => sendItemsToChat()}
+        onSendFlow={() => void sendItemsToFlow()}
+        onImportLibrary={() => void importSelectedToLibrary()}
+      />
 
       {view === "cloud" && extraRoots.length === 0 && (
         <div className="space-y-4">
@@ -551,14 +859,55 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
           listTruncated={listTruncated}
           onRefresh={loadList}
           selectLabel="Mounted root"
+          renderEntryActions={(entry, entryRelPath) => {
+            const item = itemFromWorkspaceEntry(entry, entryRelPath, cloudRootId, "mounted");
+            return (
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  className="rounded-lg border border-surface-border px-2 py-1 text-xs font-semibold text-ink-muted hover:border-brand hover:text-brand"
+                  onClick={() => addSelectedItem(item)}
+                >
+                  Select
+                </button>
+                {entry.type === "file" ? (
+                  <button
+                    type="button"
+                    className="rounded-lg border border-brand/30 px-2 py-1 text-xs font-semibold text-brand hover:bg-brand/5"
+                    onClick={() => {
+                      addSelectedItem(item);
+                      sendItemsToChat("Summarize this mounted-drive file.", [item]);
+                    }}
+                  >
+                    Summarize
+                  </button>
+                ) : null}
+              </div>
+            );
+          }}
         />
       )}
 
       {(view === "library" || view === "library-sources" || view === "library-source-search") && (
-        <Library toast={toast} basePath="/storage/library" embedded />
+        <Library
+          toast={toast}
+          basePath={`${FILE_HUB_BASE}/library`}
+          embedded
+          onSelectLibraryFile={(file) => addSelectedItem(itemFromLibraryRecord(file))}
+          onSelectSourceFile={(entry, rootId, relPath) => addSelectedItem(itemFromWorkspaceEntry(entry, relPath, rootId, "local"))}
+          onSelectSourceSearchHit={(hit, rootId) => addSelectedItem(itemFromSearchHit(hit, rootId))}
+        />
       )}
 
-      {view === "search" && <SmartSearch />}
+      {view === "search" && (
+        <SmartSearch
+          onSelectHit={(hit, rootId) => addSelectedItem(itemFromSearchHit(hit, rootId))}
+          onSummarizeHit={(hit, rootId) => {
+            addSelectedItem(itemFromSearchHit(hit, rootId));
+            sendItemsToChat("Summarize this search result.", [itemFromSearchHit(hit, rootId)]);
+          }}
+        />
+      )}
 
       {view === "local" && (
         <>
@@ -614,85 +963,43 @@ export function Storage({ toast }: { toast: (m: string, t?: "ok" | "err" | "info
             listTruncated={listTruncated}
             onRefresh={loadList}
             selectLabel="Browse location"
+            renderEntryActions={(entry, entryRelPath) => {
+              const item = itemFromWorkspaceEntry(entry, entryRelPath, rootId, "local");
+              return (
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    className="rounded-lg border border-surface-border px-2 py-1 text-xs font-semibold text-ink-muted hover:border-brand hover:text-brand"
+                    onClick={() => addSelectedItem(item)}
+                  >
+                    Select
+                  </button>
+                  {entry.type === "file" ? (
+                    <button
+                      type="button"
+                      className="rounded-lg border border-brand/30 px-2 py-1 text-xs font-semibold text-brand hover:bg-brand/5"
+                      onClick={() => {
+                        addSelectedItem(item);
+                        sendItemsToChat("Summarize this local file.", [item]);
+                      }}
+                    >
+                      Summarize
+                    </button>
+                  ) : null}
+                </div>
+              );
+            }}
           />
         </>
       )}
 
-      {view === "organize" && (
-        <section className="border-t border-surface-border pt-8">
-          <h2 className="text-lg font-semibold text-ink dark:text-white">Organize</h2>
-          <p className="mt-2 text-sm text-ink-muted">
-            Organization suggestions always target the <strong className="text-ink dark:text-white">AI default workspace</strong>. The rules below are written into the prompt and sent to the current LLM through <code className="text-ink">uniflo serve</code>.
-            {model && (
-              <>
-                {" "}
-                Current model: <span className="font-mono text-brand">{model}</span>
-              </>
-            )}
-          </p>
+      {view === "summarize" && <Summarize toast={toast} embedded />}
 
-          <button
-            type="button"
-            className="btn-brand mt-4 w-full max-w-md py-3 text-base shadow-lift"
-            disabled={organizeBusy}
-            onClick={() => void runOrganize()}
-          >
-            {organizeBusy ? "Requesting..." : "Generate organization suggestions"}
-          </button>
-          {organizeBusy && (
-            <p className="mt-2 text-xs text-ink-muted">
-              Waiting for the full model response, up to about 2 minutes.
-            </p>
-          )}
-          {!model && (
-            <p className="mt-2 text-sm text-danger">No model detected. Start uniflo serve and configure an LLM first.</p>
-          )}
-
-          {lastReply && (
-            <div className="mt-4 rounded-2xl border border-surface-border bg-white p-4 text-left text-sm text-ink shadow-sm dark:bg-ink dark:text-slate-100">
-              <p className="mb-2 text-xs font-semibold text-ink-muted">Latest response</p>
-              <div className="whitespace-pre-wrap">{lastReply}</div>
-            </div>
-          )}
-
-          <h3 className="mb-3 mt-8 text-base font-semibold text-ink dark:text-white">Organization rules used in the prompt</h3>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-              <div>
-                <p className="font-medium text-ink dark:text-white">By topic</p>
-                <p className="text-xs text-ink-muted">Group folders by type or topic</p>
-              </div>
-              <Toggle
-                checked={organizeRules.byTopic}
-                onChange={(v) => setOrganizeRule("byTopic", v)}
-                ariaLabel="By topic"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-              <div>
-                <p className="font-medium text-ink dark:text-white">By time</p>
-                <p className="text-xs text-ink-muted">Archive by year or month</p>
-              </div>
-              <Toggle
-                checked={organizeRules.byTime}
-                onChange={(v) => setOrganizeRule("byTime", v)}
-                ariaLabel="By time"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 rounded-2xl border border-surface-border bg-white p-4 dark:bg-ink">
-              <div>
-                <p className="font-medium text-ink dark:text-white">Auto tags</p>
-                <p className="text-xs text-ink-muted">Ask for tag suggestions in the prompt</p>
-              </div>
-              <Toggle
-                checked={organizeRules.autoTag}
-                onChange={(v) => setOrganizeRule("autoTag", v)}
-                ariaLabel="Auto tags"
-              />
-            </div>
-          </div>
-        </section>
-      )}
+      {view === "organize" && <Organize toast={toast} embedded />}
     </div>
   );
+}
+
+export function Storage(props: { toast: (m: string, t?: "ok" | "err" | "info") => void }) {
+  return <FileHub {...props} />;
 }

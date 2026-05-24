@@ -365,6 +365,7 @@ function contextKindLabel(kind: string): string {
     run: "Run history",
     memory: "Memory",
     asset: "Asset",
+    library: "Library file",
   };
   return m[kind] ?? humanizeIdentifier(kind);
 }
@@ -399,6 +400,7 @@ function localizeContextTitle(kind: string, title: string | null | undefined): s
     if (kind === "run") return "Previous Assistant Reply";
     if (kind === "memory") return "Memory Snippet";
     if (kind === "asset") return "Asset Entry";
+    if (kind === "library") return "Library File";
     return "Context";
   }
   return t;
@@ -408,6 +410,7 @@ function contextCardHint(kind: string): string {
   if (kind === "run") return "From a previous assistant reply. Click Adopt to include it in this run.";
   if (kind === "memory") return "Excerpt from local memory files. Adopted items are injected into this run context.";
   if (kind === "asset") return "File or directory inside the workspace. Adopted items are injected as context assets.";
+  if (kind === "library") return "Long-term Library file. Adopted items keep their file_id and source metadata for later runs.";
   return "Adopted items will be included in this run context.";
 }
 

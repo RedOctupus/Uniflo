@@ -618,7 +618,7 @@ export type WorkspaceContextStatus = "recommended" | "confirmed" | "rejected";
 
 export type TaskWorkspaceContextRef = {
   id: string;
-  kind: "asset" | "memory" | "run" | string;
+  kind: "asset" | "memory" | "run" | "library" | string;
   ref_id: string;
   status: WorkspaceContextStatus | string;
   title?: string | null;
@@ -751,6 +751,26 @@ export function confirmWorkspaceContext(id: string, contextRefIds: string[]): Pr
 
 export function rejectWorkspaceContext(id: string, contextRefIds: string[]): Promise<TaskWorkspaceRecord> {
   return setWorkspaceContextStatus(id, contextRefIds, "reject");
+}
+
+export async function addWorkspaceContext(
+  id: string,
+  payload: {
+    kind: "asset" | "memory" | "run" | "library";
+    ref_id: string;
+    status?: WorkspaceContextStatus;
+    title?: string;
+    description?: string;
+    metadata?: Record<string, unknown>;
+  },
+): Promise<TaskWorkspaceRecord> {
+  const r = await fetch(`${API_PREFIX}/api/workspaces/${encodeURIComponent(id)}/context`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return (await r.json()) as TaskWorkspaceRecord;
 }
 
 export async function addWorkspaceFileContext(

@@ -107,7 +107,13 @@ function matchesTag(hit: WorkspaceSearchHit, tag: TagFilter): boolean {
   return true;
 }
 
-export function SmartSearch() {
+export function SmartSearch({
+  onSelectHit,
+  onSummarizeHit,
+}: {
+  onSelectHit?: (hit: WorkspaceSearchHit, rootId: string) => void;
+  onSummarizeHit?: (hit: WorkspaceSearchHit, rootId: string) => void;
+}) {
   const { recentSearches, addRecentSearch, removeRecentSearch, clearRecentSearches } = useAppState();
   const { roots, rootsLoad, refetchRoots } = useWorkspaceRoots();
   const [rootId, setRootId] = useState<string>(() => loadRootId());
@@ -627,6 +633,24 @@ export function SmartSearch() {
             >
               Copy relative path
             </button>
+            {onSelectHit ? (
+              <button
+                type="button"
+                className="rounded-lg border border-surface-border bg-white px-3 py-1.5 text-xs font-medium text-ink-muted hover:border-brand hover:text-brand dark:bg-ink"
+                onClick={() => onSelectHit(topPick, rootId)}
+              >
+                Select
+              </button>
+            ) : null}
+            {onSummarizeHit ? (
+              <button
+                type="button"
+                className="rounded-lg border border-brand/30 bg-white px-3 py-1.5 text-xs font-medium text-brand hover:bg-brand/10 dark:bg-ink"
+                onClick={() => onSummarizeHit(topPick, rootId)}
+              >
+                Summarize
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -651,6 +675,28 @@ export function SmartSearch() {
                 <p className="mt-1 text-xs text-ink-muted/90" title={h.reason}>
                   {h.reason}
                 </p>
+              ) : null}
+              {(onSelectHit || onSummarizeHit) ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {onSelectHit ? (
+                    <button
+                      type="button"
+                      className="rounded-lg border border-surface-border px-2 py-1 text-xs font-semibold text-ink-muted hover:border-brand hover:text-brand"
+                      onClick={() => onSelectHit(h, rootId)}
+                    >
+                      Select
+                    </button>
+                  ) : null}
+                  {onSummarizeHit ? (
+                    <button
+                      type="button"
+                      className="rounded-lg border border-brand/30 px-2 py-1 text-xs font-semibold text-brand hover:bg-brand/5"
+                      onClick={() => onSummarizeHit(h, rootId)}
+                    >
+                      Summarize
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </li>
           ))}

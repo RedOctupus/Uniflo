@@ -118,12 +118,18 @@ function TabButton({
 
 export function Library({
   toast,
-  basePath = "/storage/library",
+  basePath = "/file-hub/library",
   embedded = false,
+  onSelectLibraryFile,
+  onSelectSourceFile,
+  onSelectSourceSearchHit,
 }: {
   toast: (m: string, t?: "ok" | "err" | "info") => void;
   basePath?: string;
   embedded?: boolean;
+  onSelectLibraryFile?: (file: LibraryRecord) => void;
+  onSelectSourceFile?: (entry: WorkspaceEntry, rootId: string, relPath: string) => void;
+  onSelectSourceSearchHit?: (hit: WorkspaceSearchHit, rootId: string) => void;
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -746,6 +752,16 @@ export function Library({
                             </div>
 
                             <div className="flex shrink-0 flex-wrap gap-2">
+                              {onSelectLibraryFile ? (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  className="rounded-lg border border-brand/30 px-3 py-2 text-sm font-medium text-brand hover:bg-brand/5"
+                                  onClick={() => onSelectLibraryFile(file)}
+                                >
+                                  Select
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
@@ -975,14 +991,25 @@ export function Library({
                         </td>
                         <td className="px-4 py-3">
                           {entry.type === "file" ? (
-                            <button
-                              type="button"
-                              disabled={actionKey === key}
-                              className="rounded-lg border border-surface-border px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-brand hover:text-brand"
-                              onClick={() => void importFromSource(sourceRootId, relativePath)}
-                            >
-                              {actionKey === key ? "Importing..." : "Import to library"}
-                            </button>
+                            <div className="flex flex-wrap gap-2">
+                              {onSelectSourceFile ? (
+                                <button
+                                  type="button"
+                                  className="rounded-lg border border-brand/30 px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand/5"
+                                  onClick={() => onSelectSourceFile(entry, sourceRootId, relativePath)}
+                                >
+                                  Select
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                disabled={actionKey === key}
+                                className="rounded-lg border border-surface-border px-3 py-1.5 text-xs font-semibold text-ink-muted hover:border-brand hover:text-brand"
+                                onClick={() => void importFromSource(sourceRootId, relativePath)}
+                              >
+                                {actionKey === key ? "Importing..." : "Import to library"}
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-xs text-ink-muted">-</span>
                           )}
@@ -1094,14 +1121,25 @@ export function Library({
                           {formatBytes(hit.size)} · Modified {formatTime(new Date(hit.mtime * 1000).toISOString())}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={actionKey === key}
-                        className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
-                        onClick={() => void importFromSource(sourceSearchRootId, hit.path)}
-                      >
-                        {actionKey === key ? "Importing..." : "Import to library"}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        {onSelectSourceSearchHit ? (
+                          <button
+                            type="button"
+                            className="rounded-lg border border-brand/30 px-3 py-2 text-sm font-medium text-brand hover:bg-brand/5"
+                            onClick={() => onSelectSourceSearchHit(hit, sourceSearchRootId)}
+                          >
+                            Select
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={actionKey === key}
+                          className="rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink-muted hover:border-brand hover:text-brand"
+                          onClick={() => void importFromSource(sourceSearchRootId, hit.path)}
+                        >
+                          {actionKey === key ? "Importing..." : "Import to library"}
+                        </button>
+                      </div>
                     </div>
                   </li>
                 );

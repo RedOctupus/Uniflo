@@ -9,7 +9,7 @@ import {
 const MOBILE = [
   { to: "/chat", label: "Chat", kind: "brand" as const },
   { to: "/workspace", label: "Workspace", kind: "route" as const, Icon: UniFloIconWorkspace },
-  { to: "/storage", label: "Files", kind: "route" as const, Icon: UniFloIconPaperclip },
+  { to: "/file-hub", label: "Files", kind: "route" as const, Icon: UniFloIconPaperclip },
   { to: "/settings", label: "Settings", kind: "route" as const, Icon: UniFloIconSettings },
 ] as const;
 
@@ -25,7 +25,7 @@ export function BottomNav() {
               ? true
               : item.to === "/settings"
                 ? false
-                : item.to === "/storage"
+                : item.to === "/file-hub"
                 ? false
                 : true
           }

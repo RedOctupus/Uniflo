@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 WorkspaceStatus = Literal["draft", "active", "completed", "archived"]
-ContextRefType = Literal["asset", "memory", "run"]
+ContextRefType = Literal["asset", "memory", "run", "library"]
 ContextRefStatus = Literal["recommended", "confirmed", "rejected"]
 TodoStatus = Literal["pending", "in_progress", "done", "blocked"]
 

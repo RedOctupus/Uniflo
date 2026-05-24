@@ -10,7 +10,6 @@ import {
   ProtoIconBell,
   ProtoIconChat,
   ProtoIconFlow,
-  ProtoIconInsights,
   ProtoIconPaperclip,
   ProtoIconSettings,
   ProtoIconStar,
@@ -20,9 +19,8 @@ import {
 const NAV = [
   { to: "/welcome", label: "Chat", title: "Chat", Icon: ProtoIconChat, end: true },
   { to: "/workspace", label: "Flow", title: "Task Workspace", Icon: ProtoIconFlow, end: true },
-  { to: "/summarize", label: "Insights", title: "Insights", Icon: ProtoIconInsights, end: true },
   { to: "/market", label: "Market", title: "App Market", Icon: ProtoIconStar, end: true },
-  { to: "/storage", label: "File Hub", title: "File management, search, library, and storage", Icon: ProtoIconPaperclip, end: false },
+  { to: "/file-hub", label: "File Hub", title: "File management, search, library, summarize, and organize", Icon: ProtoIconPaperclip, end: false },
   { to: "/settings", label: "Settings", title: "Settings", Icon: ProtoIconSettings, end: true },
 ] as const;
 

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 from uniflo.agent.memory import MemoryStore
 from uniflo.assets.service import AssetService
+from uniflo.library.service import LibraryService
 from uniflo.assets.store import AssetStore
 from uniflo.runs.models import RunRecord
 from uniflo.runs.service import RunStore
@@ -833,6 +834,7 @@ class TaskWorkspaceService:
         store: TaskWorkspaceStore,
         run_store: RunStore | None = None,
         asset_service: AssetService | None = None,
+        library_service: LibraryService | None = None,
         memory_store: MemoryStore | None = None,
         trace_store: TraceStore | None = None,
         workflow_service: WorkflowService | None = None,
@@ -840,6 +842,7 @@ class TaskWorkspaceService:
         self.store = store
         self.run_store = run_store
         self.asset_service = asset_service
+        self.library_service = library_service
         self.memory_store = memory_store
         self.trace_store = trace_store
         self.workflow_service = workflow_service
@@ -850,6 +853,7 @@ class TaskWorkspaceService:
             store=TaskWorkspaceStore(workspace / "workspaces" / "workspaces.json"),
             run_store=RunStore(workspace / "runs" / "runs.json"),
             asset_service=AssetService(AssetStore(workspace / "assets" / "assets.json")),
+            library_service=LibraryService(),
             memory_store=MemoryStore(workspace),
             trace_store=TraceStore(workspace / "trace" / "events.jsonl"),
             workflow_service=WorkflowService.for_runtime_workspace(workspace),
@@ -2713,6 +2717,21 @@ class TaskWorkspaceService:
                 resolved.setdefault("run_output", run.output)
         elif ref.kind == "memory":
             resolved.setdefault("source", ref.ref_id)
+        elif ref.kind == "library" and self.library_service is not None:
+            try:
+                payload = self.library_service.get_payload(ref.ref_id)
+            except KeyError:
+                payload = None
+            if payload:
+                resolved.setdefault("source", "library")
+                resolved.setdefault("file_id", payload.get("file_id"))
+                resolved.setdefault("filename", payload.get("filename"))
+                resolved.setdefault("display_name", payload.get("display_name"))
+                resolved.setdefault("status", payload.get("status"))
+                resolved.setdefault("tags", payload.get("tags"))
+                resolved.setdefault("category", payload.get("category"))
+                resolved.setdefault("preview", payload.get("preview"))
+                resolved.setdefault("path", payload.get("path"))
         return resolved
 
     def _discover_asset_contexts(self, workspace_id: str, query: str, *, limit: int) -> None:

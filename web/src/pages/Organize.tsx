@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { Toggle } from "@/components/Toggle";
 import { useAppState } from "@/context/AppState";
-import { useSettingsOutlet } from "@/hooks/useSettingsOutlet";
+import type { SettingsOutletContext } from "@/hooks/useSettingsOutlet";
 import {
   applyDesktopOrganizePlan,
   deleteDesktopOrganizeSnapshot,
@@ -77,8 +78,15 @@ function isAbortError(e: unknown): boolean {
   return e instanceof Error && e.name === "AbortError";
 }
 
-export function Organize() {
-  const { toast } = useSettingsOutlet();
+export function Organize({
+  toast: toastProp,
+  embedded = false,
+}: {
+  toast?: (m: string, t?: "ok" | "err" | "info") => void;
+  embedded?: boolean;
+}) {
+  const outlet = useOutletContext<SettingsOutletContext | null>();
+  const toast = toastProp ?? outlet?.toast ?? (() => {});
   const { organizeRules, setOrganizeRule } = useAppState();
   const [status, setStatus] = useState<DesktopOrganizeStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -332,10 +340,19 @@ export function Organize() {
   const latestSnapshot = snapshots[0] ?? status?.last_snapshot ?? null;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-col gap-2">
-        <h1 className="text-2xl font-bold text-ink dark:text-white">UniFlo Organize</h1>
-      </div>
+    <div className={embedded ? "space-y-6" : "mx-auto max-w-5xl space-y-6"}>
+      {!embedded ? (
+        <div className="flex flex-col gap-2">
+          <h1 className="text-2xl font-bold text-ink dark:text-white">UniFlo Organize</h1>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <p className="text-sm font-semibold text-ink dark:text-white">Organize</p>
+          <p className="text-sm text-ink-muted">
+            Desktop and local-folder organize snapshots live here so file cleanup can be planned, applied, and rolled back from File Hub.
+          </p>
+        </div>
+      )}
 
       <div className="rounded-2xl border border-surface-border bg-white p-5 shadow-sm dark:bg-ink">
         {statusLoading ? (

@@ -3377,8 +3377,8 @@ async def handle_add_workspace_context(request: web.Request) -> web.Response:
     workspace_id = request.match_info["workspace_id"]
     kind = body.get("kind")
     ref_id = body.get("ref_id") or body.get("refId")
-    if kind not in {"asset", "memory", "run"}:
-        return _error_json(400, "Field 'kind' must be one of asset, memory, run")
+    if kind not in {"asset", "memory", "run", "library"}:
+        return _error_json(400, "Field 'kind' must be one of asset, memory, run, library")
     if not isinstance(ref_id, str) or not ref_id.strip():
         return _error_json(400, "Field 'ref_id' must be a non-empty string")
     status_value = body.get("status") or "recommended"
